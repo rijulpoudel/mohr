@@ -30,6 +30,8 @@ import logging
 from dataclasses import dataclass
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views.decorators.csrf import csrf_exempt
@@ -57,23 +59,33 @@ from plaid_integration.serializers import (
     ExchangeRequestSerializer,
 )
 from plaid_integration.services import (
+    ENV_PRODUCTION,
+    ENV_SANDBOX,
     QUARANTINE_UNKNOWN_ITEM_ID,
     QUARANTINE_UNKNOWN_WEBHOOK_CODE,
     QUARANTINE_UNKNOWN_WEBHOOK_TYPE,
+    PlaidEnvironmentMismatch,
     PlaidExchangeDuplicateItem,
     PlaidExchangeProviderDataError,
+    PlaidPilotRefused,
     WebhookDuplicateEvent,
     WebhookInboxFull,
+    active_environment,
     claim_exchange_handle,
     complete_connection_update,
+    connection_for_webhook_item,
     decrypt_connection_access_token,
     disconnect_connection,
+    environment_data_consistent,
+    has_open_exchange_handle,
     issue_exchange_handle,
     perform_sync,
     persist_exchange_connection,
     persist_verified_item_webhook,
     persist_verified_webhook,
     plaid_client_user_id,
+    production_exchange_allowed,
+    production_pilot_link_allowed,
     quarantine_verified_webhook,
 )
 from plaid_integration.webhook_verification import (
@@ -101,6 +113,7 @@ _WEBHOOK_TYPE_MAX_LENGTH = 50
 _WEBHOOK_CODE_MAX_LENGTH = 50
 _WEBHOOK_ITEM_ID_MAX_LENGTH = 100
 _WEBHOOK_ERROR_CODE_MAX_LENGTH = 50
+_WEBHOOK_ENVIRONMENT_MAX_LENGTH = 20
 
 
 class PlaidWebhookRateThrottle(SimpleRateThrottle):
@@ -143,6 +156,7 @@ class _WebhookPayload:
     webhook_type: str
     webhook_code: str
     item_id: str
+    environment: str | None
     initial_update_complete: bool
     historical_update_complete: bool
 
@@ -177,6 +191,14 @@ def _parse_webhook_payload(raw_body):
         return None
     if not _is_bounded_nonempty_string(item_id, _WEBHOOK_ITEM_ID_MAX_LENGTH):
         return None
+    # Plaid's official webhook body carries ``environment``; older Sandbox
+    # fixture bodies legitimately omit it, so an absent value stays None and
+    # is only required on a live Production deployment.
+    environment = data.get("environment")
+    if environment is not None and not _is_bounded_nonempty_string(
+        environment, _WEBHOOK_ENVIRONMENT_MAX_LENGTH
+    ):
+        return None
     initial_update_complete = data.get("initial_update_complete", False)
     historical_update_complete = data.get("historical_update_complete", False)
     if not isinstance(initial_update_complete, bool):
@@ -187,6 +209,7 @@ def _parse_webhook_payload(raw_body):
         webhook_type=webhook_type,
         webhook_code=webhook_code,
         item_id=item_id,
+        environment=environment,
         initial_update_complete=initial_update_complete,
         historical_update_complete=historical_update_complete,
     )
@@ -301,11 +324,22 @@ def webhook_transactions(request):
     payload = _parse_webhook_payload(raw_body)
     if payload is None:
         return _quarantine_response(raw_body, claims)
+    # A verified delivery is matched only inside the live environment; a
+    # foreign marker or, on a live Production deployment, a missing marker
+    # fails closed with zero DB mutation. All connections are looked up
+    # environment- and pilot-scoped.
+    current_environment = active_environment()
+    if current_environment is None:
+        return Response(WEBHOOK_RECEIVED_RESPONSE)
+    if payload.environment is not None and payload.environment != current_environment:
+        return Response(WEBHOOK_RECEIVED_RESPONSE)
+    if current_environment == ENV_PRODUCTION and payload.environment != ENV_PRODUCTION:
+        return Response(WEBHOOK_RECEIVED_RESPONSE)
     if (
         payload.webhook_type == _WEBHOOK_TYPE_TRANSACTIONS
         and payload.webhook_code in _WEBHOOK_TRANSACTIONS_SUPPORTED_CODES
     ):
-        connection = PlaidConnection.objects.filter(item_id=payload.item_id).first()
+        connection = connection_for_webhook_item(payload.item_id)
         if connection is None:
             return Response(WEBHOOK_RECEIVED_RESPONSE)
         try:
@@ -340,7 +374,7 @@ def webhook_transactions(request):
             error_code = _parse_item_error_code(raw_body)
             if error_code is None:
                 return _quarantine_response(raw_body, claims)
-        connection = PlaidConnection.objects.filter(item_id=payload.item_id).first()
+        connection = connection_for_webhook_item(payload.item_id)
         if connection is None:
             return Response(WEBHOOK_RECEIVED_RESPONSE)
         try:
@@ -398,18 +432,106 @@ def _quarantine_response(raw_body, claims):
     return Response(WEBHOOK_RECEIVED_RESPONSE)
 
 
+PLAID_LINK_IN_PROGRESS_DETAIL = "A Plaid Link session is already in progress."
+
+
+def _configured_redirect_uri_or_none():
+    uri = getattr(settings, "PLAID_REDIRECT_URI", None)
+    if isinstance(uri, str) and uri:
+        return uri
+    return None
+
+
+def _request_origin_matches_redirect(request, redirect_uri):
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(redirect_uri)
+    return request.get_host().lower() == parts.netloc.lower()
+
+
+def _webhook_url_from_redirect(redirect_uri):
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(redirect_uri)
+    origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+    return origin + reverse("plaid-webhook-transactions")
+
+
+def _production_link_token(request):
+    """Issue ONE Production Link token under the single-pilot policy.
+
+    The configured redirect is the only callback and the webhook URL is
+    derived from its exact origin plus the existing webhook path, never the
+    request Host. The live request origin must match the configured origin.
+    The owner row is locked so two tabs cannot mint concurrently while an
+    unconsumed unexpired handle exists; the bounded network timeout caps how
+    long that per-user database lock can be held (a deliberate ceiling for
+    the single-pilot deployment, never a general-purpose lock).
+    """
+    redirect_uri = _configured_redirect_uri_or_none()
+    if redirect_uri is None or not _request_origin_matches_redirect(
+        request, redirect_uri
+    ):
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    webhook_url = _webhook_url_from_redirect(redirect_uri)
+    user_model = get_user_model()
+    try:
+        with transaction.atomic():
+            user = user_model.objects.select_for_update().get(pk=request.user.pk)
+            if has_open_exchange_handle(user, ENV_PRODUCTION):
+                return Response(
+                    {"detail": PLAID_LINK_IN_PROGRESS_DETAIL},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if not production_pilot_link_allowed(user):
+                return Response(
+                    {"detail": PLAID_UNAVAILABLE_DETAIL},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            gateway = PlaidGateway.from_settings()
+            response = gateway.create_link_token(
+                plaid_client_user_id(user),
+                webhook_url,
+                redirect_uri=redirect_uri,
+            )
+            exchange_handle = issue_exchange_handle(
+                user, response.expiration, ENV_PRODUCTION
+            )
+    except PlaidGatewayError:
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    except PlaidEnvironmentMismatch:
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    return Response(
+        {
+            "link_token": response.link_token,
+            "expiration": response.expiration,
+            "exchange_handle": exchange_handle,
+        }
+    )
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def link_token(request):
     """Authenticated initial Link token with the verified webhook URL.
 
-    The exact absolute URL of the public ``plaid-webhook-transactions``
-    receiver is built server-side from this authenticated request
-    (``request.build_absolute_uri(reverse(...))``) so the real Link flow
-    registers it with Plaid via ``webhook`` on ``/link/token/create``. It is
-    never accepted from the browser, never added to a response, and never
-    logged; the response stays exactly ``{link_token, expiration,
-    exchange_handle}``.
+    In Sandbox the exact absolute URL of the public
+    ``plaid-webhook-transactions`` receiver is built server-side from this
+    authenticated request (``request.build_absolute_uri(reverse(...))``) so
+    the Link flow registers it with Plaid via ``webhook``. In the Production
+    pilot the webhook URL is derived from the configured redirect's exact
+    origin and the same path, never the request Host. Neither URL is ever
+    accepted from the browser, added to a response, or logged; the response
+    stays exactly ``{link_token, expiration, exchange_handle}``.
     """
     if not settings.PLAID_ENABLED:
         return Response(
@@ -417,11 +539,22 @@ def link_token(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
+    environment = active_environment()
+    if environment is None:
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    if environment == ENV_PRODUCTION:
+        return _production_link_token(request)
+
     webhook_url = request.build_absolute_uri(reverse("plaid-webhook-transactions"))
     try:
         gateway = PlaidGateway.from_settings()
         response = gateway.create_link_token(
-            plaid_client_user_id(request.user), webhook_url
+            plaid_client_user_id(request.user),
+            webhook_url,
+            redirect_uri=_configured_redirect_uri_or_none(),
         )
     except PlaidGatewayError:
         return Response(
@@ -429,7 +562,9 @@ def link_token(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    exchange_handle = issue_exchange_handle(request.user, response.expiration)
+    exchange_handle = issue_exchange_handle(
+        request.user, response.expiration, ENV_SANDBOX
+    )
     return Response(
         {
             "link_token": response.link_token,
@@ -455,9 +590,9 @@ def exchange(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # Build and validate the Sandbox gateway before claiming the handle so an
-    # invalid runtime configuration (for example a non-Sandbox PLAID_ENV
-    # override) fails closed without consuming anything or calling Plaid.
+    # Build and validate the configured gateway before claiming the handle so
+    # an unsafe runtime environment fails closed without consuming the handle
+    # or calling Plaid.
     try:
         gateway = PlaidGateway.from_settings()
     except PlaidGatewayError:
@@ -466,8 +601,28 @@ def exchange(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
+    environment = active_environment()
+    if environment is None:
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    # A Production exchange minted before foreign-environment rows appeared
+    # must refuse with the fixed 503 before claiming the handle or doing any
+    # provider work, so an already-mixed deployment never calls Plaid.
+    if environment == ENV_PRODUCTION and not production_exchange_allowed(
+        request.user.pk
+    ):
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
     if not claim_exchange_handle(
-        request.user, serializer.validated_data["exchange_handle"]
+        request.user,
+        serializer.validated_data["exchange_handle"],
+        environment,
     ):
         return Response(
             {"detail": EXCHANGE_INVALID_DETAIL},
@@ -504,11 +659,17 @@ def exchange(request):
             item.institution_name,
             token_package,
             key_id,
+            environment,
         )
     except PlaidExchangeDuplicateItem:
         return Response(
             {"detail": EXCHANGE_INVALID_DETAIL},
             status=status.HTTP_400_BAD_REQUEST,
+        )
+    except PlaidPilotRefused:
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     except PlaidExchangeProviderDataError:
         return Response(
@@ -527,6 +688,47 @@ def exchange(request):
             }
         },
         status=(status.HTTP_201_CREATED if result.created else status.HTTP_200_OK),
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def plaid_configuration(request):
+    """Read-only safe Plaid configuration for the authenticated browser.
+
+    Returns exactly ``{environment, can_connect, item_limit}`` with no
+    credentials, provider identifiers, user identifiers, or remaining-billing
+    claims. ``environment`` is the configured sandbox/production name hint,
+    ``can_connect`` is False for a non-pilot or otherwise ineligible user, and
+    ``item_limit`` is the configured Production pilot cap only while the live
+    validated Production gate is open (``null`` otherwise). The server
+    enforces every rule on the actual Link and exchange routes even if a
+    browser ignores this read-only hint, and the route performs no writes.
+    """
+    environment = getattr(settings, "PLAID_ENV", None)
+    if environment not in (ENV_SANDBOX, ENV_PRODUCTION):
+        environment = ENV_SANDBOX
+    live_environment = active_environment()
+    can_connect = False
+    if settings.PLAID_ENABLED:
+        try:
+            if environment == ENV_PRODUCTION:
+                can_connect = production_pilot_link_allowed(request.user)
+            else:
+                can_connect = environment_data_consistent(ENV_SANDBOX)
+        except PlaidEnvironmentMismatch:
+            can_connect = False
+    item_limit = (
+        settings.PLAID_PILOT_ITEM_LIMIT
+        if environment == ENV_PRODUCTION and live_environment == ENV_PRODUCTION
+        else None
+    )
+    return Response(
+        {
+            "environment": environment,
+            "can_connect": can_connect,
+            "item_limit": item_limit,
+        }
     )
 
 
@@ -590,7 +792,9 @@ def connection_link_token(request, pk):
     try:
         gateway = PlaidGateway.from_settings()
         response = gateway.create_update_link_token(
-            plaid_client_user_id(request.user), access_token
+            plaid_client_user_id(request.user),
+            access_token,
+            redirect_uri=_configured_redirect_uri_or_none(),
         )
     except PlaidGatewayError:
         return Response(

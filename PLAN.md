@@ -7,8 +7,12 @@
 - v0.1 (manual tracking MVP) is complete and preserved unchanged below as
   the historical contract. The live preview runbook is in
   `docs/deployment.md`.
-- Active work is the bounded v0.2 Plaid Sandbox milestone, defined in the
-  v0.2 section below and frozen in `docs/plaid.md`.
+- The bounded v0.2 Plaid Sandbox milestone is complete and preserved below as
+  the historical contract, frozen in `docs/plaid.md`.
+- Active work is the bounded v0.3 private Production Plaid pilot, defined in
+  the v0.3 section below and frozen in `docs/plaid-production-pilot.md`. Its
+  real-provider, deployed, and bank acceptance remains pending user
+  configuration and consent.
 - Current visual rules live in `DESIGN.md`; the older MVP-era styling notes
   below are historical and no longer describe the app.
 
@@ -335,3 +339,49 @@ separately reviewed Q03 slice implements user-confirmed transfers and card
 payments, their reporting exclusions, and balance invariance. Refund
 subtraction is contract for a later slice and is not implemented by Q03.
 Safe-to-spend is part of neither the contract nor Q03.
+
+## v0.3 private Production Plaid pilot (active)
+
+Goal: connect ONE own real bank account for ONE owner through Plaid
+Production, read-only, Transactions product only, without weakening any v0.1
+ownership, ledger, or testing rule. The operator contract is frozen in
+`docs/plaid-production-pilot.md`; this section bounds the milestone.
+
+Included:
+
+- A default-off Production gate: `PLAID_ENV=production` requires both
+  `PLAID_ENABLED` and the separate `PLAID_PRODUCTION_ENABLED`, plus
+  `DJANGO_PRODUCTION`, `DEBUG=False`, one exact public HTTPS `/connections`
+  redirect, and one positive pilot owner id. Wrong settings fail startup
+  closed with fixed, secret-free messages.
+- An `environment` stamp on every connection and exchange handle, additive
+  migration, and short-named database CHECK constraints; historical rows stay
+  Sandbox forever.
+- One environment per deployment/database, the single-owner rule, a
+  default-1 item cap counting every persisted Production connection, and an
+  initial-Link lease so two tabs cannot mint concurrently.
+- Stored-token and outbox guards that refuse a foreign environment or
+  non-pilot Production owner before any decrypt or provider work, with no
+  lifecycle, cursor, account, or transaction writes.
+- A read-only authenticated `GET /api/plaid/configuration/` returning
+  `{environment, can_connect, item_limit}` with no secrets.
+- A `plaid_preflight` management command that reports safe readiness
+  booleans/counts without provider calls or mutations.
+
+Excluded (unchanged non-goals): additional users or banks, other Plaid
+products, household budgets, multiple currencies, bank synchronization for
+anyone but the pilot owner, AI financial advice, and billing or self-host
+product packaging.
+
+Delivery: this phase 1 backend foundation on one issue branch with one
+reviewed PR. Real-provider, deployed, and bank acceptance is a later,
+separately authorized step and is never implied by green code.
+
+## After v0.3 (planned)
+
+The approved personal pilot is the product entrance experiment: a small,
+explicitly authorized set of slices covering onboarding, the operator
+runbook, and the Google sign-in slice. It does not add AI features, payment
+billing, or a self-host product. Safe-to-spend, the transfer and card-payment
+ledger (Q02/Q03), and every other `PLAN.md` non-goal remain out until a
+dedicated issue updates this plan.

@@ -8,10 +8,12 @@ from plaid_integration.views import (
     connection_update_complete,
     exchange,
     link_token,
+    plaid_configuration,
     webhook_transactions,
 )
 
 urlpatterns = [
+    path("configuration/", plaid_configuration, name="plaid-configuration"),
     path("link-token/", link_token, name="plaid-link-token"),
     path("exchange/", exchange, name="plaid-exchange"),
     path("connections/", connection_list, name="plaid-connections"),

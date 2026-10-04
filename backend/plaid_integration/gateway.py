@@ -194,17 +194,114 @@ def normalize_webhook_verification_key(key, *, expected_kid):
     )
 
 
-def _environment_host():
-    """Return the Sandbox host or fail closed.
+_PLAID_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
-    Mohr v0.2 supports Plaid Sandbox only. Any other value, including a
-    runtime ``override_settings`` after startup validation, must never
-    select a Production client.
+
+def _is_loopback_host(host):
+    host = (host or "").lower()
+    if host in _PLAID_LOOPBACK_HOSTS or host.startswith("127."):
+        return True
+    return host.endswith(".localhost")
+
+
+def _pilot_redirect_uri_is_safe(value):
+    """Independently re-validate the runtime Production redirect override.
+
+    Startup validation in ``config.settings`` is not the only boundary: a
+    runtime ``override_settings`` or an injected deployment could change the
+    value after startup. Production is selected only when the redirect is one
+    exact public HTTPS ``/connections`` URL on an exact allowed host with no
+    query, fragment, userinfo, wildcard, loopback host, or non-443 port. The
+    value is never logged or included in an error.
     """
-    if settings.PLAID_ENV != "sandbox":
-        logger.warning("Plaid environment is not sandbox; refusing to build a client.")
-        raise PlaidGatewayError(PLAID_UNAVAILABLE_DETAIL)
-    return Environment.Sandbox
+    if not isinstance(value, str) or not value.strip():
+        return False
+    value = value.strip()
+    if "*" in value:
+        return False
+    try:
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme != "https"
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+        or parts.path != "/connections"
+        or port not in (None, 443)
+        or not host
+        or _is_loopback_host(host)
+    ):
+        return False
+    allowed = {
+        entry.split(":")[0].strip().lower()
+        for entry in (
+            getattr(settings, "DJANGO_ALLOWED_HOSTS", None) or settings.ALLOWED_HOSTS
+        )
+        if entry
+    }
+    return host in allowed
+
+
+def _resolve_environment():
+    """Return ``(Environment, name)`` for the current validated runtime.
+
+    Sandbox always resolves. Production resolves only when every safety flag
+    is live at call time: ``PLAID_ENABLED`` and the default-off
+    ``PLAID_PRODUCTION_ENABLED``, ``PRODUCTION`` true, ``DEBUG`` false, one
+    positive ``PLAID_PILOT_USER_ID``, and one validated public HTTPS redirect
+    URI. Every other value, including a post-startup ``override_settings``,
+    fails closed with the fixed safe error before any client is built.
+    """
+    name = getattr(settings, "PLAID_ENV", None)
+    if name == "sandbox":
+        return Environment.Sandbox, "sandbox"
+    if name == "production":
+        production_enabled = getattr(
+            settings, "PLAID_PRODUCTION_ENABLED", False
+        ) and getattr(settings, "PLAID_ENABLED", False)
+        pilot_user_id = getattr(settings, "PLAID_PILOT_USER_ID", None)
+        if (
+            not production_enabled
+            or not getattr(settings, "PRODUCTION", False)
+            or getattr(settings, "DEBUG", False)
+            or not isinstance(pilot_user_id, int)
+            or pilot_user_id <= 0
+            or not _pilot_redirect_uri_is_safe(
+                getattr(settings, "PLAID_REDIRECT_URI", None)
+            )
+        ):
+            logger.warning(
+                "Plaid Production pilot settings are unsafe; refusing to "
+                "build a client."
+            )
+            raise PlaidGatewayError(PLAID_UNAVAILABLE_DETAIL)
+        return Environment.Production, "production"
+    logger.warning("Plaid environment is unknown; refusing to build a client.")
+    raise PlaidGatewayError(PLAID_UNAVAILABLE_DETAIL)
+
+
+def _environment_host():
+    """Return the validated environment host or fail closed."""
+    return _resolve_environment()[0]
+
+
+def active_environment_name():
+    """Return the validated environment name, or ``None`` when unsafe.
+
+    Safe companion to :func:`_resolve_environment` for read-only callers
+    (configuration endpoint, preflight) that must not build a client.
+    """
+    try:
+        return _resolve_environment()[1]
+    except PlaidGatewayError:
+        return None
 
 
 def _normalize_item_error(item):
@@ -258,27 +355,32 @@ class PlaidGateway:
             secret=settings.PLAID_SECRET,
         )
 
-    def create_link_token(self, client_user_id, webhook_url):
+    def create_link_token(self, client_user_id, webhook_url, *, redirect_uri=None):
         """Create an initial Link token that tells Plaid where to send webhooks.
 
         ``webhook_url`` is the exact absolute URL of the public verified
-        webhook receiver; it is built server-side from the authenticated
-        request by the caller (never accepted from the browser) and passed to
+        webhook receiver; it is built server-side by the caller (never
+        accepted from the browser) and passed to
         Plaid's ``LinkTokenCreateRequest.webhook`` so Items created through
         the Link flow know where to deliver Transactions and Item webhooks.
-        Update mode intentionally omits the field, per Plaid's docs.
+        ``redirect_uri``, when supplied, is the exact server-configured
+        callback; it is never accepted from the browser. Update mode
+        intentionally omits the webhook field, per Plaid's docs.
         """
-        request = LinkTokenCreateRequest(
-            client_id=self._client_id,
-            secret=self._secret,
-            client_name="Mohr",
-            language="en",
-            country_codes=[CountryCode("US")],
-            user=LinkTokenCreateRequestUser(client_user_id=client_user_id),
-            products=[Products("transactions")],
-            transactions=LinkTokenTransactions(days_requested=90),
-            webhook=webhook_url,
-        )
+        request_kwargs = {
+            "client_id": self._client_id,
+            "secret": self._secret,
+            "client_name": "Mohr",
+            "language": "en",
+            "country_codes": [CountryCode("US")],
+            "user": LinkTokenCreateRequestUser(client_user_id=client_user_id),
+            "products": [Products("transactions")],
+            "transactions": LinkTokenTransactions(days_requested=90),
+            "webhook": webhook_url,
+        }
+        if redirect_uri is not None:
+            request_kwargs["redirect_uri"] = redirect_uri
+        request = LinkTokenCreateRequest(**request_kwargs)
         try:
             return self._plaid_api.link_token_create(
                 link_token_create_request=request,
@@ -288,27 +390,34 @@ class PlaidGateway:
             logger.warning("Plaid link token creation failed.")
             raise PlaidGatewayError(PLAID_UNAVAILABLE_DETAIL) from None
 
-    def create_update_link_token(self, client_user_id, access_token):
+    def create_update_link_token(
+        self, client_user_id, access_token, *, redirect_uri=None
+    ):
         """Create a server-only update-mode Link token for ONE existing Item.
 
         Update mode reuses the stored permanent ``access_token`` and sends
         the same Mohr client/language/country/user settings as initial Link
         creation, but requests NO ``products`` and NO Transactions-days
-        window (the 90-day history is fixed at the initial Link). The
+        window (the 90-day history is fixed at the initial Link).
+        ``redirect_uri``, when supplied, is the exact server-configured
+        callback; it is never accepted from the browser. The
         ``access_token`` is never logged or interpolated and the raw
         provider response never leaves this boundary. Every provider,
         transport, or timeout condition raises the fixed safe
         :class:`PlaidGatewayError` after the bounded request timeout.
         """
-        request = LinkTokenCreateRequest(
-            client_id=self._client_id,
-            secret=self._secret,
-            client_name="Mohr",
-            language="en",
-            country_codes=[CountryCode("US")],
-            user=LinkTokenCreateRequestUser(client_user_id=client_user_id),
-            access_token=access_token,
-        )
+        request_kwargs = {
+            "client_id": self._client_id,
+            "secret": self._secret,
+            "client_name": "Mohr",
+            "language": "en",
+            "country_codes": [CountryCode("US")],
+            "user": LinkTokenCreateRequestUser(client_user_id=client_user_id),
+            "access_token": access_token,
+        }
+        if redirect_uri is not None:
+            request_kwargs["redirect_uri"] = redirect_uri
+        request = LinkTokenCreateRequest(**request_kwargs)
         try:
             return self._plaid_api.link_token_create(
                 link_token_create_request=request,

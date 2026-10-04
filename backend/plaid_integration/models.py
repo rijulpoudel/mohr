@@ -20,6 +20,18 @@ class PlaidConnectionStatus(models.TextChoices):
     DISCONNECTED = "disconnected", "Disconnected"
 
 
+class PlaidEnvironment(models.TextChoices):
+    """Deployment environment stamped on every connection and handle.
+
+    Sandbox is the historical default so every pre-existing row stays
+    Sandbox forever; Production rows can only be created by the explicitly
+    authorized private pilot. See ``docs/plaid-production-pilot.md``.
+    """
+
+    SANDBOX = "sandbox", "Sandbox"
+    PRODUCTION = "production", "Production"
+
+
 class TransactionsUpdateStatus(models.TextChoices):
     NOT_READY = "not_ready", "Not ready"
     INITIAL_UPDATE_COMPLETE = "initial_update_complete", "Initial update complete"
@@ -36,6 +48,11 @@ class PlaidConnection(models.Model):
         related_name="plaid_connections",
     )
     item_id = models.CharField(max_length=100)
+    environment = models.CharField(
+        max_length=10,
+        choices=PlaidEnvironment.choices,
+        default=PlaidEnvironment.SANDBOX,
+    )
     access_token_encrypted = models.TextField(null=True, blank=True)
     encryption_key_id = models.CharField(max_length=64, null=True, blank=True)
     institution_name = models.CharField(max_length=200)
@@ -67,6 +84,10 @@ class PlaidConnection(models.Model):
             models.CheckConstraint(
                 condition=models.Q(status__in=PlaidConnectionStatus.values),
                 name="plaid_connection_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(environment__in=PlaidEnvironment.values),
+                name="plaid_conn_env_valid",
             ),
             models.CheckConstraint(
                 condition=(
@@ -164,6 +185,11 @@ class PlaidExchangeHandle(models.Model):
         related_name="plaid_exchange_handles",
     )
     digest = models.CharField(max_length=64)
+    environment = models.CharField(
+        max_length=10,
+        choices=PlaidEnvironment.choices,
+        default=PlaidEnvironment.SANDBOX,
+    )
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -174,6 +200,10 @@ class PlaidExchangeHandle(models.Model):
             models.UniqueConstraint(
                 fields=["digest"],
                 name="plaid_exchange_handle_digest_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(environment__in=PlaidEnvironment.values),
+                name="plaid_exchange_env_valid",
             ),
         ]
 
