@@ -227,6 +227,10 @@ The collection accepts the optional filters `account`, `category`, `transaction_
 
 Every endpoint requires an authenticated session, and unauthenticated requests return `401` before method dispatch. Authenticated clients may use only the methods listed above; unsupported methods return `405`. `POST`, `PATCH`, and `DELETE` additionally require the CSRF token from `/api/auth/csrf/`, sent as the `X-CSRFToken` header, and a failed CSRF check returns `403`.
 
+### CSV export
+
+The Transactions screen can export the results it is currently showing as a UTF-8 CSV file named `mohr-transactions.csv`. The export uses the in-memory results already loaded for that view, so it reflects exactly the rows and filters on screen; there is no server-side export, streaming, or pagination. Columns are `Date`, `Type`, `Amount (USD)`, `Account`, `Category`, `Note`, `Bank description`, `Source`, `Pending`, `Transaction import pending`, `Account import pending`, and `Transfer`; amounts are positive USD values and the `Type` column gives the direction. This file is a convenience view, not a lossless backup: `Pending`, `Transaction import pending`, `Transfer`, and `Account import pending` rows should not simply be summed into spending, and the JSON data download remains the exact source of originals. Text that could be read as a spreadsheet formula is prefixed with a leading tab, which is a mitigation for spreadsheet import and not a universal guarantee.
+
 ## Monthly Budgets API
 
 Budgets routes live under `/api/budgets/`. Every request must come from an authenticated session, and ownership always comes from that session, never from client input. An object ID never grants access: requesting another user's budget returns `404`, the same as a missing ID, so the response never reveals whether another user owns that ID.

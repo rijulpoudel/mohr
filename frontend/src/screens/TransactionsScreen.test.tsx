@@ -6987,3 +6987,344 @@ describe('transaction action accessible names', () => {
     expect(document.getElementById('transaction-delete-2')).toHaveFocus()
   })
 })
+
+function installDownloadCapture() {
+  const blobs: Blob[] = []
+  const createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+    blobs.push(blob as Blob)
+    return `blob:mohr-${blobs.length}`
+  })
+  const revokeObjectURL = vi.fn()
+  class CapturedUrl extends URL {}
+  Object.assign(CapturedUrl, { createObjectURL, revokeObjectURL })
+  vi.stubGlobal('URL', CapturedUrl)
+  return {
+    blobs,
+    createObjectURL,
+    revokeObjectURL,
+    async readBytes(blob: Blob): Promise<Uint8Array> {
+      return await new Promise<Uint8Array>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () =>
+          resolve(new Uint8Array(reader.result as ArrayBuffer))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsArrayBuffer(blob)
+      })
+    },
+    async readText(blob: Blob): Promise<string> {
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsText(blob)
+      })
+    },
+  }
+}
+
+describe('transactions CSV export', () => {
+  function exportButton(): HTMLElement {
+    return screen.getByRole('button', { name: 'Export CSV' })
+  }
+
+  it('CSV export downloads the shown rows in order with the exact header, filename, and a deferred revoke', async () => {
+    const download = installDownloadCapture()
+    const mock = installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse(serverOrderedTransactions()),
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clicks: HTMLAnchorElement[] = []
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clicks.push(this)
+        // The object URL must still be alive while the native click runs; the
+        // revoke is deferred to a later task.
+        expect(download.revokeObjectURL).not.toHaveBeenCalled()
+      })
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.click(exportButton())
+
+      expect(download.createObjectURL).toHaveBeenCalledTimes(1)
+      const blob = download.blobs[0]
+      expect(blob.type).toBe('text/csv;charset=utf-8')
+      expect(clicks).toHaveLength(1)
+      expect(clicks[0].download).toBe('mohr-transactions.csv')
+      expect(clicks[0].href).toContain('blob:mohr-1')
+      expect(clicks[0].isConnected).toBe(false)
+
+      const expected =
+        '\uFEFF"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Pending","Transaction import pending","Account import pending","Transfer"\r\n' +
+        '"2026-09-11","income","2500.00","Savings","Salary","Monthly paycheck","","manual","no","no","no","no"\r\n' +
+        '"2026-09-10","expense","12.50","Everyday Checking","Food","","","manual","no","no","no","no"\r\n' +
+        '"2026-09-09","expense","45.00","Everyday Checking","Food","Dinner","","manual","no","no","no","no"\r\n'
+      const bytes = await download.readBytes(blob)
+      expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf])
+      expect(
+        new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes),
+      ).toBe(expected)
+
+      await waitFor(() =>
+        expect(download.revokeObjectURL).toHaveBeenCalledWith('blob:mohr-1'),
+      )
+
+      expect(transactionRequests(mock)).toBe(1)
+      expect(calls(mock, '/api/accounts/')).toHaveLength(1)
+      expect(calls(mock, '/api/categories/')).toHaveLength(1)
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('CSV export honors the selected account filter after a delayed response and is disabled while the refresh is in flight', async () => {
+    const download = installDownloadCapture()
+    const filtered = deferred<Response>()
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        (url) => {
+          if (url === '/api/transactions/?account=2') return filtered.promise
+          return jsonResponse(serverOrderedTransactions())
+        },
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.selectOptions(screen.getByLabelText('Account'), '2')
+
+      expect(exportButton()).toBeDisabled()
+      expect(download.createObjectURL).not.toHaveBeenCalled()
+
+      await act(async () => {
+        filtered.resolve(
+          jsonResponse([
+            transactionFixture({
+              id: 9,
+              account: 2,
+              category: 1,
+              transaction_type: 'income',
+              amount: '2500.00',
+              date: '2026-09-11',
+              note: 'Filtered paycheck',
+            }),
+          ]),
+        )
+      })
+      expect(await screen.findByText('Filtered paycheck')).toBeInTheDocument()
+      expect(exportButton()).toBeEnabled()
+
+      await user.click(exportButton())
+      const text = await download.readText(download.blobs[0])
+      expect(text).toContain('"Filtered paycheck"')
+      expect(text).not.toContain('Dinner')
+      expect(text).not.toContain('"Monthly paycheck"')
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('CSV export is disabled during initial load', async () => {
+    const loading = deferred<Response>()
+    installFetchMock(authenticatedTransactionsHandler(() => loading.promise))
+    renderApp('/transactions')
+    expect(
+      await screen.findByText('Loading your transactions…'),
+    ).toBeInTheDocument()
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled when there are no results', async () => {
+    installFetchMock(authenticatedTransactionsHandler(() => jsonResponse([])))
+    renderApp('/transactions')
+    expect(await screen.findByText(/No transactions yet/)).toBeInTheDocument()
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled after a list error', async () => {
+    installFetchMock(
+      authenticatedTransactionsHandler(() =>
+        jsonResponse({ detail: 'Server exploded.' }, 500),
+      ),
+    )
+    renderApp('/transactions')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Server exploded.',
+    )
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled while an edit form is open', async () => {
+    const rows = [
+      transactionFixture({
+        id: 1,
+        account: 1,
+        category: 2,
+        transaction_type: 'expense',
+        amount: '12.50',
+        date: '2026-09-10',
+        note: 'Groceries',
+      }),
+    ]
+    installFetchMock(editListHandler(rows))
+    renderApp('/transactions')
+    await screen.findByText('Groceries')
+
+    const user = userEvent.setup()
+    await openEditorFor(user, 0)
+    expect(exportButton()).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await screen.findByRole('button', { name: /^Edit transaction / })
+    expect(exportButton()).toBeEnabled()
+  })
+
+  it('CSV export is disabled while a delete confirmation is open', async () => {
+    const rows = [
+      transactionFixture({
+        id: 1,
+        account: 1,
+        category: 2,
+        transaction_type: 'expense',
+        amount: '12.50',
+        date: '2026-09-10',
+        note: 'Groceries',
+      }),
+    ]
+    installFetchMock(deleteListHandler(rows))
+    renderApp('/transactions')
+    await screen.findByText('Groceries')
+
+    const user = userEvent.setup()
+    await openDeleteFor(user, 0)
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled for a reversed date draft and never creates a file', async () => {
+    const download = installDownloadCapture()
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        (url) => {
+          if (url === '/api/transactions/?start_date=2026-09-30') {
+            return jsonResponse([
+              transactionFixture({
+                id: 11,
+                account: 1,
+                category: 2,
+                transaction_type: 'expense',
+                amount: '77.00',
+                date: '2026-09-30',
+                note: 'After September start',
+              }),
+            ])
+          }
+          return jsonResponse(serverOrderedTransactions())
+        },
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    renderApp('/transactions')
+    await screen.findByText('Monthly paycheck')
+    expect(exportButton()).toBeEnabled()
+
+    fireEvent.change(screen.getByLabelText('Start date'), {
+      target: { value: '2026-09-30' },
+    })
+    expect(await screen.findByText('After September start')).toBeInTheDocument()
+    expect(exportButton()).toBeEnabled()
+
+    fireEvent.change(screen.getByLabelText('End date'), {
+      target: { value: '2026-09-01' },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Start date must not be after end date.',
+    )
+    expect(exportButton()).toBeDisabled()
+    fireEvent.click(exportButton())
+    expect(download.createObjectURL).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('End date'), {
+      target: { value: '2026-10-01' },
+    })
+    await waitFor(() => expect(exportButton()).toBeEnabled())
+  })
+
+  it('CSV export shows a fixed alert and creates no file when the object URL cannot be created', async () => {
+    const createObjectURL = vi.fn(() => {
+      throw new Error('object URL unavailable')
+    })
+    class FailingUrl extends URL {}
+    Object.assign(FailingUrl, {
+      createObjectURL,
+      revokeObjectURL: vi.fn(),
+    })
+    vi.stubGlobal('URL', FailingUrl)
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse(serverOrderedTransactions()),
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.click(exportButton())
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('Could not prepare the CSV download.')
+      expect(alert).not.toHaveTextContent('object URL unavailable')
+      expect(clickSpy).not.toHaveBeenCalled()
+      expect(document.querySelector('a[download]')).toBeNull()
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('CSV export cleans up the anchor and defers the revoke when the native click fails', async () => {
+    const download = installDownloadCapture()
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse(serverOrderedTransactions()),
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {
+        throw new Error('click blocked')
+      })
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.click(exportButton())
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not prepare the CSV download.',
+      )
+      expect(document.querySelector('a[download]')).toBeNull()
+      await waitFor(() =>
+        expect(download.revokeObjectURL).toHaveBeenCalledWith('blob:mohr-1'),
+      )
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+})

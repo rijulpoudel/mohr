@@ -49,6 +49,10 @@ function flag(value: boolean): string {
   return value ? 'yes' : 'no'
 }
 
+// Ponytail: exports the already-loaded in-memory page, so its ceiling is one
+// API response; a large or paginated export needs a server-side streaming
+// upgrade rather than growing this pure formatter. Inputs are trusted as the
+// runtime API parser already validated them, not arbitrary values.
 export function transactionsToCsv(
   transactions: readonly Transaction[],
   accounts: readonly Pick<Account, 'id' | 'name' | 'sync_pending'>[],

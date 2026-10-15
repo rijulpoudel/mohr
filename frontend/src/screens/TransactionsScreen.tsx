@@ -22,8 +22,11 @@ import {
 } from '../format/ledger'
 import { decimalToCents, formatMoney, formatSignedMoney } from '../format/money'
 import { formatMonthLabel } from '../format/month'
+import { transactionsToCsv } from '../format/transactionsCsv'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
+const EXPORT_FAILURE_MESSAGE = 'Could not prepare the CSV download.'
+const CSV_FILENAME = 'mohr-transactions.csv'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
 const REVERSED_RANGE_MESSAGE = 'Start date must not be after end date.'
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
@@ -1443,6 +1446,7 @@ export function TransactionsScreen() {
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
   const metaPromiseRef = useRef<Promise<[Account[], Category[]]> | null>(null)
   const requestSeqRef = useRef(0)
   const mountedRef = useRef(true)
@@ -1708,6 +1712,49 @@ export function TransactionsScreen() {
     refreshing ||
     editingId !== null ||
     deletingId !== null
+  // A draft that is not a strict date, or a reversed range, can leave earlier
+  // rows visible even though they no longer match the typed dates, so export
+  // must not present them as the current selection.
+  const draftDateInvalid =
+    (draft.start !== '' && !isStrictDate(draft.start)) ||
+    (draft.end !== '' && !isStrictDate(draft.end))
+  const exportDisabled =
+    rowLocked ||
+    dateError !== null ||
+    draftDateInvalid ||
+    state.status !== 'ready' ||
+    state.transactions.length === 0
+
+  function handleExportCsv(): void {
+    if (exportDisabled) return
+    if (state.status !== 'ready') return
+    setExportError(null)
+    let objectUrl: string | null = null
+    let anchor: HTMLAnchorElement | null = null
+    try {
+      const csv = transactionsToCsv(state.transactions, accounts, categories)
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+      objectUrl = URL.createObjectURL(blob)
+      anchor = document.createElement('a')
+      anchor.href = objectUrl
+      anchor.download = CSV_FILENAME
+      document.body.appendChild(anchor)
+      anchor.click()
+    } catch {
+      setExportError(EXPORT_FAILURE_MESSAGE)
+    } finally {
+      if (anchor !== null) anchor.remove()
+      if (objectUrl !== null) {
+        // Give the browser one task to start the native download before the
+        // object URL is revoked. The browser alone decides whether a file is
+        // written to disk, so no saved-to-disk claim is made.
+        const url = objectUrl
+        window.setTimeout(() => {
+          URL.revokeObjectURL(url)
+        }, 0)
+      }
+    }
+  }
 
   return (
     <div className="screen">
@@ -1715,10 +1762,33 @@ export function TransactionsScreen() {
         <h2 ref={headingRef} tabIndex={-1}>
           Transactions
         </h2>
-        <a className="btn btn-secondary" href="#transaction-create-heading">
-          Add transaction
-        </a>
+        <div className="transactions-header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleExportCsv}
+            disabled={exportDisabled}
+            aria-describedby="transactions-export-hint"
+          >
+            Export CSV
+          </button>
+          <a className="btn btn-secondary" href="#transaction-create-heading">
+            Add transaction
+          </a>
+        </div>
       </header>
+      <p
+        id="transactions-export-hint"
+        className="field-hint transactions-export-hint"
+      >
+        Exports only shown results, with pending, import, and transfer flags.
+        This file contains private financial data. Store it securely.
+      </p>
+      {exportError !== null && (
+        <div className="error-summary" role="alert">
+          {exportError}
+        </div>
+      )}
       <div className="transactions-layout">
         <section
           className="transactions-history"
