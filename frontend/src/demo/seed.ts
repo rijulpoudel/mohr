@@ -1,5 +1,6 @@
 import type { Category } from '../api/categories'
 import type { Transaction } from '../api/transactions'
+import { addDays } from '../planning/calendar'
 import { fromCents, type DemoAccount, type DemoBudget, type DemoLedger } from './model'
 
 const expenseNames = ['Housing', 'Food', 'Travel', 'Shopping', 'Transit', 'Leisure'] as const
@@ -92,8 +93,11 @@ export function seedDemo(today: string): DemoLedger {
     add(period + '-15', checking, 'Salary', pay / 2n, 'Willow Design Co.')
     add(period + '-18', checking, 'Food', food - food / 2n, 'Green Valley Grocer')
     add(period + '-21', savings, 'Freelance', freelance, 'Fieldstone Studio')
-    add(period + '-26', checking, 'Leisure', leisure, 'Parkway Concert Hall')
+    const music = 1299n
+    add(period + '-26', checking, 'Leisure', leisure - music, 'Parkway Concert Hall')
     cursor.setUTCMonth(cursor.getUTCMonth() + 1)
+    const monthEnd = addDays(cursor.toISOString().slice(0, 10), -1)
+    add(monthEnd, checking, 'Leisure', music, 'Canopy Music')
   }
 
   // Fit all posted activity into elapsed days, even on the first of the month.

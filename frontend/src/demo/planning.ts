@@ -1,11 +1,20 @@
 import { isValidAccountOrCategoryName } from '../format/name'
 import { normalizeTransactionAmount } from '../format/transactionAmount'
 import { addDays, isCalendarDate } from '../planning/calendar'
+import { merchant, type Charge } from '../planning/detection'
 import type { Bill, Frequency, PlanningData, SpendPlan } from '../planning/types'
 import { DemoError, nextId, type DemoLedger, type DemoMethod } from './model'
-import { demoAccounts } from './reports'
+import { demoAccounts, newestFirst, posted } from './reports'
 
-type DemoPlanning = Pick<PlanningData, 'bills' | 'plan'>
+type DemoPlanning = Pick<PlanningData, 'bills' | 'plan'> & {
+  // A review stays with the original account and merchant if a charge changes.
+  reviews: Map<string, 'dismissed' | number>
+}
+
+function reviewKey(account: number, name: string) {
+  const normalized = merchant(name)
+  return normalized && account + ':' + normalized
+}
 
 export function seedPlanning(today: string): DemoPlanning {
   const account = 1
@@ -28,6 +37,7 @@ export function seedPlanning(today: string): DemoPlanning {
   schedule(25, 'subscription', 'Cloud Album', '39.99', 'yearly')
   return {
     bills,
+    reviews: new Map(),
     plan: {
       account, payday: addDays(today, 14), essentials: '360.00', other: '702.79', cushion: '10000.00',
     },
@@ -38,7 +48,8 @@ export function seedPlanning(today: string): DemoPlanning {
 // moves it from the reserved list into the ledger balance in one step.
 export function planningSnapshot(ledger: DemoLedger, planning: DemoPlanning): PlanningData {
   return {
-    ...planning,
+    bills: planning.bills,
+    plan: planning.plan,
     accounts: demoAccounts(ledger).map(row => ({
       id: row.id, name: row.name, account_type: row.account_type,
       current_balance: row.current_balance, is_archived: row.is_archived,
@@ -52,6 +63,46 @@ export function planningSnapshot(ledger: DemoLedger, planning: DemoPlanning): Pl
         note: t.note || t.provider_name, status: t.is_pending ? 'pending' : 'planned',
       })),
   }
+}
+
+export function paymentHistory(ledger: DemoLedger, planning: DemoPlanning, today: string): Charge[] {
+  const active = new Set(ledger.accounts.filter(a => !a.is_archived).map(a => a.id))
+  const charges: Charge[] = []
+  for (const row of posted(ledger).sort(newestFirst)) {
+    if (!active.has(row.account) || row.transaction_type !== 'expense' ||
+        row.is_transfer || row.refund_category !== null || row.date > today) continue
+    const name = row.provider_name.trim() || row.note.trim()
+    if (!name) continue
+    const { id, account, date, amount } = row
+    const link = planning.reviews.get(reviewKey(account, name))
+    charges.push({ id, account, name, date, amount, review: typeof link === 'number' ? 'tracked' : link ?? null })
+  }
+  return charges
+}
+
+function reviewSource(ledger: DemoLedger, planning: DemoPlanning, today: string, id: unknown) {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
+    throw new DemoError('Choose a valid payment.', 'source_transaction')
+  }
+  const charge = paymentHistory(ledger, planning, today).find(row => row.id === id)
+  if (!charge) throw new DemoError('Not found.', undefined, 404)
+  const key = reviewKey(charge.account, charge.name)
+  if (!key) throw new DemoError('Not found.', undefined, 404)
+  if (charge.review === 'tracked') throw new DemoError('This payment is already tracked.')
+  return { ...charge, key }
+}
+
+export function writeDismissal(
+  ledger: DemoLedger,
+  planning: DemoPlanning,
+  method: 'POST' | 'DELETE',
+  id: number,
+  today: string,
+) {
+  if (!Number.isSafeInteger(id) || id < 1) throw new DemoError('Not found.', undefined, 404)
+  const { key } = reviewSource(ledger, planning, today, id)
+  if (method === 'POST') planning.reviews.set(key, 'dismissed')
+  else planning.reviews.delete(key)
 }
 
 function reserve(body: Record<string, unknown>, field: 'essentials' | 'other' | 'cushion') {
@@ -95,6 +146,7 @@ export function writeBill(
   method: DemoMethod,
   id: number | null,
   body: Record<string, unknown>,
+  today: string,
 ): Bill | null {
   const { bills } = planning
   const index = bills.findIndex(bill => bill.id === id)
@@ -102,6 +154,9 @@ export function writeBill(
   if (method !== 'POST' && !previous) throw new DemoError('Not found.', undefined, 404)
   if (method === 'DELETE') {
     bills.splice(index, 1)
+    for (const [source, linked] of planning.reviews) {
+      if (linked === id) planning.reviews.delete(source)
+    }
     return null
   }
   const fields: Record<string, unknown> = { ...previous, ...body }
@@ -129,6 +184,13 @@ export function writeBill(
   const saved: Bill = {
     id: previous?.id ?? nextId(bills), account: account.id,
     name, amount, kind, frequency, start_date, next_index, paused,
+  }
+  if ('source_transaction' in body) {
+    if (method !== 'POST') throw new DemoError('A payment can only be linked when creating a schedule.')
+    const charge = reviewSource(ledger, planning, today, body.source_transaction)
+    if (charge.account !== account.id) throw new DemoError('Choose the payment’s original account.', 'account')
+    if (charge.review === 'dismissed') throw new DemoError('Restore this suggestion before saving it.')
+    planning.reviews.set(charge.key, saved.id)
   }
   if (previous) bills[index] = saved
   else bills.push(saved)
