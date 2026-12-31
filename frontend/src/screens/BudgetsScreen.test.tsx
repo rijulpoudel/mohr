@@ -553,8 +553,10 @@ describe('budgets list', () => {
     expect(await screen.findByText('Loading your budgets…')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('link', { name: 'Accounts' }))
+    // The loading heading is replaced when the Accounts page is ready.
+    await screen.findByText(/No accounts yet/)
     expect(
-      await screen.findByRole('heading', { name: 'Accounts' }),
+      screen.getByRole('heading', { name: 'Accounts' }),
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/accounts')
 

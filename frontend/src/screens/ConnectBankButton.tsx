@@ -333,6 +333,16 @@ export function ConnectBankButton({
           {PREPARING_MESSAGE}
         </p>
       )}
+      {flowStatus === 'linking' && (
+        <p role="status" className="notice">
+          Finish connecting in the bank window.
+        </p>
+      )}
+      {flowStatus === 'exchanging' && (
+        <p role="status" className="notice">
+          Saving your bank connection…
+        </p>
+      )}
       {flowStatus === 'syncing' && (
         <p role="status" className="notice">
           {IMPORTING_MESSAGE}

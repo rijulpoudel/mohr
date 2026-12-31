@@ -216,10 +216,11 @@ describe('Plaid OAuth return', () => {
     expect(requestLog(mock).join(' ')).not.toContain('oauth_state_id')
   })
 
-  it('resumes an existing bank repair at the limit without exchanging a public token', async () => {
+  it.each(['updating', 'active'])('resumes a repair at the limit when the bank is now %s', async (status) => {
+    let returned = false
     const mock = setup({
       [CONFIG]: () => jsonResponse({ ...config, can_connect: false }),
-      [LIST]: () => jsonResponse([bank]),
+      [LIST]: () => jsonResponse(returned ? [{ ...bank, status }] : [bank]),
       [RESUME]: () => jsonResponse({ ...continuation, connection_id: 3, exchange_handle: null }),
     })
     const app = renderApp('/connections')
@@ -227,6 +228,7 @@ describe('Plaid OAuth return', () => {
     await waitFor(() => expect(link.open).toHaveBeenCalledTimes(1))
     const id = flowHeader(mock, UPDATE)
     expect(id).toBeTruthy()
+    returned = true
     app.unmount()
     renderApp(REDIRECT)
     await waitFor(() => expect(link.open).toHaveBeenCalledTimes(2))
@@ -238,6 +240,31 @@ describe('Plaid OAuth return', () => {
     await waitFor(() => expect(calls(mock, COMPLETE, 'POST')).toHaveLength(1))
     expect(calls(mock, EXCHANGE, 'POST')).toHaveLength(0)
     expect(sessionStorage.length).toBe(0)
+  })
+
+  it('does not cancel an attempt another tab may have already resumed', async () => {
+    const mock = setup({ [RESUME]: () => jsonResponse({}, 404) })
+    const app = await startInitial()
+    app.unmount()
+    renderApp(REDIRECT)
+    await screen.findByRole('alert')
+    expect(calls(mock, CANCEL, 'POST')).toHaveLength(0)
+    expect(sessionStorage.length).toBe(0)
+    expect(link.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('explains a pending return while the bank opens and the exchange is in flight', async () => {
+    const pending = deferred<Response>()
+    setup({ [EXCHANGE]: () => pending.promise })
+    const app = await startInitial()
+    app.unmount()
+    renderApp(REDIRECT)
+    await waitFor(() => expect(link.open).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('status')).toHaveTextContent(/bank window/i)
+    act(() => link.load.mock.calls.at(-1)![0].onSuccess('public-synthetic'))
+    expect(screen.getByRole('status')).toHaveTextContent(/saving/i)
+    await act(async () => pending.resolve(jsonResponse({}, 503)))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
 
   it('releases a cancelled flow and blocks replay of the callback', async () => {
@@ -259,6 +286,7 @@ describe('Plaid OAuth return', () => {
     '?oauth_state_id=',
     '?oauth_state_id=first&oauth_state_id=second',
     '?oauth_state_id=first&redirect=https://example.invalid',
+    '?oauth_state_id=first#',
     '?oauth_state_id=first#second',
   ])('refuses a malformed callback %s', async (search) => {
     const mock = setup()

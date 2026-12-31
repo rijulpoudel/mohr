@@ -707,10 +707,10 @@ describe('transactions list', () => {
     const nav = await screen.findByRole('navigation', { name: 'Primary' })
     await user.click(within(nav).getByRole('link', { name: 'Accounts' }))
 
-    expect(
-      await screen.findByRole('heading', { name: 'Accounts' }),
-    ).toBeInTheDocument()
     expect(await screen.findAllByText('Everyday Checking')).not.toHaveLength(0)
+    expect(
+      screen.getByRole('heading', { name: 'Accounts' }),
+    ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/accounts')
     expect(calls(mock, '/api/transactions/')).toHaveLength(1)
     expect(calls(mock, '/api/accounts/')).toHaveLength(2)
