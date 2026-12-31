@@ -1285,7 +1285,10 @@ function CreateTransactionForm({
     if (!setupLoaded) return
     if (initialJump.current) {
       initialJump.current = false
-      if (document.activeElement === document.body) {
+      // WebKit can leave focus on the shared main landmark after a tap.
+      // Respect anyone who has already moved to a control while setup loaded.
+      const active = document.activeElement
+      if (active === document.body || active?.id === 'main') {
         const heading = document.getElementById('transaction-create-heading')
         heading?.focus()
         heading?.scrollIntoView?.({ block: 'start' })

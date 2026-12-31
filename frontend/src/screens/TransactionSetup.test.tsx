@@ -51,6 +51,22 @@ function serve(handler: FetchHandler) {
 }
 
 describe('first transaction setup', () => {
+  it('follows the add link when the previous screen left focus on the main landmark', async () => {
+    const accounts = deferred<Response>()
+    serve((url) => {
+      if (url === '/api/accounts/') return accounts.promise
+      if (url === '/api/categories/') return jsonResponse([])
+      return jsonResponse({}, 404)
+    })
+    renderApp('/transactions#transaction-create-heading')
+    const main = await screen.findByRole('main')
+    main.focus()
+    expect(main).toHaveFocus()
+    await act(async () => { accounts.resolve(jsonResponse([])) })
+    await screen.findByLabelText('Opening balance')
+    expect(screen.getByRole('heading', { name: 'Add transaction' })).toHaveFocus()
+  })
+
   it('creates checking, saves a chosen category, then returns to the same draft', async () => {
     const user = userEvent.setup()
     const mock = serve((url, init) => {
