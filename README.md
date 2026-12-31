@@ -229,7 +229,11 @@ Every endpoint requires an authenticated session, and unauthenticated requests r
 
 ### CSV export
 
-The Transactions screen can export the results it is currently showing as a UTF-8 CSV file named `mohr-transactions.csv`. The export uses the in-memory results already loaded for that view, so it reflects exactly the rows and filters on screen; there is no server-side export, streaming, or pagination. Columns are `Date`, `Type`, `Amount (USD)`, `Account`, `Category`, `Note`, `Bank description`, `Source`, `Pending`, `Transaction import pending`, `Account import pending`, and `Transfer`; amounts are positive USD values and the `Type` column gives the direction. This file is a convenience view, not a lossless backup: `Pending`, `Transaction import pending`, `Transfer`, and `Account import pending` rows should not simply be summed into spending, and the JSON data download remains the exact source of originals. Text that could be read as a spreadsheet formula is prefixed with a leading tab, which is a mitigation for spreadsheet import and not a universal guarantee.
+On Transactions, apply any search and filters, then choose **Export CSV**. Mohr creates `mohr-transactions.csv` from the rows on screen in their current order. The download makes no extra request. Keep the file private.
+
+The UTF-8 file includes the date, type, USD amount, account, category, note, bank description and source. Amounts are positive. Use the type for direction and check the pending, import and transfer flags before totaling spending.
+
+Mohr quotes each cell and adds a tab before text a spreadsheet might interpret as a formula. Spreadsheet apps can reinterpret cells when opening or saving the file. Import free-text columns as text. The separate [JSON download](docs/data-export.md) preserves original notes, account names and category names. It omits bank descriptions.
 
 ## Monthly Budgets API
 

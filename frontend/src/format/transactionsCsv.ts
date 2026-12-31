@@ -26,33 +26,20 @@ const HEADER = [
 // forms of = + - @; \p{Cc} avoids literal control bytes in the pattern.
 const FORMULA_PATTERN = /^[\s\p{Cc}]*[=+\-@＝＋－＠\t\r\n]/u
 
-// Mitigation for spreadsheet import, not a universal safety guarantee and not
-// a lossless backup: OWASP states no CSV sanitization is universal and quoted
-// cells can still be re-interpreted on re-save. The original JSON export
-// remains the source for exact originals. A single leading tab is used because
-// it is Excel-resistant on re-save, and it preserves the stored text verbatim
-// so nothing is stripped or trimmed. Pairing this with RFC 4180 quoting is
-// required but not sufficient.
-function needsFormulaPrefix(text: string): boolean {
-  return FORMULA_PATTERN.test(text)
-}
-
 function encodeCell(value: string): string {
   return `"${value.replace(/"/g, '""')}"`
 }
 
 function encodeTextCell(value: string): string {
-  return encodeCell(needsFormulaPrefix(value) ? `\t${value}` : value)
+  // Quoting alone can leave a spreadsheet formula active on import.
+  return encodeCell(FORMULA_PATTERN.test(value) ? `\t${value}` : value)
 }
 
 function flag(value: boolean): string {
   return value ? 'yes' : 'no'
 }
 
-// Ponytail: exports the already-loaded in-memory page, so its ceiling is one
-// API response; a large or paginated export needs a server-side streaming
-// upgrade rather than growing this pure formatter. Inputs are trusted as the
-// runtime API parser already validated them, not arbitrary values.
+// Export the validated snapshot in display order, including pending rows.
 export function transactionsToCsv(
   transactions: readonly Transaction[],
   accounts: readonly Pick<Account, 'id' | 'name' | 'sync_pending'>[],
