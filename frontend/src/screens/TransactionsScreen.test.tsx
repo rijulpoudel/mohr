@@ -2160,12 +2160,44 @@ describe('transaction creation form', () => {
   })
 
   it.each([
+    ['5', '5.00'],
+    ['5.5', '5.50'],
+    ['005.5', '5.50'],
+    ['0.01', '0.01'],
+    ['9999999999.99', '9999999999.99'],
+  ])('submits a typed amount of %s as %s', async (input, expected) => {
+    const mock = installFetchMock(
+      authenticatedCreateHandler({
+        transactions: (_url, init) =>
+          init?.method === 'POST'
+            ? jsonResponse(transactionFixture({ category: 2, amount: expected }), 201)
+            : jsonResponse([]),
+      }),
+    )
+    renderApp('/transactions')
+    await screen.findByText(/No transactions yet/)
+
+    const user = userEvent.setup()
+    await fillValidCreateForm(user, { account: '1', category: '2', amount: input })
+    expect(screen.getByLabelText('Amount')).toHaveValue(input)
+    await user.click(screen.getByRole('button', { name: 'Create transaction' }))
+
+    const posts = calls(mock, '/api/transactions/', 'POST')
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(String(posts[0][1]?.body)).amount).toBe(expected)
+    expect(await screen.findByText('Transaction created.')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['whole zero', '0'],
+    ['tenths zero', '0.0'],
     ['zero', '0.00'],
     ['double-zero', '00.00'],
     ['negative', '-12.50'],
     ['exponent', '1e3'],
-    ['one decimal', '12.5'],
+    ['trailing point', '12.'],
     ['three decimals', '12.345'],
+    ['eleven whole digits', '10000000000'],
     ['thirteen digits', '12345678901.23'],
   ])(
     'rejects an invalid %s amount before any network call',
@@ -2196,6 +2228,9 @@ describe('transaction creation form', () => {
       expect(await screen.findByLabelText('Amount')).toHaveAttribute(
         'aria-invalid',
         'true',
+      )
+      expect(screen.getByLabelText('Amount')).toHaveAccessibleDescription(
+        /positive amount.*up to 2 decimal places/i,
       )
       expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(0)
       expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
@@ -3685,6 +3720,76 @@ async function openEditorFor(user: ReturnType<typeof userEvent.setup>, index = 0
 }
 
 describe('transaction editing', () => {
+  it.each([
+    ['5', '5.00'],
+    ['5.5', '5.50'],
+  ])('edits a typed amount of %s as %s', async (input, expected) => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2 })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    expect(field).toHaveAttribute('inputmode', 'decimal')
+    await user.clear(field)
+    await user.type(field, input)
+    expect(field).toHaveValue(input)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ amount: expected })
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+  })
+
+  it('ignores equivalent amounts when comparing edited fields', async () => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2, amount: '12.50' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    await user.clear(field)
+    await user.type(field, '12.5')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Make at least one change')
+    expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(0)
+    expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
+    expect(field).toHaveValue('12.5')
+
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      note: 'Groceries today',
+    })
+  })
+
+  it('keeps the bank amount read-only while allowing a note edit', async () => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2, source: 'plaid' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    expect(field).toHaveAttribute('readonly')
+    expect(field).toHaveAccessibleDescription('Your bank provides this amount.')
+    await user.type(field, '5')
+    expect(field).toHaveValue('12.50')
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      note: 'Groceries today',
+    })
+  })
+
   it('shows an Edit action on every row including archived-linked rows; cancel sends no request and restores the row', async () => {
     const mock = installFetchMock(
       authenticatedEditHandler({
