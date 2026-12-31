@@ -35,16 +35,21 @@ export function addDays(date: string, n: number): string {
 
 export function dueDate(bill: BillInput, index = bill.next_index): string | null {
   if (!Number.isInteger(index) || index < 0 || index > 52000) return null
-  if (!isCalendarDate(bill.start_date)) return null
+  return cycleDate(bill.start_date, bill.frequency, index)
+}
 
-  const date = new Date(bill.start_date)
-  if (bill.frequency === 'weekly' || bill.frequency === 'biweekly') {
-    const days = bill.frequency === 'weekly' ? 7 : 14
+// A signed offset lets detection check earlier charges against the same
+// calendar rules that project future bills.
+export function cycleDate(start: string, frequency: Frequency, index: number): string | null {
+  if (!isCalendarDate(start) || !Number.isSafeInteger(index)) return null
+  const date = new Date(start)
+  if (frequency === 'weekly' || frequency === 'biweekly') {
+    const days = frequency === 'weekly' ? 7 : 14
     date.setUTCDate(date.getUTCDate() + index * days)
   } else {
     // Recompute from the original day each time so a short February
     // cannot move a January 31 bill to March 28.
-    const months = { monthly: 1, quarterly: 3, yearly: 12 }[bill.frequency]
+    const months = { monthly: 1, quarterly: 3, yearly: 12 }[frequency]
     const anchor = date.getUTCDate()
     date.setUTCMonth(date.getUTCMonth() + index * months + 1, 0)
     date.setUTCDate(Math.min(anchor, date.getUTCDate()))
