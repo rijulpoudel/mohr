@@ -718,6 +718,7 @@ class DataExportAPITests(APITestCase):
         "category_customized",
         "note_customized",
         "is_transfer",
+        "refund_category_id",
         "created_at",
         "updated_at",
     }
@@ -905,6 +906,7 @@ class DataExportAPITests(APITestCase):
                     "category_customized": False,
                     "note_customized": False,
                     "is_transfer": False,
+                    "refund_category_id": None,
                     "created_at": transaction.created_at.isoformat(),
                     "updated_at": transaction.updated_at.isoformat(),
                 }

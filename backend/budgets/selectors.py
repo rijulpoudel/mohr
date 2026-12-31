@@ -12,8 +12,8 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, ExtractMonth, ExtractYear
 
 from budgets.models import MonthlyBudget
-from transactions.models import Transaction, TransactionType
-from transactions.selectors import reporting_transactions_q
+from transactions.models import TransactionType
+from transactions.selectors import reporting_transactions
 
 
 def budget_spent_subquery():
@@ -25,16 +25,15 @@ def budget_spent_subquery():
     """
     return Coalesce(
         Subquery(
-            Transaction.objects.filter(
-                user=OuterRef("user"),
-                category=OuterRef("category"),
-                transaction_type=TransactionType.EXPENSE,
+            reporting_transactions(OuterRef("user"))
+            .filter(
+                report_category_id=OuterRef("category_id"),
+                report_type=TransactionType.EXPENSE,
                 date__year=ExtractYear(OuterRef("month")),
                 date__month=ExtractMonth(OuterRef("month")),
             )
-            .filter(reporting_transactions_q())
             .values("user")
-            .annotate(total=Sum("amount"))
+            .annotate(total=Sum("report_amount"))
             .values("total"),
             output_field=DecimalField(max_digits=30, decimal_places=2),
         ),

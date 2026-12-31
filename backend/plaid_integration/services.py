@@ -963,8 +963,9 @@ def _apply_modified(connection, tx, categories, account_map, counters):
 
     Amount, type, date, name, pending flag, and the provider pending id come
     from the provider. ``note`` is never touched, and ``category`` is
-    restored to the default provider category only while
-    ``category_customized`` is False; neither override flag is ever cleared.
+    restored to the default provider category while
+    ``category_customized`` is False. If a refund becomes an outflow, keep
+    its chosen expense category and drop the inapplicable refund marker.
     The matching row is scoped to this connection, so a row stored by a
     different connection of the same user is never read or mutated. An
     unmappable provider account skips the row without mutating it, and a
@@ -974,11 +975,15 @@ def _apply_modified(connection, tx, categories, account_map, counters):
     if account is None:
         counters.skipped += 1
         return
-    row = Transaction.objects.filter(
-        user=connection.user,
-        connection=connection,
-        plaid_transaction_id=tx.transaction_id,
-    ).first()
+    row = (
+        Transaction.objects.select_for_update()
+        .filter(
+            user=connection.user,
+            connection=connection,
+            plaid_transaction_id=tx.transaction_id,
+        )
+        .first()
+    )
     if row is None:
         return
     updates = {
@@ -989,7 +994,17 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         "is_pending": tx.is_pending,
         "plaid_pending_transaction_id": tx.pending_transaction_id,
     }
-    if not row.category_customized:
+    if row.refund_category_id and tx.transaction_type != TransactionType.INCOME:
+        # Keep the owner's expense category even if it has since been archived.
+        target = Category.objects.filter(
+            pk=row.refund_category_id,
+            user=connection.user,
+            category_type=CategoryType.EXPENSE,
+        ).first()
+        updates["refund_category_id"] = None
+        updates["category"] = target or categories[tx.transaction_type]
+        updates["category_customized"] = target is not None
+    elif not row.category_customized:
         updates["category"] = categories[tx.transaction_type]
     changed = {
         name: value for name, value in updates.items() if getattr(row, name) != value

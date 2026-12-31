@@ -59,6 +59,13 @@ class Transaction(models.Model):
     category_customized = models.BooleanField(default=False)
     note_customized = models.BooleanField(default=False)
     is_transfer = models.BooleanField(default=False)
+    refund_category = models.ForeignKey(
+        "categories.Category",
+        on_delete=models.RESTRICT,
+        related_name="refund_transactions",
+        null=True,
+        blank=True,
+    )
     connection = models.ForeignKey(
         "plaid_integration.PlaidConnection",
         on_delete=models.RESTRICT,
@@ -95,6 +102,15 @@ class Transaction(models.Model):
     class Meta:
         ordering = ("-date", "-created_at", "-id")
         constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(refund_category__isnull=True)
+                    | models.Q(
+                        transaction_type=TransactionType.INCOME, is_transfer=False
+                    )
+                ),
+                name="transactions_refund_inflow_only",
+            ),
             models.CheckConstraint(
                 condition=models.Q(transaction_type__in=TransactionType.values),
                 name="transactions_transaction_type_valid",
@@ -179,6 +195,13 @@ class Transaction(models.Model):
         ):
             raise ValidationError(
                 {"category": "Category type must match the transaction type."}
+            )
+        if self.refund_category_id and (
+            self.refund_category.user_id != self.user_id
+            or self.refund_category.category_type != TransactionType.EXPENSE
+        ):
+            raise ValidationError(
+                {"refund_category": "Choose one of your own expense categories."}
             )
         if self.connection_id and self.connection.user_id != self.user_id:
             raise ValidationError(

@@ -57,6 +57,9 @@ def _transaction_payload(
     category_id = transaction.category_id
     if category_id not in owned_category_ids:
         category_id = None
+    refund_category_id = transaction.refund_category_id
+    if refund_category_id not in owned_category_ids:
+        refund_category_id = None
     superseded_by_id = transaction.superseded_by_id
     if superseded_by_id not in owned_transaction_ids:
         superseded_by_id = None
@@ -76,6 +79,7 @@ def _transaction_payload(
         "category_customized": transaction.category_customized,
         "note_customized": transaction.note_customized,
         "is_transfer": transaction.is_transfer,
+        "refund_category_id": refund_category_id,
         "created_at": transaction.created_at.isoformat(),
         "updated_at": transaction.updated_at.isoformat(),
     }

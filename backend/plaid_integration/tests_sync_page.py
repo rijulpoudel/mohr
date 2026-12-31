@@ -453,6 +453,50 @@ class SyncPageApplicationTests(TestCase):
         row.refresh_from_db()
         self.assertTrue(row.is_transfer)
 
+    def test_valid_refund_survives_replays_and_clears_on_direction_reversal(self):
+        credit = added_tx(transaction_type="income")
+        self.apply(make_page(added=(credit,)))
+        row = Transaction.objects.get()
+        target = Category.objects.create(
+            user=self.user, name="Food", category_type=CategoryType.EXPENSE
+        )
+        income = Category.objects.create(
+            user=self.user, name="Deposit", category_type=CategoryType.INCOME
+        )
+        row.category = income
+        row.category_customized = True
+        row.note = "Customer service"
+        row.note_customized = True
+        row.refund_category = target
+        row.save()
+        update = make_page(
+            added=(credit,),
+            modified=(modified_tx(transaction_type="income", amount="8.00"),),
+            next_cursor=CURSOR_B,
+        )
+        for _ in range(2):
+            self.apply(update, request_cursor=CURSOR_A)
+            self.assertEqual(Transaction.objects.count(), 1)
+            row.refresh_from_db()
+            self.assertEqual(row.refund_category, target)
+            self.assertEqual(row.category, income)
+            self.assertTrue(row.category_customized)
+            self.assertEqual(row.amount, Decimal("8.00"))
+        self.apply(
+            make_page(
+                modified=(modified_tx(transaction_type="expense"),),
+                next_cursor=CURSOR_C,
+            ),
+            request_cursor=CURSOR_B,
+        )
+        row.refresh_from_db()
+        self.assertEqual(row.transaction_type, TransactionType.EXPENSE)
+        self.assertIsNone(row.refund_category_id)
+        self.assertEqual(row.category, target)
+        self.assertTrue(row.category_customized)
+        self.assertEqual(row.note, "Customer service")
+        self.assertTrue(row.note_customized)
+
     def test_modified_updates_provider_fields_when_not_customized(self):
         self.apply(
             make_page(
