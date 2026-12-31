@@ -1,3 +1,4 @@
+import { demoDocument } from '../demo/mode'
 import { apiFetch, decodeNoContent, readCsrfToken } from './client'
 import { ApiError, parseUser, type User } from './types'
 
@@ -26,6 +27,8 @@ export function resetRestoreRequest(): void {
 }
 
 export async function getCsrfToken(): Promise<string> {
+  // Demo edits stay in memory and must never read a real session's token.
+  if (demoDocument) return ''
   await apiFetch('/api/auth/csrf/', { method: 'GET' })
   const token = readCsrfToken(document.cookie)
   if (token === null || token === '') {

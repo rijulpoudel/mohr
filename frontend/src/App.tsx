@@ -2,6 +2,7 @@ import { lazy, Suspense, type ComponentType } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { AppShell } from './AppShell'
+import { demoDocument } from './demo/mode'
 import { GuestRoute, HomeRoute, ProtectedRoute } from './routes/guards'
 import { LoginScreen } from './screens/LoginScreen'
 import { NotFoundScreen } from './screens/NotFoundScreen'
@@ -61,7 +62,7 @@ const BudgetsScreen = lazyScreen(
 function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <BrowserRouter basename={demoDocument ? '/demo' : '/'}>
         <Routes>
           <Route element={<AppShell />}>
             <Route

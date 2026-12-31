@@ -12,6 +12,7 @@ import { CategoryMark } from '../components/CategoryMark'
 import { FlowTrend } from '../components/FlowTrend'
 import { GoogleSignInButton } from '../components/GoogleSignInButton'
 import { MohrSeal } from '../components/MohrSeal'
+import { demoDocument } from '../demo/mode'
 import {
   clampedPercent,
   decimalToCents,
@@ -438,7 +439,7 @@ export function DashboardScreen() {
       <header className={`page-heading ${styles.header}`}>
         <div><h2>Dashboard</h2></div>
         <div className={styles.actions}>
-          <Profile />
+          {!demoDocument && <Profile />}
           <Link className={`btn ${styles.add}`} to={ENTRY_PATH} aria-label="Add transaction">
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
               <path d="M9 3v12M3 9h12" />

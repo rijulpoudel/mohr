@@ -3,6 +3,8 @@ import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-rou
 import { useAuth } from './auth/AuthContext'
 import { MohrMark } from './components/MohrMark'
 import { ThemeToggle } from './components/ThemeToggle'
+import { DemoBar } from './demo/DemoBar'
+import { demoDocument } from './demo/mode'
 import landingStyles from './screens/LandingScreen.module.css'
 import styles from './AppShell.module.css'
 
@@ -222,6 +224,9 @@ export function AppShell() {
             </h1>
             {publicLanding && (
               <nav className={landingStyles.publicNav} aria-label="Public">
+                <a className={landingStyles.publicNavFeatures} href="#sample">
+                  Explore a month
+                </a>
                 <a
                   className={`${landingStyles.publicNavLink} ${landingStyles.publicNavFeatures}`}
                   href="#features"
@@ -311,12 +316,21 @@ export function AppShell() {
               aria-label="Preferences and data"
             >
               <ThemeToggle labeled />
-              <a href="/api/auth/export/" onClick={() => setMenuOpen(false)}>
-                <NavIcon>
-                  <path d="M12 3v12m-5-5 5 5 5-5M3 15v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3" />
-                </NavIcon>
-                <span>Download data</span>
-              </a>
+              {demoDocument ? (
+                <a href="/login">
+                  <NavIcon>
+                    <path d="M13 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12M10 7l5 5-5 5" />
+                  </NavIcon>
+                  <span>Sign in</span>
+                </a>
+              ) : (
+                <a href="/api/auth/export/" onClick={() => setMenuOpen(false)}>
+                  <NavIcon>
+                    <path d="M12 3v12m-5-5 5 5 5-5M3 15v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3" />
+                  </NavIcon>
+                  <span>Download data</span>
+                </a>
+              )}
             </div>
           </nav>
         )}
@@ -327,6 +341,7 @@ export function AppShell() {
         tabIndex={-1}
         inert={(authenticated && menuOpen) || undefined}
       >
+        {demoDocument && <DemoBar />}
         <Outlet />
       </main>
     </div>

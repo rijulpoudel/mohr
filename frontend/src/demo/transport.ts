@@ -1,0 +1,109 @@
+import { isValidBudgetMonth } from '../format/month'
+import { reportingDate } from '../format/reporting'
+import { writeCollection } from './collections'
+import { DemoError } from './model'
+import {
+  demoAccounts, demoBudgets, demoCashFlow, demoDashboard, demoTransactions, demoTrend,
+} from './reports'
+import { seedDemo } from './seed'
+import { writeTransaction } from './transactions'
+
+// Loaded only in /demo. Each document gets its own ledger with no persistence.
+const ledger = seedDemo(reportingDate())
+
+function json(value: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(value), {
+    status, headers: { 'Content-Type': 'application/json', ...headers },
+  })
+}
+
+function unavailable(): never {
+  throw new DemoError('This action is unavailable in the demo.', undefined, 404)
+}
+
+function read(path: string, query: URLSearchParams, today: string) {
+  switch (path) {
+    case '/api/auth/me/':
+      return json({ id: 1, email: 'demo@mohr.example' })
+    case '/api/plaid/configuration/':
+      return json({ environment: 'sandbox', can_connect: false, item_limit: null })
+    case '/api/plaid/connections/':
+      return json([])
+    case '/api/accounts/':
+      return json(demoAccounts(ledger))
+    case '/api/categories/':
+      return json(ledger.categories)
+    case '/api/budgets/':
+      return json(demoBudgets(ledger))
+    case '/api/transactions/':
+      return json(demoTransactions(ledger, query))
+    case '/api/dashboard/summary/': {
+      const month = today.slice(0, 7)
+      return json(demoDashboard(ledger, month), 200, { 'X-Mohr-Reporting-Month': month })
+    }
+    case '/api/dashboard/trend/':
+    case '/api/cash-flow/summary/': {
+      const month = query.get('month')
+      if (!month || !isValidBudgetMonth(month)) throw new DemoError('Invalid month.')
+      return path === '/api/dashboard/trend/'
+        ? json({ months: demoTrend(ledger, month) })
+        : json(demoCashFlow(ledger, month))
+    }
+    default:
+      return unavailable()
+  }
+}
+
+function fields(body: RequestInit['body']): Record<string, unknown> {
+  if (typeof body === 'string') {
+    const value: unknown = JSON.parse(body)
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return value as Record<string, unknown>
+    }
+  }
+  throw new DemoError('Invalid data.')
+}
+
+function write(path: string, method: string, body: RequestInit['body'], today: string) {
+  const match = /^\/api\/([a-z]+)\/(?:(\d+)\/)?$/.exec(path)
+  if (!match) return unavailable()
+  const resource = match[1]
+  const id = match[2] ? Number(match[2]) : null
+  if (resource !== 'accounts' && resource !== 'categories' &&
+      resource !== 'budgets' && resource !== 'transactions') return unavailable()
+  if ((method !== 'POST' && method !== 'PATCH' && method !== 'DELETE') ||
+      (method === 'POST') !== (id === null)) {
+    throw new DemoError('Method not allowed.', undefined, 405)
+  }
+
+  const data = method === 'DELETE' ? {} : fields(body)
+  const status = method === 'POST' ? 201 : 200
+  if (resource === 'transactions') {
+    const entry = writeTransaction(ledger, method, id, data, today)
+    if (entry) return json(entry, status)
+  } else {
+    const saved = writeCollection(ledger, resource, method, id, data)
+    if (saved !== null) {
+      const rows = resource === 'accounts' ? demoAccounts(ledger)
+        : resource === 'budgets' ? demoBudgets(ledger) : ledger.categories
+      return json(rows.find(row => row.id === saved), status)
+    }
+  }
+  return new Response(null, { status: 204 })
+}
+
+// Keep the normal response validators and form errors on the demo path.
+// Unknown routes fail here, even when the browser has a real session cookie.
+export function demoRequest(url: string, { method = 'GET', body }: RequestInit = {}): Response {
+  const [path, query] = url.split('?')
+  const today = reportingDate()
+  try {
+    return method === 'GET'
+      ? read(path, new URLSearchParams(query), today)
+      : write(path, method, body, today)
+  } catch (error) {
+    if (error instanceof SyntaxError) return json({ detail: 'Invalid data.' }, 400)
+    if (!(error instanceof DemoError)) throw error
+    return json(error.field ? { [error.field]: [error.message] } : { detail: error.message }, error.status)
+  }
+}
