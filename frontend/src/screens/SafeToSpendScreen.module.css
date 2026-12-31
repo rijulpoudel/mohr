@@ -121,7 +121,7 @@
 .workspace .warning { color: var(--color-error); }
 
 .breakdown, .commitments, .form { padding: var(--panel-pad); }
-.breakdown { display: flex; flex-direction: column; gap: .9rem; }
+.breakdown { display: flex; flex-direction: column; gap: .9rem; grid-area: 1 / 2; }
 .breakdown dl { display: grid; gap: .85rem; margin-block: auto; }
 .breakdown dt { color: var(--color-muted); }
 .breakdown dd { font-weight: 600; text-align: right; }
@@ -183,6 +183,7 @@
 
 @container plan (max-width: 48rem) {
   .layout, .setup { grid-template-columns: minmax(0, 1fr); }
+  .breakdown { grid-area: auto; }
   .preview, .confirm { min-height: unset; }
   .match { margin-left: 0; }
   .charge { grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: .125rem .75rem; }
@@ -203,4 +204,12 @@
   .amountField p { grid-column: 1 / -1; }
   .form :global(.btn) { flex-grow: 1; }
   .confirm button { width: 100%; }
+}
+
+@container plan (max-width: 16rem) {
+  .charge { grid-template-columns: minmax(0, 1fr); }
+  .charge > strong { grid-area: auto; text-align: left; }
+  /* Contain WebKit's intrinsic option width while leaving room for the focus ring. */
+  .match { overflow: hidden; margin-inline: -4px; padding: 4px; }
+  .match select { padding-inline: .5rem 1.75rem; background-position: right .4rem center; }
 }

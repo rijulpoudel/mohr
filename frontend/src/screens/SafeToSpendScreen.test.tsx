@@ -45,6 +45,32 @@ function start(ledger: PlanningData, guest = false) {
 
 const button = (name: string) => screen.findByRole('button', { name })
 const estimateCard = () => within(screen.getByRole('region', { name: 'Before payday' }))
+const forecastName = { name: 'Daily balance forecast' }
+
+it('keeps daily balances behind the review and previews a purchase without changing the plan', async () => {
+  const { user, fetch } = start(data())
+  const confirm = await button('Confirm and calculate')
+  expect(screen.queryByRole('region', forecastName)).toBeNull()
+  await user.click(confirm)
+  const forecast = within(await screen.findByRole('region', forecastName))
+  const slider = forecast.getByRole('slider', { name: 'Forecast day' })
+  expect(slider).toHaveAttribute('aria-valuetext', expect.stringContaining('$186.87'))
+  await user.click(forecast.getByRole('button', { name: 'Payday' }))
+  expect(slider).toHaveAttribute('aria-valuetext', expect.stringContaining('$115.00'))
+  expect(forecast.getByText('Transit')).toBeVisible()
+  const input = screen.getByLabelText('Purchase amount')
+  await user.type(input, '81')
+  expect(slider).toHaveAttribute('aria-valuetext', expect.stringContaining('$34.00'))
+  expect(forecast.getByRole('button', { name: /below cushion/i })).toBeVisible()
+  expect(estimateCard().getByText('$80.00')).toBeVisible()
+  await user.clear(input)
+  expect(slider).toHaveAttribute('aria-valuetext', expect.stringContaining('$115.00'))
+  await user.type(input, '1.235')
+  expect(slider).toHaveAttribute('aria-valuetext', expect.stringContaining('$115.00'))
+  expect(requestLog(fetch).every(entry => entry.startsWith('GET '))).toBe(true)
+  await user.click(await button('Edit plan'))
+  expect(screen.queryByRole('region', forecastName)).toBeNull()
+})
 
 it('keeps signed-out visitors out of planning data', async () => {
   const { fetch } = start(data(), true)
@@ -77,7 +103,7 @@ it('shows the breakdown, requires fresh review and previews a purchase without a
   expect(screen.queryByText('$80.00')).not.toBeInTheDocument()
   await user.click(confirm)
   expect(await estimateCard().findByText('$80.00')).toBeInTheDocument()
-  expect(screen.getByText('$115.00')).toBeInTheDocument()
+  expect(screen.getByText('Projected checking').nextElementSibling).toHaveTextContent('$115.00')
   await user.type(screen.getByLabelText('Purchase amount'), '125')
   expect(screen.getByText(/\$10.00.*short/i)).toBeInTheDocument()
   expect(requestLog(fetch).every(entry => entry.startsWith('GET '))).toBe(true)
@@ -119,10 +145,16 @@ it('requires an overlap decision and counts a matched hold and bill once', async
   ledger.expenses.push({ id: 4, status: 'pending', date: today, amount: '55.00', note: 'Transit', account: 2 })
   const { user } = start(ledger)
   const match = await screen.findByRole('combobox', { name: /Match Transit/ })
+  expect(screen.queryByRole('region', forecastName)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Confirm and calculate' })).not.toBeInTheDocument()
   await user.selectOptions(match, 'bill-1-' + date)
   await user.click(await button('Confirm and calculate'))
   expect(await estimateCard().findByText('$75.00')).toBeInTheDocument()
+  const forecast = within(screen.getByRole('region', forecastName))
+  expect(forecast.getByText('Transit')).toBeVisible()
+  expect(forecast.getByText(/Bill · Matched/)).toBeVisible()
+  await user.selectOptions(match, 'separate')
+  expect(screen.queryByRole('region', forecastName)).toBeNull()
 })
 
 it('explains stale data and never shows the estimate', async () => {
@@ -132,6 +164,7 @@ it('explains stale data and never shows the estimate', async () => {
   expect(await screen.findByText(/successful sync/)).toBeInTheDocument()
   expect(screen.queryByText('$80.00')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Purchase amount')).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', forecastName)).toBeNull()
 })
 
 it('does not mistake an incomplete bank import for a zero balance or a manual account', async () => {
@@ -156,6 +189,7 @@ it('expires a confirmation when the local reporting day changes', async () => {
     vi.setSystemTime(stamp.getTime() + 10_000)
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
     expect(screen.queryByText('$80.00')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', forecastName)).toBeNull()
   } finally {
     vi.useRealTimers()
   }

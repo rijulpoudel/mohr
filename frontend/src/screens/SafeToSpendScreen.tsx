@@ -6,6 +6,7 @@ import { demoDocument } from '../demo/mode'
 import { decimalToCents, formatMoney, sumMoney } from '../format/money'
 import { reportingDate } from '../format/reporting'
 import { addDays, formatDay } from '../planning/calendar'
+import { DailyForecast } from '../planning/DailyForecast'
 import {
   centsString, estimate, matchOptions, planAmount, possibleOverlap,
   type Matches, type Reservation,
@@ -96,13 +97,16 @@ function Commitments({ rows, matches, onMatch, today, paid }: {
   )
 }
 
-function Preview({ available, projected }: { available: bigint, projected: bigint }) {
-  const [draft, setDraft] = useState('')
-  const amount = planAmount(draft)
-  const cents = amount && decimalToCents(amount)
+function Preview({ available, projected, draft, setDraft, cents }: {
+  available: bigint
+  projected: bigint
+  draft: string
+  setDraft: (value: string) => void
+  cents: bigint | null
+}) {
   function impact() {
     if (!draft) return 'Preview only. This won’t add a transaction.'
-    if (typeof cents !== 'bigint') return 'Enter a nonnegative dollar amount with up to two decimal places.'
+    if (cents === null) return 'Use a nonnegative amount with up to two decimals. The forecast shows your saved plan.'
     if (projected < cents) return money(cents - projected) + ' short in checking before payday.'
     if (available < cents) return money(cents - available) + ' below your cash cushion.'
     return money(available - cents) + ' left above your cushion.'
@@ -163,6 +167,9 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
   handleError: (error: unknown) => void
 }) {
   const [matches, setMatches] = useState<Matches>({})
+  const [draft, setDraft] = useState('')
+  const amount = planAmount(draft)
+  const purchase = amount === null ? null : decimalToCents(amount)
   const [now, setNow] = useState(Date.now)
   const [review, setReview] = useState<{ date: string, time: number } | null>(null)
   const [checking, setChecking] = useState(false)
@@ -215,6 +222,7 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
         return
       }
       const time = Date.now()
+      setDraft('')
       setNow(time)
       setReview({ time, date: today })
     } catch (error) {
@@ -255,7 +263,7 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
               ? 'Bank sync · ' + new Date(account.last_synced_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
               : 'No confirmed bank sync'}</small>
         </div>
-        {show ? <Preview available={available} projected={projected} /> : (
+        {show ? <Preview available={available} projected={projected} draft={draft} setDraft={setDraft} cents={purchase} /> : (
           <div className={styles.confirm}>
             {!problem && (
               <button type="button" className="btn" disabled={checking} onClick={confirm}>
@@ -269,6 +277,7 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
           </div>
         )}
       </section>
+      {show && result.forecast && <DailyForecast forecast={result.forecast} purchase={purchase ?? 0n} />}
       <Breakdown plan={plan} balance={account?.sync_status === 'importing' ? undefined : account?.current_balance}
         projected={reviewed ? projected : null} reserved={reserved} onEdit={onEdit} />
       {(!problem || result.rows.length > 0) && (
@@ -276,6 +285,7 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
           request.current?.abort()
           setChecking(false)
           setMatches(next)
+          setDraft('')
           setReview(null)
         }} />
       )}
