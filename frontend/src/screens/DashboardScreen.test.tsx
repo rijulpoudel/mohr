@@ -37,6 +37,7 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-09-15T12:00:00.123456Z',
     updated_at: '2026-09-15T12:00:00.123456Z',
     ...overrides,

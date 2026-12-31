@@ -31,6 +31,7 @@ function summaryFixture(note: string) {
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,
+        refund_category: null,
         created_at: '2026-09-14T08:00:00.000000Z',
         updated_at: '2026-09-14T08:00:00.000000Z',
       },

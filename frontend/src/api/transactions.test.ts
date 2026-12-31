@@ -33,6 +33,7 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-09-11T14:52:48.008850Z',
     updated_at: '2026-09-11T14:52:48.008850Z',
     ...overrides,
@@ -83,7 +84,7 @@ afterEach(() => {
 })
 
 describe('fetchTransactions', () => {
-  it('parses the transaction list in server order with all fourteen fields', async () => {
+  it('parses the transaction list in server order with all required fields', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/transactions/') {
         return jsonResponse([
@@ -131,6 +132,7 @@ describe('fetchTransactions', () => {
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-10T10:00:00Z',
       updated_at: '2026-09-10T10:00:00Z',
     })
@@ -147,6 +149,7 @@ describe('fetchTransactions', () => {
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-11T16:08:00.000000Z',
       updated_at: '2026-09-11T16:08:00.000000Z',
     })
@@ -169,6 +172,7 @@ describe('fetchTransactions', () => {
             is_pending: false,
             is_pending_initial_import: false,
             is_transfer: false,
+            refund_category: null,
             created_at: '2026-09-10T10:00:00Z',
             updated_at: '2026-09-10T10:00:00Z',
           },
@@ -193,6 +197,7 @@ describe('fetchTransactions', () => {
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,
+        refund_category: null,
         created_at: '2026-09-10T10:00:00Z',
         updated_at: '2026-09-10T10:00:00Z',
       },
@@ -249,6 +254,7 @@ describe('fetchTransactions', () => {
       is_pending: true,
       is_pending_initial_import: true,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-11T14:52:48.008850Z',
       updated_at: '2026-09-11T14:52:48.008850Z',
     })
@@ -964,7 +970,7 @@ describe('updateTransaction', () => {
     ).toEqual({ note: 'No classification change' })
   })
 
-  it('PATCHes all seven writable fields and never server-controlled fields', async () => {
+  it('PATCHes writable transaction fields and never server-controlled fields', async () => {
     const mock = installFetchMock(
       mutationHandler((url, init) => {
         if (url === '/api/transactions/11/') {

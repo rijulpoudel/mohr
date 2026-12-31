@@ -27,6 +27,7 @@ function transaction(overrides: Partial<Transaction> = {}): Transaction {
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-03-04T00:00:00Z',
     updated_at: '2026-03-04T00:00:00Z',
     ...overrides,

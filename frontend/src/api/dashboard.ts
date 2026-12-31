@@ -19,6 +19,7 @@ export interface DashboardTransaction {
   is_pending: boolean
   is_pending_initial_import: boolean
   is_transfer: boolean
+  refund_category: number | null
   created_at: string
   updated_at: string
 }
@@ -56,6 +57,7 @@ const TRANSACTION_KEYS = [
   'is_pending',
   'is_pending_initial_import',
   'is_transfer',
+  'refund_category',
   'created_at',
   'updated_at',
 ] as const
@@ -110,6 +112,7 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   } = value
@@ -131,6 +134,12 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
   if (typeof is_pending !== 'boolean') return null
   if (typeof is_pending_initial_import !== 'boolean') return null
   if (typeof is_transfer !== 'boolean') return null
+  if (
+    refund_category !== null &&
+    (!isPositiveInteger(refund_category) || transaction_type !== 'income' || is_transfer)
+  ) {
+    return null
+  }
   if (source === 'manual' && (provider_name !== '' || is_pending !== false)) {
     return null
   }
@@ -149,6 +158,7 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   }

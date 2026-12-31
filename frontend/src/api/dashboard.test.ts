@@ -41,6 +41,7 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-09-11T14:52:48.008850Z',
     updated_at: '2026-09-11T14:52:48.008850Z',
     ...overrides,
@@ -67,7 +68,7 @@ afterEach(() => {
 })
 
 describe('fetchDashboardSummary', () => {
-  it('parses five money values and recent transactions with all fourteen fields', async () => {
+  it('parses five money values and recent transactions with all required fields', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {
         return jsonResponse(
@@ -121,6 +122,7 @@ describe('fetchDashboardSummary', () => {
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,
+        refund_category: null,
         created_at: '2026-09-14T08:00:00.000000Z',
         updated_at: '2026-09-14T08:00:00.000000Z',
       },
@@ -137,6 +139,7 @@ describe('fetchDashboardSummary', () => {
         is_pending: true,
         is_pending_initial_import: true,
         is_transfer: false,
+        refund_category: null,
         created_at: '2026-09-11T14:52:48.008850Z',
         updated_at: '2026-09-11T14:52:48.008850Z',
       },
@@ -165,6 +168,7 @@ describe('fetchDashboardSummary', () => {
             is_pending: false,
             is_pending_initial_import: false,
             is_transfer: false,
+            refund_category: null,
             created_at: '2026-09-10T10:00:00Z',
             updated_at: '2026-09-10T10:00:00Z',
           },
@@ -186,12 +190,13 @@ describe('fetchDashboardSummary', () => {
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-10T10:00:00Z',
       updated_at: '2026-09-10T10:00:00Z',
     })
   })
 
-  it('parses a valid fourteen-key recent transaction', async () => {
+  it('parses a valid recent transaction', async () => {
     installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {
         return jsonResponse(
