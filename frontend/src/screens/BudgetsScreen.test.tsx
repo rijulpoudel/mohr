@@ -308,6 +308,21 @@ describe('budgets list', () => {
     expect(within(items[3]).getByText('-$25.00')).toBeInTheDocument()
   })
 
+  it('explains negative spending when refunds exceed purchases for a category', async () => {
+    installFetchMock(
+      authenticatedBudgetsHandler(() =>
+        jsonResponse([budgetFixture({ spent: '-25.00', remaining: '325.00' })]),
+      ),
+    )
+    renderApp('/budgets')
+    const item = await screen.findByRole('listitem')
+    expect(item).toHaveTextContent('-$25.00')
+    expect(item).toHaveTextContent('$325.00')
+    expect(item).toHaveTextContent('Refunds exceeded purchases this month.')
+    expect(item).not.toHaveTextContent('Overspent')
+    expect(item.querySelector('.budget-use-bar')).toBeNull()
+  })
+
   it('marks only a genuinely negative remaining as overspent, not negative zero or positive', async () => {
     installFetchMock(
       authenticatedBudgetsHandler(() =>

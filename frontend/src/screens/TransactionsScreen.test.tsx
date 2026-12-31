@@ -27,9 +27,11 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     note: 'Groceries',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-09-10T10:00:00Z',
     updated_at: '2026-09-10T10:00:00Z',
     ...overrides,
@@ -197,7 +199,9 @@ function filterTransactionsByUrl(
     const account = params.get('account')
     if (account !== null && String(row.account) !== account) return false
     const category = params.get('category')
-    if (category !== null && String(row.category) !== category) return false
+    if (category !== null && String(row.refund_category ?? row.category) !== category) {
+      return false
+    }
     const type = params.get('transaction_type')
     if (type !== null && row.transaction_type !== type) return false
     const start = params.get('start_date')
@@ -2156,12 +2160,44 @@ describe('transaction creation form', () => {
   })
 
   it.each([
+    ['5', '5.00'],
+    ['5.5', '5.50'],
+    ['005.5', '5.50'],
+    ['0.01', '0.01'],
+    ['9999999999.99', '9999999999.99'],
+  ])('submits a typed amount of %s as %s', async (input, expected) => {
+    const mock = installFetchMock(
+      authenticatedCreateHandler({
+        transactions: (_url, init) =>
+          init?.method === 'POST'
+            ? jsonResponse(transactionFixture({ category: 2, amount: expected }), 201)
+            : jsonResponse([]),
+      }),
+    )
+    renderApp('/transactions')
+    await screen.findByText(/No transactions yet/)
+
+    const user = userEvent.setup()
+    await fillValidCreateForm(user, { account: '1', category: '2', amount: input })
+    expect(screen.getByLabelText('Amount')).toHaveValue(input)
+    await user.click(screen.getByRole('button', { name: 'Create transaction' }))
+
+    const posts = calls(mock, '/api/transactions/', 'POST')
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(String(posts[0][1]?.body)).amount).toBe(expected)
+    expect(await screen.findByText('Transaction created.')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['whole zero', '0'],
+    ['tenths zero', '0.0'],
     ['zero', '0.00'],
     ['double-zero', '00.00'],
     ['negative', '-12.50'],
     ['exponent', '1e3'],
-    ['one decimal', '12.5'],
+    ['trailing point', '12.'],
     ['three decimals', '12.345'],
+    ['eleven whole digits', '10000000000'],
     ['thirteen digits', '12345678901.23'],
   ])(
     'rejects an invalid %s amount before any network call',
@@ -2192,6 +2228,9 @@ describe('transaction creation form', () => {
       expect(await screen.findByLabelText('Amount')).toHaveAttribute(
         'aria-invalid',
         'true',
+      )
+      expect(screen.getByLabelText('Amount')).toHaveAccessibleDescription(
+        /positive amount.*up to 2 decimal places/i,
       )
       expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(0)
       expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
@@ -3681,6 +3720,108 @@ async function openEditorFor(user: ReturnType<typeof userEvent.setup>, index = 0
 }
 
 describe('transaction editing', () => {
+  it.each([
+    ['5', '5.00'],
+    ['5.5', '5.50'],
+  ])('edits a typed amount of %s as %s', async (input, expected) => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2 })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    expect(field).toHaveAttribute('inputmode', 'decimal')
+    await user.clear(field)
+    await user.type(field, input)
+    expect(field).toHaveValue(input)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ amount: expected })
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+  })
+
+  it('ignores equivalent amounts when comparing edited fields', async () => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2, amount: '12.50' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    await user.clear(field)
+    await user.type(field, '12.5')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Make at least one change')
+    expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(0)
+    expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
+    expect(field).toHaveValue('12.5')
+
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      note: 'Groceries today',
+    })
+  })
+
+  it('focuses the editable category and protects the bank account, date and direction', async () => {
+    const mock = installFetchMock(
+      editListHandler([plaidTransactionFixture({ category: 2, date: '2026-09-10' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const account = screen.getByLabelText('Edit transaction account')
+    const direction = screen.getByLabelText('Edit transaction type')
+    const date = screen.getByLabelText('Edit transaction date')
+    const category = screen.getByLabelText('Edit transaction category')
+    expect(category).toHaveFocus()
+    expect(account).toBeDisabled()
+    expect(direction).toBeDisabled()
+    expect(date).toHaveAttribute('readonly')
+    for (const field of [account, direction, date]) {
+      expect(field).toHaveAccessibleDescription('Your bank provides the account, type, amount and date.')
+    }
+
+    fireEvent.change(account, { target: { value: '2' } })
+    fireEvent.change(direction, { target: { value: 'income' } })
+    fireEvent.change(date, { target: { value: '2026-01-10' } })
+    expect(account).toHaveValue('1')
+    expect(direction).toHaveValue('expense')
+    expect(date).toHaveValue('2026-09-10')
+    await user.selectOptions(category, '3')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ category: 3 })
+  })
+
+  it('keeps the bank amount read-only while allowing a note edit', async () => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2, source: 'plaid' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    expect(field).toHaveAttribute('readonly')
+    expect(field).toHaveAccessibleDescription('Your bank provides the account, type, amount and date.')
+    await user.type(field, '5')
+    expect(field).toHaveValue('12.50')
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      note: 'Groceries today',
+    })
+  })
+
   it('shows an Edit action on every row including archived-linked rows; cancel sends no request and restores the row', async () => {
     const mock = installFetchMock(
       authenticatedEditHandler({
@@ -4659,6 +4800,236 @@ describe('transaction editing', () => {
     expect(calls(mock, '/api/accounts/')).toHaveLength(accountCalls)
     expect(calls(mock, '/api/categories/')).toHaveLength(categoryCalls)
     expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(1)
+  })
+})
+
+describe('transaction refunds', () => {
+  const credit = {
+    transaction_type: 'income',
+    category: 1,
+    amount: '25.00',
+    note: 'Returned shoes',
+  }
+  const transfer = 'Mark as transfer or card payment'
+
+  it.each(['manual', 'plaid'])('marks and undoes a settled %s inflow', async (source) => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ ...credit, source })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    expect(field).toHaveValue('')
+    expect(within(field).queryByText('Salary')).not.toBeInTheDocument()
+    expect(within(field).getByText('Transport')).toBeInTheDocument()
+    await user.selectOptions(field, '2')
+    expect(screen.getByLabelText(transfer)).toBeDisabled()
+    expect(screen.getByLabelText('Edit transaction type')).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    const [, mark] = calls(mock, '/api/transactions/1/', 'PATCH')[0]
+    expect(JSON.parse(String(mark?.body))).toEqual({ refund_category: 2 })
+    const row = within(screen.getByText(credit.note).closest('li')!)
+    expect(row.getByText('Refund')).toBeInTheDocument()
+    expect(row.getByText('Food')).toBeInTheDocument()
+    expect(row.getByText('+$25.00')).toBeInTheDocument()
+    expect(row.queryByText('Income')).not.toBeInTheDocument()
+    expect(row.getByRole('button', { name: /^Edit.*Refund.*Food/ })).toBeEnabled()
+    expect(screen.getByText('Money in $25.00')).toBeInTheDocument()
+
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Edit transaction category')).toHaveValue('1')
+    expect(screen.getByLabelText('Refund category')).toHaveValue('2')
+    await user.selectOptions(screen.getByLabelText('Refund category'), '')
+    expect(screen.getByLabelText(transfer)).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    const [, undo] = calls(mock, '/api/transactions/1/', 'PATCH')[1]
+    expect(JSON.parse(String(undo?.body))).toEqual({ refund_category: null })
+    const restored = within(screen.getByText(credit.note).closest('li')!)
+    expect(restored.getByText('Salary')).toBeInTheDocument()
+    expect(restored.getByText('Income')).toBeInTheDocument()
+  })
+
+  it('requires posting a plan before classifying it as a refund', async () => {
+    const mock = installFetchMock(editListHandler([
+      transactionFixture({ ...credit, is_planned: true, date: '2025-01-01' }),
+    ]))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    expect(field).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: 'Mark as posted' }))
+    expect(field).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save and post' }))
+    expect(await screen.findByText('Transaction posted.')).toBeInTheDocument()
+    expect(JSON.parse(String(calls(mock, '/api/transactions/1/', 'PATCH')[0][1]?.body)))
+      .toEqual({ is_planned: false })
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Refund category')).toBeEnabled()
+  })
+
+  it('requires clearing a refund before moving the inflow into the future', async () => {
+    const mock = installFetchMock(editListHandler([
+      transactionFixture({ ...credit, refund_category: 2 }),
+    ], (_url, init) => jsonResponse(transactionFixture({
+      ...credit, ...JSON.parse(String(init?.body)), is_planned: true,
+    }))))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const date = screen.getByLabelText('Edit transaction date')
+    const field = screen.getByLabelText('Refund category')
+    fireEvent.change(date, { target: { value: '2099-12-31' } })
+    expect(date).toHaveAttribute('aria-invalid', 'true')
+    expect(date).toHaveAccessibleDescription(/No refund/)
+    expect(field).toHaveAccessibleDescription(/No refund/)
+    expect(within(field).getByRole('option', { name: 'Transport' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(0)
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    await user.selectOptions(field, '')
+    expect(field).toBeDisabled()
+    expect(field).toHaveAttribute('aria-invalid', 'false')
+    expect(date).toHaveAttribute('aria-invalid', 'false')
+    expect(date).toHaveAccessibleDescription(/saved as a plan/i)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Planned')).toBeVisible()
+    expect(screen.getByText('Money in $0.00')).toBeInTheDocument()
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      date: '2099-12-31', refund_category: null,
+    })
+  })
+
+  it('does not offer a refund on an expense', async () => {
+    installFetchMock(editListHandler([transactionFixture({ category: 2 })]))
+    renderApp('/transactions')
+    await screen.findByText('Groceries')
+    await openEditorFor(userEvent.setup())
+    expect(screen.queryByLabelText('Refund category')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { label: 'pending', flags: { is_pending: true }, sync_pending: false },
+    { label: 'importing', flags: { is_pending_initial_import: true }, sync_pending: false },
+    { label: 'unsettled account', flags: {}, sync_pending: true },
+    { label: 'transfer', flags: { is_transfer: true }, sync_pending: false },
+  ])('prevents a new refund when the status is $label', async ({ flags, sync_pending }) => {
+    installFetchMock(authenticatedEditHandler({
+      accounts: [accountFixture({ sync_pending })],
+      transactions: () => jsonResponse([plaidTransactionFixture({ ...credit, ...flags })]),
+    }))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Refund category')).toBeDisabled()
+    if ('is_transfer' in flags) {
+      await user.click(screen.getByLabelText(transfer))
+      expect(screen.getByLabelText('Refund category')).toBeEnabled()
+    }
+  })
+
+  it('prevents moving a refund to an unsettled account until the classification is cleared', async () => {
+    installFetchMock(authenticatedEditHandler({
+      accounts: [
+        accountFixture(),
+        accountFixture({ id: 2, name: 'Importing', sync_pending: true }),
+      ],
+      transactions: () => jsonResponse([transactionFixture(credit)]),
+    }))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    const account = screen.getByLabelText('Edit transaction account')
+    const importing = within(account).getByRole('option', { name: 'Importing' })
+    await user.selectOptions(field, '2')
+    expect(importing).toBeDisabled()
+    await user.selectOptions(field, '')
+    expect(importing).toBeEnabled()
+    await user.selectOptions(account, '2')
+    expect(field).toBeDisabled()
+  })
+
+  it('preserves a previously marked bank refund on a note-only edit while pending', async () => {
+    const mock = installFetchMock(editListHandler([
+      plaidTransactionFixture({ ...credit, refund_category: 2, is_pending: true }),
+    ]))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Refund category')).toBeDisabled()
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    const [, init] = calls(mock, '/api/transactions/1/', 'PATCH')[0]
+    expect(JSON.parse(String(init?.body))).toEqual({ note: 'Returned shoes today' })
+  })
+
+  it('lets the user clear a historic refund when all expense categories are archived', async () => {
+    installFetchMock(authenticatedEditHandler({
+      categories: [
+        defaultCategories()[0],
+        categoryFixture({ id: 2, name: 'Food', is_archived: true }),
+        categoryFixture({ id: 3, name: 'Former bill', is_archived: true }),
+      ],
+      transactions: () => jsonResponse([transactionFixture({ ...credit, refund_category: 2 })]),
+    }))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    expect(field).toHaveValue('2')
+    expect(within(field).getByRole('option', { name: /Food.*archived/ })).toBeDisabled()
+    expect(within(field).queryByText(/Former bill/)).not.toBeInTheDocument()
+    await user.selectOptions(field, '')
+    expect(field).toHaveValue('')
+    expect(screen.getByLabelText(transfer)).toBeEnabled()
+  })
+
+  it('removes an inflow from a matching income category filter after marking a refund', async () => {
+    const mock = installFetchMock(editListHandler([transactionFixture(credit)]))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await user.selectOptions(screen.getByLabelText('Category'), '1')
+    await waitFor(() => expect(calls(mock, '/api/transactions/?category=1')).toHaveLength(1))
+    await openEditorFor(user)
+    await user.selectOptions(screen.getByLabelText('Refund category'), '2')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    expect(screen.queryByText(credit.note)).not.toBeInTheDocument()
+  })
+
+  it('links server validation errors to the refund category and keeps the draft editable', async () => {
+    const message = 'This expense category has been archived.'
+    installFetchMock(editListHandler(
+      [transactionFixture(credit)],
+      () => jsonResponse({ refund_category: [message] }, 400),
+    ))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    await user.selectOptions(field, '2')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveAccessibleDescription(/This expense category has been archived/)
+    await user.selectOptions(field, '3')
+    expect(field).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
   })
 })
 
@@ -6892,7 +7263,7 @@ describe('transactions result summary', () => {
     await screen.findByText('Monthly paycheck')
     expect(
       screen.getByText(
-        'Settled account movement in this view, including transfers. Pending/importing rows and accounts are omitted. Marked transfers are excluded from Dashboard, Cash Flow, and budgets.',
+        'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Refunds count as money in here. Dashboard, Cash Flow, and budgets exclude transfers and subtract refunds from spending.',
       ),
     ).toBeInTheDocument()
   })
@@ -7585,10 +7956,10 @@ describe('transactions CSV export', () => {
       expect(clicks[0].isConnected).toBe(false)
 
       const expected =
-        '\uFEFF"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Pending","Transaction import pending","Account import pending","Transfer"\r\n' +
-        '"2026-09-11","income","2500.00","Savings","Salary","Monthly paycheck","","manual","no","no","no","no"\r\n' +
-        '"2026-09-10","expense","12.50","Everyday Checking","Food","","","manual","no","no","no","no"\r\n' +
-        '"2026-09-09","expense","45.00","Everyday Checking","Food","Dinner","","manual","no","no","no","no"\r\n'
+        '\uFEFF"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Planned","Pending","Transaction import pending","Account import pending","Transfer","Refund category"\r\n' +
+        '"2026-09-11","income","2500.00","Savings","Salary","Monthly paycheck","","manual","no","no","no","no","no",""\r\n' +
+        '"2026-09-10","expense","12.50","Everyday Checking","Food","","","manual","no","no","no","no","no",""\r\n' +
+        '"2026-09-09","expense","45.00","Everyday Checking","Food","Dinner","","manual","no","no","no","no","no",""\r\n'
       const bytes = await download.readBytes(blob)
       expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf])
       expect(

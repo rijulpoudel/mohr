@@ -14,10 +14,12 @@ const HEADER = [
   'Note',
   'Bank description',
   'Source',
+  'Planned',
   'Pending',
   'Transaction import pending',
   'Account import pending',
   'Transfer',
+  'Refund category',
 ] as const
 
 // Leading whitespace or Unicode control characters (Cc) followed by a formula
@@ -63,12 +65,19 @@ export function transactionsToCsv(
       encodeTextCell(transaction.note),
       encodeTextCell(transaction.provider_name),
       encodeCell(transaction.source),
+      encodeCell(flag(transaction.is_planned)),
       encodeCell(flag(transaction.is_pending)),
       encodeCell(flag(transaction.is_pending_initial_import)),
       // A missing account must not imply a known settled account, so its
       // import flag stays blank instead of reading as "no".
       encodeCell(account === undefined ? '' : flag(account.sync_pending)),
       encodeCell(flag(transaction.is_transfer)),
+      encodeTextCell(
+        transaction.refund_category === null
+          ? ''
+          : categoryById.get(transaction.refund_category)?.name ??
+              `Category #${transaction.refund_category}`,
+      ),
     ]
     csv += cells.join(',') + RECORD_SEPARATOR
   }

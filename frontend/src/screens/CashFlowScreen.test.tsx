@@ -508,6 +508,68 @@ describe('cash flow screen states', () => {
 })
 
 describe('cash flow money-out composition', () => {
+  it('shows a later refund as negative spending and a positive net flow', async () => {
+    installFetchMock(
+      authenticatedHandler(() =>
+        jsonResponse(cashFlowFixture({
+          income: '0.00',
+          expenses: '-25.00',
+          net: '25.00',
+          transaction_count: 1,
+          income_categories: [],
+          expense_categories: [
+            categoryFixture({
+              category_name: 'Shoes',
+              amount: '-25.00',
+              transaction_count: 1,
+            }),
+          ],
+        })),
+      ),
+    )
+    renderApp('/cash-flow')
+    const region = await screen.findByRole('region', { name: 'Money out by category' })
+    expect(metricValue('Money in')).toContain('$0.00')
+    expect(metricValue('Money out')).toContain('-$25.00')
+    expect(metricValue('Net flow')).toContain('$25.00')
+    expect(region).toHaveTextContent(/refunds exceeded purchases/i)
+    const item = within(region).getByRole('listitem')
+    expect(item).toHaveTextContent('Shoes')
+    expect(item).toHaveTextContent('-$25.00')
+    expect(item).toHaveTextContent('1 transaction')
+    expect(region).not.toHaveTextContent('%')
+    expect(screen.queryByRole('region', { name: 'Money in vs money out' })).toBeNull()
+  })
+
+  it.each([
+    { refund: '-25.00', expenses: '55.00', net: '1945.00' },
+    { refund: '-80.00', expenses: '0.00', net: '2000.00' },
+  ])('preserves mixed signed categories when net spending is $expenses', async ({ refund, expenses, net }) => {
+    installFetchMock(
+      authenticatedHandler(() =>
+        jsonResponse(cashFlowFixture({
+          expenses,
+          net,
+          expense_categories: [
+            categoryFixture({ category_id: 3, category_name: 'Food', amount: '80.00' }),
+            categoryFixture({ category_id: 4, category_name: 'Shoes', amount: refund }),
+          ],
+        })),
+      ),
+    )
+    renderApp('/cash-flow')
+    const region = await screen.findByRole('region', { name: 'Money out by category' })
+    const items = within(region).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent('$80.00')
+    expect(items[1]).toHaveTextContent(`-$${refund.slice(1)}`)
+    expect(region).toHaveTextContent(`Total $${expenses}`)
+    expect(region).not.toHaveTextContent('%')
+    expect(region.querySelector('.cash-flow-composition-strip')).toBeNull()
+    expect(region.querySelector('.cash-flow-category-bar')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Money in vs money out' })).toBeInTheDocument()
+  })
+
   it('renders two ordinary expense categories as a keyed strip and legend with exact amounts and shares', async () => {
     installFetchMock(
       authenticatedHandler(() => jsonResponse(cashFlowFixture())),

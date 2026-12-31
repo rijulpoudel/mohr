@@ -12,8 +12,8 @@ import { fetchCategories, type Category } from '../api/categories'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { formatMonthLabel, isValidBudgetMonth } from '../format/month'
-import { clampedPercent, formatMoney } from '../format/money'
 import { reportingMonth } from '../format/reporting'
+import { clampedPercent, decimalToCents, formatMoney } from '../format/money'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -197,12 +197,16 @@ function BudgetItem({
           </dd>
         </div>
       </dl>
-      <div
-        className={`budget-use-bar${overspent ? ' budget-use-overspent' : ''}`}
-        aria-hidden="true"
-      >
-        <span style={{ width: `${clampedPercent(budget.spent, budget.budgeted)}%` }} />
-      </div>
+      {decimalToCents(budget.spent) < 0n ? (
+        <p className="budget-refund-note">Refunds exceeded purchases this month.</p>
+      ) : (
+        <div
+          className={`budget-use-bar${overspent ? ' budget-use-overspent' : ''}`}
+          aria-hidden="true"
+        >
+          <span style={{ width: `${clampedPercent(budget.spent, budget.budgeted)}%` }} />
+        </div>
+      )}
       <div className="budget-actions">
         <button
           type="button"

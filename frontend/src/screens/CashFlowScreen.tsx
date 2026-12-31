@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   fetchCashFlowSummary,
@@ -62,6 +62,8 @@ function ComparisonRegion({
   income: string
   expenses: string
 }) {
+  // The metrics already show the signed total. A zero-based bar would hide it.
+  if (decimalToCents(expenses) < 0n) return null
   const larger =
     decimalToCents(income) >= decimalToCents(expenses) ? income : expenses
   const incomeWidth = clampedPercent(income, larger)
@@ -196,11 +198,37 @@ function ExpenseComposition({
   items: CashFlowCategory[]
   total: string
 }) {
-  const segments = buildCompositionSegments(items)
   // The overall expense total is authoritative: it is what the metrics and the
   // comparison report, so it is both the displayed Total and the denominator
   // for shares. The aggregated "Other" segment still keeps its own exact sum.
   const totalCents = decimalToCents(total)
+  const totalLabel = (
+    <p className="cash-flow-composition-total">
+      Total{' '}
+      <span className="cash-flow-composition-total-value">
+        {formatMoney(total)}
+      </span>
+    </p>
+  )
+  // One net refund makes a part-to-whole chart misleading. Show all categories
+  // so a negative balance cannot disappear into an aggregate.
+  if (totalCents < 0n || items.some((item) => decimalToCents(item.amount) < 0n)) {
+    return (
+      <CategoryBreakdown
+        headingId={headingId}
+        title="Money out by category"
+        emptyMessage="No category details available."
+        items={items}
+        sideTotal={total}
+      >
+        {totalLabel}
+        <p className="field-hint">
+          Negative amounts mean refunds exceeded purchases in that category this month.
+        </p>
+      </CategoryBreakdown>
+    )
+  }
+  const segments = buildCompositionSegments(items)
   const hasSiblings = segments.length > 1
   return (
     <section
@@ -214,12 +242,7 @@ function ExpenseComposition({
         </p>
       ) : (
         <>
-          <p className="cash-flow-composition-total">
-            Total{' '}
-            <span className="cash-flow-composition-total-value">
-              {formatMoney(total)}
-            </span>
-          </p>
+          {totalLabel}
           <div className="cash-flow-composition-strip" aria-hidden="true">
             {segments.map((segment) => (
               <span
@@ -269,13 +292,15 @@ function CategoryBreakdown({
   emptyMessage,
   items,
   sideTotal,
+  children,
 }: {
   headingId: string
   title: string
-  percentLabel: string
+  percentLabel?: string
   emptyMessage: string
   items: CashFlowCategory[]
   sideTotal: string
+  children?: ReactNode
 }) {
   return (
     <section
@@ -283,12 +308,15 @@ function CategoryBreakdown({
       aria-labelledby={headingId}
     >
       <h3 id={headingId}>{title}</h3>
+      {children}
       {items.length === 0 ? (
         <p className="cash-flow-categories-empty">{emptyMessage}</p>
       ) : (
         <ul className="cash-flow-category-list">
           {items.map((item) => {
-            const percent = clampedPercent(item.amount, sideTotal)
+            const percent = percentLabel === undefined
+              ? null
+              : clampedPercent(item.amount, sideTotal)
             return (
               <li className="cash-flow-category-row" key={item.category_id}>
                 <div className="cash-flow-category-main">
@@ -303,16 +331,20 @@ function CategoryBreakdown({
                   <span className="cash-flow-category-count">
                     {item.transaction_count} {transactionWord(item.transaction_count)}
                   </span>
-                  <span className="cash-flow-category-percent">
-                    {percent}% of {percentLabel}
-                  </span>
+                  {percent !== null && (
+                    <span className="cash-flow-category-percent">
+                      {percent}% of {percentLabel}
+                    </span>
+                  )}
                 </div>
-                <div className="cash-flow-category-bar" aria-hidden="true">
-                  <span
-                    className="cash-flow-category-fill"
-                    style={{ width: `${percent}%` }}
-                  />
-                </div>
+                {percent !== null && (
+                  <div className="cash-flow-category-bar" aria-hidden="true">
+                    <span
+                      className="cash-flow-category-fill"
+                      style={{ width: `${percent}%` }}
+                    />
+                  </div>
+                )}
               </li>
             )
           })}
