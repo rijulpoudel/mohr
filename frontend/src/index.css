@@ -188,6 +188,23 @@ a {
   cursor: pointer;
 }
 
+/* Keep both the wordmark and the expanded menu label visible at large text sizes. */
+@media (max-width: 30rem) {
+  .is-authenticated .brand {
+    font-size: min(1.875rem, 9vw);
+  }
+
+  .is-authenticated .site-header-inner {
+    padding-inline: min(1rem, 4vw);
+    gap: var(--space-1);
+  }
+
+  .is-authenticated .menu-toggle {
+    padding-inline: var(--space-2);
+    gap: var(--space-1);
+  }
+}
+
 .site-nav {
   position: fixed;
   inset-block-start: var(--shell-header-height);
