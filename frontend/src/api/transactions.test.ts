@@ -254,6 +254,18 @@ describe('fetchTransactions', () => {
     })
   })
 
+  it('accepts a matching bank description with 200 Unicode code points', async () => {
+    const provider_name = 'Coffee 🥐' + 'x'.repeat(192)
+    const row = transactionFixture({ source: 'plaid', provider_name })
+    installFetchMock((url) =>
+      url === '/api/transactions/?search=coffee'
+        ? jsonResponse([row])
+        : jsonResponse({}, 404),
+    )
+
+    expect(await fetchTransactions({ search: 'coffee' })).toEqual([row])
+  })
+
   const malformedVariants: Array<[string, unknown]> = [
     ['a null payload', null],
     ['an object payload', { id: 1 }],
@@ -306,7 +318,7 @@ describe('fetchTransactions', () => {
     ['a null source', [transactionFixture({ source: null })]],
     ['a missing source', [withoutKey(transactionFixture(), 'source')]],
     ['a numeric provider_name', [transactionFixture({ provider_name: 42 })]],
-    ['an overlong provider_name', [transactionFixture({ provider_name: 'x'.repeat(201) })]],
+    ['an overlong provider_name', [transactionFixture({ source: 'plaid', provider_name: 'x'.repeat(201) })]],
     ['a numeric is_pending', [transactionFixture({ is_pending: 1 })]],
     ['a string is_pending', [transactionFixture({ is_pending: 'true' })]],
     ['a null is_pending', [transactionFixture({ is_pending: null })]],

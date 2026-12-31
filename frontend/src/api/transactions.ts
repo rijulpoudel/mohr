@@ -179,7 +179,8 @@ function parseTransaction(value: unknown): Transaction | null {
   if (!isCalendarDate(date)) return null
   if (typeof note !== 'string') return null
   if (typeof source !== 'string' || !TRANSACTION_SOURCES.has(source)) return null
-  if (typeof provider_name !== 'string' || provider_name.length > 200) {
+  // Django counts Unicode code points. An emoji can use two UTF-16 units.
+  if (typeof provider_name !== 'string' || Array.from(provider_name).length > 200) {
     return null
   }
   if (typeof is_pending !== 'boolean') return null
