@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { MohrMark } from './components/MohrMark'
+import { ThemeToggle } from './components/ThemeToggle'
 import landingStyles from './screens/LandingScreen.module.css'
 
 const DOWNLOAD_ICON = (
@@ -161,7 +162,7 @@ export function AppShell() {
       if (toggleRef.current) items.push(toggleRef.current)
       if (navRef.current) {
         items.push(
-          ...navRef.current.querySelectorAll<HTMLElement>('a[href]'),
+          ...navRef.current.querySelectorAll<HTMLElement>('a[href], button:enabled'),
         )
       }
       return items
@@ -212,7 +213,7 @@ export function AppShell() {
           <div className="site-header-inner">
             <h1 className="brand">
               <Link to="/" onClick={() => setMenuOpen(false)}>
-                <MohrMark size={32} />
+                <MohrMark size={36} />
                 <span>Mohr</span>
               </Link>
             </h1>
@@ -227,6 +228,7 @@ export function AppShell() {
                 <a className={landingStyles.publicNavFeatures} href="#questions">
                   FAQ
                 </a>
+                <ThemeToggle />
                 <Link className={landingStyles.publicNavLink} to="/login">
                   Sign in
                 </Link>
@@ -238,6 +240,7 @@ export function AppShell() {
                 </Link>
               </nav>
             )}
+            {status === 'unauthenticated' && !publicLanding && <ThemeToggle />}
             {authenticated && (
               <button
                 ref={toggleRef}
@@ -304,6 +307,7 @@ export function AppShell() {
                 </NavLink>
               </Fragment>
             ))}
+            <ThemeToggle labeled />
             <a
               className="site-nav-export"
               href="/api/auth/export/"
