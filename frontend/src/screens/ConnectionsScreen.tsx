@@ -291,7 +291,7 @@ function ConnectionCard({
           )}
         </div>
       )}
-      {onReconnect && canReconnect(connection.status) && (
+      {onReconnect && (canReconnect(connection.status) || reconnectNoticeForConnection) && (
         <div className="connection-sync">
           <button
             type="button"

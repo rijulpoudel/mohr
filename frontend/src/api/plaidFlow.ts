@@ -66,7 +66,7 @@ export async function resumeFlow(
       url.origin !== window.location.origin ||
       url.pathname !== '/connections' ||
       !/^\?oauth_state_id=[a-zA-Z0-9_-]{1,512}$/.test(url.search) ||
-      url.hash ||
+      receivedRedirectUri.includes('#') ||
       !linkingEnabled(configuration)
     ) {
       throw new Error('Invalid bank redirect')
@@ -78,17 +78,23 @@ export async function resumeFlow(
     if (
       result.environment !== configuration.environment ||
       Date.parse(result.expiration) <= Date.now() ||
+      // A webhook can restore active status while the user is at the bank.
       (result.connection_id !== null &&
         !connections.some(
-          (bank) => bank.id === result.connection_id && canReconnect(bank.status),
+          (bank) => bank.id === result.connection_id && bank.status !== 'disconnected',
         ))
     ) {
       throw new Error('Invalid bank connection attempt')
     }
     return { ...result, flow, receivedRedirectUri }
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) forgetFlow(flow)
-    else await cancelFlow(flow)
+    // A duplicated tab can inherit sessionStorage. A consumed continuation
+    // returns 404 and may still be in use by the first tab.
+    if (error instanceof ApiError && (error.status === 401 || error.status === 404)) {
+      forgetFlow(flow)
+    } else {
+      await cancelFlow(flow)
+    }
     throw error
   }
 }
