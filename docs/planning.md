@@ -130,6 +130,35 @@ matches, an expired payday and incomplete or stale imports. A linked bank
 needs a successful sync within 24 hours. This cutoff is an operating choice.
 The [before-payday study](research/README.md) remains open.
 
+## Daily balance forecast
+
+In [Safe to spend](https://mohr-mnws.onrender.com/demo/safe-to-spend),
+tap the chart or use the arrow keys to see one day's opening balance,
+charges and projected closing balance. **Today** and **Payday** jump to
+the ends of the period. **Daily balances** shows the full list. A warning
+takes you to the first day below the cash cushion or below zero.
+
+The forecast starts with posted checking. Each day starts where the previous
+day ended. It uses the same review, account and payment matches as the plan.
+
+- Pending holds, overdue debits and undated other payments count today.
+  A future bill or planned debit counts on its own date. A manually matched
+  group counts once at its largest amount on the earliest applicable day.
+- Essentials are split evenly over the remaining days, including today
+  and payday. The first days get any extra cents. This is an assumption
+  about daily spending. Actual spending can happen sooner or later.
+- The cushion is a threshold. It stays in checking. No future income is
+  assumed. The last closing balance equals **Projected checking**.
+- A purchase preview deducts the hypothetical amount today and carries it
+  through the remaining days. The saved plan, transactions and original
+  estimate stay unchanged. Clear the amount to return to the saved plan.
+
+In a fresh demo, the $360 for essentials amounts to $24 per day for 15 days.
+Select the third day to see the $1,580 rent payment. On payday, the $72
+Summit Fitness charge and $24 of essentials leave $10,932.82 before income.
+A $1,000 purchase today would leave $9,932.82 on payday, $67.18 below the
+$10,000 cushion. The demo resets on refresh.
+
 ## Data and release
 
 The authenticated endpoint `GET /api/planning/` reads the owner's bills,

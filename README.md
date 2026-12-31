@@ -34,7 +34,9 @@ before relying on it. Mohr cannot see obligations you leave out.
 - In a fresh demo, enter a $56 expense today on Everyday checking with
   **Ridge Mobile** in the note. See it marked paid in Bills. Safe to spend
   stays at $932.82 because the expense replaces the reservation.
-- Open [Safe to spend](https://mohr-mnws.onrender.com/demo/safe-to-spend) to try a purchase without recording it.
+- In [Safe to spend](https://mohr-mnws.onrender.com/demo/safe-to-spend),
+  select a day on the forecast to see which bills change your balance.
+  Try a $1,000 purchase to see when checking falls below the cash cushion.
 - Mark transfers and refunds so the dashboard, budgets and cash flow agree.
 - [Download your data](docs/data-export.md) as JSON.
 
