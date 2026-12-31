@@ -154,7 +154,7 @@ describe('guest route guard for signed-in visitors', () => {
     })
     renderAtLoginWithFrom('/evil')
     expect(
-      await screen.findByRole('heading', { name: 'Overview' }),
+      await screen.findByRole('heading', { name: 'Dashboard' }),
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
@@ -174,7 +174,7 @@ describe('guest route guard for signed-in visitors', () => {
       })
       renderAtLoginWithFrom(fromPath)
       expect(
-        await screen.findByRole('heading', { name: 'Overview' }),
+        await screen.findByRole('heading', { name: 'Dashboard' }),
       ).toBeInTheDocument()
       expect(window.location.pathname).toBe('/')
       expect(screen.queryByLabelText('Email')).not.toBeInTheDocument()
@@ -237,7 +237,7 @@ describe('password login destination', () => {
       await user.click(screen.getByRole('button', { name: 'Sign in' }))
       await waitFor(() => {
         expect(
-          screen.getByRole('heading', { name: 'Overview' }),
+          screen.getByRole('heading', { name: 'Dashboard' }),
         ).toBeInTheDocument()
         expect(window.location.pathname).toBe('/')
       })

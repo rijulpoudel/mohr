@@ -280,7 +280,7 @@ describe('categories list', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -293,7 +293,7 @@ describe('categories list', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -740,7 +740,7 @@ describe('category creation form', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -753,7 +753,7 @@ describe('category creation form', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -1067,7 +1067,7 @@ describe('category renaming', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -1080,7 +1080,7 @@ describe('category renaming', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -1365,7 +1365,7 @@ describe('category archiving', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -1378,7 +1378,7 @@ describe('category archiving', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),

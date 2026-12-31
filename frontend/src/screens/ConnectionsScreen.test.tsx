@@ -849,7 +849,7 @@ describe('connections error handling', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -867,7 +867,7 @@ describe('connections error handling', () => {
     )
     expect(await screen.findByLabelText('Email')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/login')
-    expect(screen.queryByRole('heading', { name: 'Overview' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Dashboard' })).not.toBeInTheDocument()
     expect(
       requestLog(mock).some((entry) => entry.includes('/api/auth/logout/')),
     ).toBe(false)
@@ -2182,7 +2182,7 @@ describe('connections update-mode completion', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -2195,7 +2195,7 @@ describe('connections update-mode completion', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -3259,7 +3259,7 @@ describe('connections late mutation responses after navigation', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -3272,7 +3272,7 @@ describe('connections late mutation responses after navigation', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -3314,7 +3314,7 @@ describe('connections late mutation responses after navigation', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -3327,7 +3327,7 @@ describe('connections late mutation responses after navigation', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),

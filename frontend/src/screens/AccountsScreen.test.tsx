@@ -309,7 +309,7 @@ describe('accounts list', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -322,7 +322,7 @@ describe('accounts list', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -2411,7 +2411,7 @@ describe('account creation lifecycle', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -2424,7 +2424,7 @@ describe('account creation lifecycle', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -3072,7 +3072,7 @@ describe('account editing', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -3085,7 +3085,7 @@ describe('account editing', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -3764,7 +3764,7 @@ describe('account archiving', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -3777,7 +3777,7 @@ describe('account archiving', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
