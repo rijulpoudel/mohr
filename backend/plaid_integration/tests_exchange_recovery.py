@@ -74,7 +74,9 @@ class ProductionExchangeRecoveryTests(APITestCase):
         )
 
     def start_allowed(self):
-        return self.client.get("/api/plaid/configuration/").json()["can_connect"]
+        return self.client.get(
+            "/api/plaid/configuration/", secure=True, HTTP_HOST="pilot.mohr.example"
+        ).json()["can_connect"]
 
     def assert_blocked(self):
         self.assertFalse(self.start_allowed())

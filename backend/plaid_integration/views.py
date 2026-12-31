@@ -451,6 +451,13 @@ def _configured_redirect_uri_or_none():
     return None
 
 
+def _link_origin_allowed(request, environment):
+    redirect_uri = _configured_redirect_uri_or_none()
+    if redirect_uri is None:
+        return environment == ENV_SANDBOX
+    return request_matches_redirect(request, redirect_uri)
+
+
 def _webhook_url_from_redirect(redirect_uri):
     from urllib.parse import urlsplit, urlunsplit
 
@@ -471,11 +478,6 @@ def _production_link_token(request):
     the single-pilot deployment, never a general-purpose lock).
     """
     redirect_uri = _configured_redirect_uri_or_none()
-    if redirect_uri is None or not request_matches_redirect(request, redirect_uri):
-        return Response(
-            {"detail": PLAID_UNAVAILABLE_DETAIL},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-        )
     webhook_url = _webhook_url_from_redirect(redirect_uri)
     digest = flow_digest(request, ENV_PRODUCTION)
     user_model = get_user_model()
@@ -542,7 +544,7 @@ def link_token(request):
         )
 
     environment = active_environment()
-    if environment is None:
+    if environment is None or not _link_origin_allowed(request, environment):
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -720,8 +722,13 @@ def plaid_configuration(request):
     if environment not in (ENV_SANDBOX, ENV_PRODUCTION):
         environment = ENV_SANDBOX
     live_environment = active_environment()
+    can_link_here = (
+        settings.PLAID_ENABLED
+        and live_environment == environment
+        and _link_origin_allowed(request, environment)
+    )
     can_connect = False
-    if settings.PLAID_ENABLED:
+    if can_link_here:
         try:
             if environment == ENV_PRODUCTION:
                 can_connect = production_pilot_link_allowed(
@@ -733,7 +740,7 @@ def plaid_configuration(request):
             can_connect = False
     item_limit = (
         settings.PLAID_PILOT_ITEM_LIMIT
-        if environment == ENV_PRODUCTION and live_environment == ENV_PRODUCTION
+        if environment == ENV_PRODUCTION and can_link_here
         else None
     )
     return Response(
@@ -806,9 +813,7 @@ def connection_link_token(request, pk):
         _owned_connections(request.user),
         pk=pk,
     )
-    if connection.environment == ENV_PRODUCTION and not request_matches_redirect(
-        request, settings.PLAID_REDIRECT_URI
-    ):
+    if not _link_origin_allowed(request, connection.environment):
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
