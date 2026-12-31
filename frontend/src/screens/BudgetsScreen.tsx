@@ -750,7 +750,9 @@ function CreateBudgetForm({
       aria-labelledby="budget-create-heading"
       aria-describedby={submitLocked ? 'budget-create-locked-hint' : undefined}
     >
-      <h3 id="budget-create-heading">Add budget</h3>
+      <h3 id="budget-create-heading" tabIndex={-1}>
+        Add budget
+      </h3>
       {submitLocked && (
         <p id="budget-create-locked-hint" className="notice">
           {deleteLocked ? DELETE_LOCKED_HINT : EDIT_LOCKED_HINT}
@@ -1110,12 +1112,18 @@ export function BudgetsScreen() {
   return (
     <div className="screen budgets-screen">
       <header className="budgets-header">
-        <h2 ref={headingRef} tabIndex={-1}>
-          Budgets
-        </h2>
-        <p className="budgets-scope">
-          Remaining budget is not available cash.
-        </p>
+        <div>
+          <h2 ref={headingRef} tabIndex={-1}>
+            Budgets
+          </h2>
+          <p className="budgets-scope">
+            Remaining budget is not available cash.
+          </p>
+        </div>
+        <a className="btn budgets-add-link" href="#budget-create-heading">
+          <span aria-hidden="true">+</span>
+          Add budget
+        </a>
       </header>
       <div className="budget-filter form-field">
         <label htmlFor="budget-filter-month">Budget month</label>

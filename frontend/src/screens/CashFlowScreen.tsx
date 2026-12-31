@@ -416,25 +416,29 @@ export function CashFlowScreen() {
   }
 
   return (
-    <div className="screen">
-      <h2>Cash Flow</h2>
-      {state.status === 'ready' && (
-        <p className="cash-flow-period">
-          {formatMonthLabel(state.summary.month)}
-        </p>
-      )}
-      <div className="cash-flow-month-control">
-        <label htmlFor="cash-flow-month">Month</label>
-        <input
-          id="cash-flow-month"
-          className="input"
-          type="month"
-          value={month}
-          onChange={(event) => {
-            handleMonthChange(event.target.value)
-          }}
-        />
-      </div>
+    <div className="screen cash-flow-screen">
+      <header className="cash-flow-header">
+        <div>
+          <h2>Cash Flow</h2>
+          {state.status === 'ready' && (
+            <p className="cash-flow-period">
+              {formatMonthLabel(state.summary.month)}
+            </p>
+          )}
+        </div>
+        <div className="cash-flow-month-control">
+          <label htmlFor="cash-flow-month">Month</label>
+          <input
+            id="cash-flow-month"
+            className="input"
+            type="month"
+            value={month}
+            onChange={(event) => {
+              handleMonthChange(event.target.value)
+            }}
+          />
+        </div>
+      </header>
       <BankSyncNotice />
       {state.status === 'loading' && (
         <div className="cash-flow-status" role="status">
@@ -459,6 +463,7 @@ export function CashFlowScreen() {
       )}
       <Link to="/transactions" className="cash-flow-ledger-link">
         Open the full ledger
+        <span aria-hidden="true">→</span>
       </Link>
     </div>
   )
