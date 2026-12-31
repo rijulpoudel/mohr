@@ -1,28 +1,12 @@
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
-import { MohrMark } from './MohrMark'
+import { MohrSeal } from './MohrSeal'
 import styles from './AuthFrame.module.css'
-
-function Seal() {
-  return (
-    <div className={styles.seal} aria-hidden="true">
-      <svg viewBox="-120 -120 240 240" fill="none" focusable="false">
-        <g stroke="currentColor" strokeWidth="0.7">
-          {Array.from({ length: 36 }, (_, i) => (
-            <ellipse key={i} rx="60" ry="110" transform={`rotate(${i * 5})`} />
-          ))}
-          <circle r="115" />
-        </g>
-      </svg>
-      <MohrMark size={92} />
-    </div>
-  )
-}
 
 export function AuthFrame({ children, create = false }: { children: ReactNode; create?: boolean }) {
   return (
     <div className={styles.frame}>
       <div className={styles.intro}>
-        <Seal />
+        <MohrSeal className={styles.seal} />
         <div>
           <p className={styles.title}>
             {create ? 'Start with one account.' : 'Your month, in one place.'}

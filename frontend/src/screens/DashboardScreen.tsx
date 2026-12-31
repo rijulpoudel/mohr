@@ -9,7 +9,7 @@ import { ApiError, userMessage } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { BankSyncNotice } from '../components/BankSyncNotice'
 import { GoogleSignInButton } from '../components/GoogleSignInButton'
-import { MohrMark } from '../components/MohrMark'
+import { MohrSeal } from '../components/MohrSeal'
 import { MetricCard } from '../components/arc/MetricCard'
 import {
   clampedPercent,
@@ -104,9 +104,7 @@ function Overview({ summary }: { summary: DashboardSummary }) {
     <section className={styles.overview} aria-labelledby="overview-title">
       <div className={styles.balance}>
         <h3 id="overview-title">Overview</h3>
-        <div className={styles.seal} aria-hidden="true">
-          <MohrMark size={68} />
-        </div>
+        <MohrSeal className={styles.seal} />
         <dl>
           <MetricCard
             label="Total balance"
