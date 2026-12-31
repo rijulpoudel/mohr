@@ -88,9 +88,11 @@ describe('GoogleSignInButton', () => {
       />,
     )
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Continue with Google' }),
-    )
+    const button = await screen.findByRole('button', { name: 'Continue with Google' })
+    const icon = button.querySelector('img')
+    expect(icon).toHaveAttribute('alt', '')
+    expect(icon?.src.startsWith(window.location.origin + '/')).toBe(true)
+    await user.click(button)
 
     await waitFor(() => expect(onAuthorize).toHaveBeenCalledWith(GOOGLE_URL))
     const init = calls(mock, '/api/auth/google/start/', 'POST')[0][1]

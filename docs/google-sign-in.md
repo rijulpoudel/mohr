@@ -29,8 +29,12 @@ a real Google sign-in without that operator setup.
 
 ## Flow
 
-1. The login screen reads `GET /api/auth/google/config/` and shows the button
-   only when the feature is enabled.
+1. Both `/login` and `/register` read `GET /api/auth/google/config/`. They show
+   **Continue with Google** only when the server confirms it is enabled.
+   Both use the same sign-in flow for new and returning users. Password
+   forms remain available if Google is disabled or the request fails.
+   Switching between these screens preserves an allowed private path,
+   including after password registration. Other paths fall back to `/`.
 2. `POST /api/auth/google/start/` (CSRF-protected, also for anonymous
    callers) accepts an `intent` of `sign-in` or `link` and an optional `next`
    from Mohr's own private paths. It stores a one-time `state`, `nonce`,
@@ -98,23 +102,24 @@ python manage.py test users.tests_google tests.test_settings.GoogleSettingsTests
 ```
 
 ```sh
-npm run test:run -- GoogleSignInButton LoginScreen
+npm run test:run -- GoogleSignInButton LoginScreen RegisterScreen
 ```
 
 Real consent still needs an operator-configured test client. Use a staging
 site with synthetic records and dedicated test users. Run the following
 checks on desktop and mobile.
 
-1. Leave Google off. Confirm password sign-in and sign-out work and both
-   Google buttons are hidden.
+1. Leave Google off. Confirm password registration, sign-in and sign-out
+   work. Check that Google is hidden on both forms and the dashboard.
 2. Register the exact callback URL on the staging site's origin in the
    Google client. Set the server variables above, enable Google and restart
    the service. Open `/accounts` while signed out. Choose **Continue with
    Google**, cancel consent and confirm you return to sign-in with a retry
    message.
-3. Reopen `/accounts`. Continue with a fresh test identity and confirm you
-   land on Accounts. Add a test record, sign out and sign in with the same
-   identity. Confirm the record is still there and sign out.
+3. Reopen `/accounts` and choose **Create an account**. On registration,
+   choose **Continue with Google** with a fresh test identity and confirm
+   you land on Accounts. Add a test record, sign out and sign in with the
+   same identity. Confirm the record is still there and sign out.
 4. Try to sign in with a second Google identity whose email matches an
    existing password account. Expect a prompt to use the password. Sign in
    with that password, choose **Link Google account** and cancel. Confirm the

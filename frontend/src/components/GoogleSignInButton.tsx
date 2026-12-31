@@ -6,6 +6,8 @@ import {
   type GoogleIntent,
 } from '../api/google'
 import { ApiError, userMessage } from '../api/types'
+import googleMark from '../assets/google-g.png'
+import styles from './GoogleSignInButton.module.css'
 
 const GENERIC_ERROR_MESSAGE = 'Could not start Google sign-in. Please try again.'
 const SESSION_EXPIRED_MESSAGE = 'Your session expired. Please sign in again.'
@@ -94,10 +96,13 @@ export function GoogleSignInButton({
     <div className="google-auth">
       <button
         type="button"
-        className="btn btn-secondary"
+        className={intent === 'sign-in' ? `btn ${styles.signIn}` : 'btn btn-secondary'}
         onClick={handleClick}
         disabled={pending}
       >
+        {intent === 'sign-in' && (
+          <img src={googleMark} width="20" height="20" alt="" />
+        )}
         {pending
           ? 'Redirecting…'
           : intent === 'link'
@@ -105,7 +110,7 @@ export function GoogleSignInButton({
             : 'Continue with Google'}
       </button>
       {error !== null && (
-        <div className="error-summary" role="alert">
+        <div className={`error-summary ${styles.error}`} role="alert">
           {error}
         </div>
       )}

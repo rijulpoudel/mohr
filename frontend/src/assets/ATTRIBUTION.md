@@ -13,3 +13,9 @@ and the full coin only where its relief remains visible. The SVG favicon and
 Fraunces and Figtree are self-hosted through their Fontsource variable
 packages under the SIL Open Font License. The packages include the license
 and copyright notices. The offline research page uses system typefaces.
+
+The **Continue with Google** button uses the [official Google G](https://developers.google.com/static/identity/images/g-logo.png)
+from the [Sign in with Google branding guidelines](https://developers.google.com/identity/branding-guidelines).
+The logo and [Google Sans Medium](https://fonts.google.com/specimen/Google+Sans)
+Latin web font are served locally. See the [font copyright and SIL Open Font
+License](../../public/licenses/google-sans-OFL.txt).
