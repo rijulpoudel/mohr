@@ -45,6 +45,7 @@ const LINK_EXIT_ERROR_MESSAGE =
 const LINK_LOAD_ERROR_MESSAGE =
   'We could not start the bank connection. Please try again.'
 const VERIFYING_REPAIRED_MESSAGE = 'Verifying the repaired connection…'
+const MAX_PENDING_CHECKS = 10
 
 export const CONNECTION_STALE_AFTER_MS = CONNECTION_STALE_AFTER_MS_VALUE
 
@@ -68,7 +69,13 @@ const INITIAL_IMPORT_MESSAGE =
 
 type ConnectionsState =
   | { status: 'loading' }
-  | { status: 'ready'; connections: PlaidConnection[]; configuration: PlaidConfiguration }
+  | {
+      status: 'ready'
+      connections: PlaidConnection[]
+      configuration: PlaidConfiguration
+      loadedAttempt: number
+      refreshFailed?: boolean
+    }
   | { status: 'error'; message: string }
 
 type SyncNotice =
@@ -80,7 +87,7 @@ type SyncNotice =
       modified: number
       removed: number
     }
-  | { status: 'processing'; connectionId: number }
+  | { status: 'processing'; connectionId: number; lastSyncedAt: string | null }
   | { status: 'error'; connectionId: number; message: string }
 
 // One mutation at a time across sync, reconnect, and disconnect together. The
@@ -123,32 +130,43 @@ function syncSummaryMessage(summary: SyncSummary): string {
   return `${parts.join(', ')}.`
 }
 
+// A 202 can mean another sync holds the connection. Its next successful
+// timestamp supersedes the notice even if the account was already current.
+function syncInProgress(connection: PlaidConnection, notice: SyncNotice | null) {
+  return notice?.status === 'processing' && notice.connectionId === connection.id &&
+    notice.lastSyncedAt === connection.last_synced_at
+}
+
 function connectionSyncStatus(
   connection: PlaidConnection,
   now: number,
+  autoSyncEnabled: boolean,
+  syncNotice: SyncNotice | null,
 ): string | null {
   if (connection.status === 'disconnected') {
     return 'Not syncing while disconnected.'
   }
   if (connection.status !== 'active') {
-    return null
+    if (autoSyncEnabled && connection.status === 'error') return 'Mohr will retry automatically.'
+    return autoSyncEnabled ? 'Reconnect to resume automatic sync.' : null
   }
   if (connection.linked_accounts.some((account) => account.sync_pending)) {
     return 'Initial import in progress'
   }
+  if (autoSyncEnabled && syncInProgress(connection, syncNotice)) return 'Sync in progress'
   if (connection.sync_pending) {
-    return 'Bank updates are waiting to sync.'
+    return autoSyncEnabled ? 'Queued for automatic sync' : 'Bank updates are waiting to sync.'
   }
   if (connection.last_synced_at === null) {
-    return null
+    return autoSyncEnabled ? 'Waiting for the first sync' : null
   }
-  return isConnectionStale(connection.last_synced_at, now)
-    ? 'Data may be stale'
-    : 'Up to date'
+  if (!isConnectionStale(connection.last_synced_at, now)) return 'Up to date'
+  return autoSyncEnabled ? 'Delayed. Try Sync now.' : 'Data may be stale'
 }
 
 function ConnectionCard({
   connection,
+  autoSyncEnabled,
   now,
   syncNotice,
   reconnectNotice,
@@ -164,6 +182,7 @@ function ConnectionCard({
   onRetryDisconnect,
 }: {
   connection: PlaidConnection
+  autoSyncEnabled: boolean
   now: number
   syncNotice: SyncNotice | null
   reconnectNotice: ReconnectNotice | null
@@ -171,14 +190,14 @@ function ConnectionCard({
   confirmingDisconnect: boolean
   mutationInFlight: Mutation | null
   confirmationOpen: boolean
-  onSync: (connectionId: number) => void
+  onSync: (connectionId: number, lastSyncedAt: string | null) => void
   onReconnect: ((connectionId: number) => void) | null
   onOpenDisconnect: (connectionId: number) => void
   onCancelDisconnect: (connectionId: number) => void
   onConfirmDisconnect: (connectionId: number) => void
   onRetryDisconnect: (connectionId: number) => void
 }) {
-  const syncStatus = connectionSyncStatus(connection, now)
+  const syncStatus = connectionSyncStatus(connection, now, autoSyncEnabled, syncNotice)
   const accountPending = connection.linked_accounts.some(
     (account) => account.sync_pending,
   )
@@ -246,7 +265,7 @@ function ConnectionCard({
         {syncStatus !== null && (
           <div>
             <dt>Sync status</dt>
-            <dd>{syncStatus}</dd>
+            <dd aria-live={autoSyncEnabled ? 'polite' : undefined}>{syncStatus}</dd>
           </div>
         )}
       </dl>
@@ -286,7 +305,7 @@ function ConnectionCard({
               className="btn btn-secondary"
               aria-label={`Sync now for ${connection.institution_name}`}
               disabled={locked}
-              onClick={() => onSync(connection.id)}
+              onClick={() => onSync(connection.id, connection.last_synced_at)}
             >
               <svg className={styles.symbol} aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M3 10a9 9 0 0 1 15-4l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 4l-3-3m0 6v-6h6" />
@@ -307,7 +326,7 @@ function ConnectionCard({
                 })}
               </p>
             )}
-            {noticeForConnection?.status === 'processing' && (
+            {!autoSyncEnabled && noticeForConnection?.status === 'processing' && (
               <p role="status" className={styles.note}>
                 {STILL_IMPORTING_MESSAGE}
               </p>
@@ -320,7 +339,7 @@ function ConnectionCard({
                   className="btn"
                   aria-label={`Retry sync for ${connection.institution_name}`}
                   disabled={locked}
-                  onClick={() => onSync(connection.id)}
+                  onClick={() => onSync(connection.id, connection.last_synced_at)}
                 >
                   Retry
                 </button>
@@ -715,7 +734,7 @@ export function ConnectionsScreen() {
             setReconnectNotice({ status: 'linking', connectionId })
           }
         }
-        setState({ status: 'ready', connections, configuration })
+        setState({ status: 'ready', connections, configuration, loadedAttempt: attempt })
         setNow(Date.now())
       })
       .catch((error: unknown) => {
@@ -735,6 +754,69 @@ export function ConnectionsScreen() {
       cancelled = true
     }
   }, [attempt, clearSession])
+
+  const autoSyncEnabled = !demoDocument && state.status === 'ready' &&
+    state.configuration.auto_sync_enabled === true
+  const watched = autoSyncEnabled && state.loadedAttempt === attempt &&
+    !connecting && confirmingId === null && mutationInFlight === null
+    ? state.connections.filter(({ status }) => status === 'active' || status === 'error')
+    : []
+  const canRefresh = watched.length > 0
+  const pending = watched.some((connection) =>
+    connection.status === 'error' ||
+    connection.sync_pending ||
+    connection.last_synced_at === null ||
+    connection.linked_accounts.some((account) => account.sync_pending) ||
+    syncInProgress(connection, syncNotice),
+  )
+
+  useEffect(() => {
+    if (!canRefresh) return
+
+    // Read Mohr's saved status only. A foreground action cancels any older read
+    // and its own list reload finishes before background checks resume.
+    const controller = new AbortController()
+    let refreshing = false
+    let checks = 0
+    const refresh = async () => {
+      if (document.hidden || refreshing || checks >= MAX_PENDING_CHECKS) return
+      checks += 1
+      refreshing = true
+      try {
+        const connections = await fetchPlaidConnections(controller.signal)
+        if (controller.signal.aborted) return
+        setState((current) => current.status === 'ready' && current.loadedAttempt === attempt
+          ? { ...current, connections, refreshFailed: false }
+          : current)
+        setNow(Date.now())
+      } catch (error) {
+        if (controller.signal.aborted) return
+        if (error instanceof ApiError && error.status === 401) {
+          clearSession()
+          return
+        }
+        setState((current) => current.status === 'ready' && current.loadedAttempt === attempt
+          ? { ...current, refreshFailed: true }
+          : current)
+      } finally {
+        refreshing = false
+      }
+    }
+    // A forgotten tab must not keep an idle instance awake indefinitely.
+    const onReturn = () => {
+      checks = 0
+      void refresh()
+    }
+    const interval = pending ? window.setInterval(refresh, 60_000) : undefined
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      controller.abort()
+      window.clearInterval(interval)
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [attempt, canRefresh, clearSession, pending])
 
   // A successful disconnect removes the row's controls, so focus is moved to
   // the bank's heading only after the refetched list has rendered, keyed by the
@@ -767,7 +849,7 @@ export function ConnectionsScreen() {
   }, [state])
 
   const startSync = useCallback(
-    (connectionId: number) => {
+    (connectionId: number, lastSyncedAt: string | null) => {
       if (mutationInFlightRef.current !== null) return
       const mutation: Mutation = { kind: 'sync', connectionId }
       mutationInFlightRef.current = mutation
@@ -780,7 +862,7 @@ export function ConnectionsScreen() {
           mutationInFlightRef.current = null
           setMutationInFlight(null)
           if (result.status === 'processing') {
-            setSyncNotice({ status: 'processing', connectionId })
+            setSyncNotice({ status: 'processing', connectionId, lastSyncedAt })
           } else {
             setSyncNotice({
               status: 'done',
@@ -870,8 +952,19 @@ export function ConnectionsScreen() {
       <header className="page-heading">
         <div>
           <h2>Connections</h2>
-          {state.connections.length > 0 && (
+          {autoSyncEnabled ? (
+            <p className={`page-subtitle ${styles.schedule}`}>
+              <strong>Automatic sync is on.</strong> Mohr checks for bank alerts every 5 minutes
+              and missed updates every 6 hours while running. Checks resume after sleep.
+              Banks can take longer to post transactions. Mohr retries temporary errors.
+            </p>
+          ) : state.connections.length > 0 && (
             <p className="page-subtitle">Review linked accounts and see when each bank last synced.</p>
+          )}
+          {state.refreshFailed && (
+            <p role="status" className="page-subtitle">
+              Couldn’t refresh bank status. Reopen this page to check again.
+            </p>
           )}
         </div>
       </header>
@@ -929,6 +1022,7 @@ export function ConnectionsScreen() {
             <ConnectionCard
               key={connection.id}
               connection={connection}
+              autoSyncEnabled={autoSyncEnabled}
               now={now}
               syncNotice={syncNotice}
               reconnectNotice={reconnectNotice}

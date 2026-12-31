@@ -38,6 +38,8 @@ describe('Plaid configuration', () => {
     { environment: 'production', can_connect: true, item_limit: 1 },
     { environment: 'production', can_connect: false, item_limit: 1 },
     { environment: 'production', can_connect: false, item_limit: null },
+    { environment: 'production', can_connect: false, item_limit: 1, auto_sync_enabled: true },
+    { environment: 'sandbox', can_connect: true, item_limit: null, auto_sync_enabled: false },
   ])('reads the server policy, deduplicating only overlapping requests', async (policy) => {
     const mock = installFetchMock(() => jsonResponse(policy))
     await expect(Promise.all([fetchPlaidConfiguration(), fetchPlaidConfiguration()]))
@@ -54,6 +56,9 @@ describe('Plaid configuration', () => {
     { environment: 'production', can_connect: true, item_limit: null },
     { environment: 'sandbox', can_connect: true, item_limit: 1 },
     { environment: 'sandbox', can_connect: true, item_limit: null, extra: 'private' },
+    { environment: 'production', can_connect: true, item_limit: 1, auto_sync_enabled: 'true' },
+    { environment: 'production', can_connect: true, item_limit: 1, auto_sync_enabled: null },
+    { environment: 'production', can_connect: true, item_limit: 1, auto_sync_enabled: true, extra: 1 },
   ])('rejects a malformed or contradictory policy', async (policy) => {
     installFetchMock(() => jsonResponse(policy))
     await expect(fetchPlaidConfiguration()).rejects.toThrow('Unexpected server response.')

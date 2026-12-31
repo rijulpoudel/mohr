@@ -366,7 +366,9 @@ export function ConnectBankButton({
       )}
       {flowStatus === 'processing' && (
         <p role="status" className="notice">
-          {STILL_IMPORTING_MESSAGE}
+          {configuration.auto_sync_enabled
+            ? 'Bank connected. Follow the sync status below.'
+            : STILL_IMPORTING_MESSAGE}
         </p>
       )}
       {flowStatus === 'done' && summary !== null && (

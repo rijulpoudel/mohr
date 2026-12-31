@@ -433,6 +433,33 @@ describe('connect bank exchange and first sync', () => {
     expect(screen.getByRole('button', { name: 'Connect a bank' })).toBeEnabled()
   })
 
+  it('keeps the first import status accurate when an automatic sync finishes', async () => {
+    const handler = authenticatedHandler({
+      sync: () => jsonResponse(processingFixture(), 202),
+      connections: vi.fn()
+        .mockImplementationOnce(() => jsonResponse([]))
+        .mockImplementationOnce(() => jsonResponse([connectionFixture({
+          last_synced_at: null, sync_pending: true,
+        })]))
+        .mockImplementation(() => jsonResponse([connectionFixture({
+          last_synced_at: new Date().toISOString(),
+        })])),
+    })
+    const mock = installFetchMock((url, init) => url === '/api/plaid/configuration/'
+      ? jsonResponse({ environment: 'production', can_connect: true, item_limit: 1, auto_sync_enabled: true })
+      : handler(url, init))
+    renderApp('/connections')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox'))
+    await openLinkViaButton()
+    linkSuccess()
+    await screen.findByText('Queued for automatic sync')
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.getByText('Up to date')).toBeVisible()
+    expect(screen.queryByText(/Still importing/)).not.toBeInTheDocument()
+    expect(calls(mock, '/api/plaid/connections/5/sync/', 'POST')).toHaveLength(1)
+  })
+
   it('ignores a trailing onExit after success so nothing restarts or doubles', async () => {
     const mock = installFetchMock(authenticatedHandler())
     renderApp('/connections')

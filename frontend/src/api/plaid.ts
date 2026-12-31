@@ -20,6 +20,7 @@ export interface PlaidConfiguration {
   environment: 'sandbox' | 'production'
   can_connect: boolean
   item_limit: number | null
+  auto_sync_enabled?: boolean
 }
 
 export type PlaidConnectionStatus =
@@ -148,6 +149,7 @@ const SYNC_RESULT_KEYS = [
 const SYNC_PROCESSING_KEYS = ['connection_id', 'status'] as const
 const DISCONNECT_KEYS = ['connection_id', 'status'] as const
 const UPDATE_COMPLETE_KEYS = ['connection_id', 'status', 'sync_pending'] as const
+const CONFIGURATION_KEYS = ['environment', 'can_connect', 'item_limit'] as const
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const TIMESTAMP_PATTERN =
@@ -462,21 +464,26 @@ function parseConfiguration(payload: unknown, status: number): PlaidConfiguratio
   if (
     status !== 200 ||
     !isRecord(payload) ||
-    !hasExactKeys(payload, ['environment', 'can_connect', 'item_limit'])
+    !hasExactKeys(payload, 'auto_sync_enabled' in payload
+      ? [...CONFIGURATION_KEYS, 'auto_sync_enabled']
+      : CONFIGURATION_KEYS)
   ) {
     throw new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
   }
-  const { environment, can_connect, item_limit } = payload
+  const { environment, can_connect, item_limit, auto_sync_enabled } = payload
   if (
     (environment !== 'sandbox' && environment !== 'production') ||
     typeof can_connect !== 'boolean' ||
+    ('auto_sync_enabled' in payload && typeof auto_sync_enabled !== 'boolean') ||
     (item_limit !== null && !isPositiveInteger(item_limit)) ||
     (environment === 'sandbox' && item_limit !== null) ||
     (environment === 'production' && can_connect && item_limit === null)
   ) {
     throw new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
   }
-  return { environment, can_connect, item_limit }
+  const configuration: PlaidConfiguration = { environment, can_connect, item_limit }
+  if (typeof auto_sync_enabled === 'boolean') configuration.auto_sync_enabled = auto_sync_enabled
+  return configuration
 }
 
 function parseContinuation(payload: unknown, status: number): PlaidContinuation {
@@ -576,11 +583,14 @@ export async function exchangePlaidPublicToken(
 
 let inFlightConnections: Promise<PlaidConnection[]> | null = null
 
-function requestConnections(): Promise<PlaidConnection[]> {
-  return apiFetch('/api/plaid/connections/', {}, parseConnections)
+function requestConnections(signal?: AbortSignal): Promise<PlaidConnection[]> {
+  return apiFetch('/api/plaid/connections/', { signal }, parseConnections)
 }
 
-export function fetchPlaidConnections(): Promise<PlaidConnection[]> {
+export function fetchPlaidConnections(signal?: AbortSignal): Promise<PlaidConnection[]> {
+  // A background read can start before a manual sync. A subsequent list reload
+  // must never join that older request or share its cancellation.
+  if (signal) return requestConnections(signal)
   if (inFlightConnections === null) {
     const request = requestConnections().finally(() => {
       if (inFlightConnections === request) {
