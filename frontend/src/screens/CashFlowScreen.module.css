@@ -366,6 +366,19 @@
   }
 }
 
+@container report (max-width: 14rem) {
+  .metrics > div + div,
+  .metrics .net {
+    grid-template-columns: minmax(0, 1fr);
+    text-align: start;
+  }
+
+  .metrics .count {
+    grid-row: auto;
+    grid-column: 1;
+  }
+}
+
 @container breakdown (max-width: 18rem) {
   .list > li {
     grid-template-columns: auto minmax(0, 1fr);

@@ -30,6 +30,10 @@
   justify-content: space-between;
 }
 
+.amounts .over {
+  font: 600 .75rem/1.35 var(--font-sans);
+}
+
 .toolbar h3 {
   margin: 0;
 }
@@ -41,7 +45,8 @@
 .picker {
   position: relative;
   min-width: 0;
-  width: min(13.5rem, 100%);
+  width: 13.5rem;
+  max-width: 100%;
 }
 
 .page .picker input {
@@ -409,5 +414,47 @@
   .amounts[data-wide='true'] dd {
     margin: 0;
     text-align: right;
+  }
+}
+
+@container (max-width: 17rem) {
+  .amounts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .375rem;
+  }
+
+  .amounts > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0 .25rem;
+  }
+
+  .amounts dd {
+    margin: 0;
+    text-align: right;
+  }
+}
+
+@container (max-width: 14rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actions {
+    grid-area: auto;
+    justify-self: end;
+  }
+
+  .summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ring,
+  .refund,
+  .balance {
+    grid-column: 1;
+    grid-row: auto;
   }
 }

@@ -559,3 +559,17 @@
     grid-row: 2;
   }
 }
+
+@container dashboard (max-width: 14rem) {
+  .dashboard .balance {
+    padding-inline: 1rem;
+  }
+
+  .balance dd {
+    font-size: 1.65rem;
+  }
+
+  .net {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
