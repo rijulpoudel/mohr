@@ -627,8 +627,8 @@ a {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  margin-block-end: var(--space-6);
+  gap: var(--space-3) var(--space-4);
+  margin-block-end: var(--space-2);
 }
 
 .transactions-header h2 {
@@ -639,12 +639,52 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-2);
 }
 
-.transactions-export-hint {
+.transactions-add {
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+  font-size: 0.875rem;
+}
+
+.transactions-add svg,
+.transactions-filter-toggle svg,
+.transactions-summary-info svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+  flex: none;
+}
+
+.transactions-add:hover {
+  filter: brightness(0.92);
+}
+
+.screen .transactions-export-hint {
   margin: 0 0 var(--space-4);
-  max-width: 42rem;
+}
+
+.transactions-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.transactions-field-name {
+  text-transform: capitalize;
+}
+
+@media (min-width: 36rem) {
+  .transactions-export-hint {
+    text-align: end;
+  }
 }
 
 .transactions-layout {
@@ -658,6 +698,7 @@ a {
    summary strip, and the month groups, so the Add card stays a separate
    region instead of nesting a second card inside the same panel. */
 .transactions-history {
+  container-type: inline-size;
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--color-border);
@@ -665,47 +706,108 @@ a {
   background: var(--color-surface);
 }
 
-/* Filters read as the panel header: a divider rather than a second card. */
 .transactions-toolbar {
   margin-block-end: var(--space-4);
-  padding: 0 0 var(--space-4);
+  padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--color-border);
-  border-radius: 0;
   background: transparent;
-  grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.transactions-toolbar .form-field {
+.transactions-toolbar .form-field,
+.transactions-toolbar .notice {
   margin: 0;
+  min-width: 0;
+}
+
+.transactions-tools {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.transaction-search {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+
+.transaction-search .input {
+  min-width: 0;
+}
+
+.transaction-search .input::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
+}
+
+.transaction-search .field-errors {
+  grid-column: 1 / -1;
+}
+
+.transactions-search-submit,
+.transactions-clear-filters {
+  font-size: 0.875rem;
+  padding-inline: var(--space-3);
+  white-space: nowrap;
+  color: var(--color-accent);
+  background: var(--color-primary-container);
 }
 
 .transactions-clear-filters {
-  justify-self: start;
-  align-self: end;
-  min-height: 2.75rem;
-  white-space: nowrap;
+  background: transparent;
+  margin-inline-start: auto;
+  padding-inline: var(--space-2);
 }
 
-/* Search is a full-width row: the field flexes and the submit keeps its 44px
-   touch target, reusing the existing input, button, and hint styles. */
-.transaction-search {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+.transactions-search-submit:hover:not(:disabled),
+.transactions-clear-filters:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.transactions-filter-toggle {
+  gap: var(--space-2);
+}
+
+.transactions-filter-toggle[aria-expanded='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.transactions-filter-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+
+.transactions-filter-count {
+  min-width: 1.25rem;
+  padding-inline: var(--space-1);
+  border-radius: 1rem;
+  background: var(--color-primary-container);
+  color: var(--color-accent);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  font-weight: 700;
+}
+
+.transactions-advanced:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
-.transaction-search .transaction-search-field {
-  flex: 1 1 14rem;
-  min-width: 0;
-  margin: 0;
+.transactions-advanced .form-field {
+  grid-column: span 2;
 }
 
-.transactions-search-submit {
-  min-height: 2.75rem;
-  white-space: nowrap;
+.transactions-advanced .form-field:nth-child(-n + 2) {
+  grid-column: span 3;
+}
+
+.transactions-advanced .input {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* A compact segmented strip inside the history panel, not another card. */
@@ -749,6 +851,76 @@ a {
   flex-basis: 100%;
   color: var(--color-muted);
   font-size: 0.75rem;
+}
+
+.transactions-summary-info {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  color: var(--color-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-1);
+  cursor: pointer;
+}
+
+.transactions-summary-info:hover,
+.transactions-summary-info[aria-expanded='true'] {
+  color: var(--color-accent);
+}
+
+@media (max-width: 64rem) {
+  .transactions-tools {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .transaction-search {
+    flex-basis: 16rem;
+  }
+
+  .transactions-summary {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-2);
+    padding-block: var(--space-3);
+  }
+
+  .transactions-summary-count,
+  .transactions-summary-caption {
+    grid-column: 1 / -1;
+  }
+
+  .transactions-summary-count {
+    padding-inline-end: 2rem;
+  }
+
+  .transactions-summary-money {
+    overflow-wrap: anywhere;
+  }
+
+  .transactions-summary-caption {
+    padding-block-start: var(--space-2);
+  }
+}
+
+@container (max-width: 41rem) {
+  .transactions-advanced:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .transactions-advanced .form-field:nth-child(n) {
+    grid-column: span 1;
+  }
+
+  .transactions-advanced .form-field:nth-child(3) {
+    grid-column: 1 / -1;
+  }
 }
 
 .transactions-month {
@@ -1044,12 +1216,48 @@ a {
 }
 
 @media (max-width: 36rem) {
-  .transactions-summary {
-    column-gap: var(--space-4);
+  .transactions-header-actions {
+    width: 100%;
+  }
+
+  .transaction-search {
+    flex-basis: 100%;
+  }
+
+  .transactions-summary-money {
+    font-size: 0.8125rem;
+  }
+
+  .transactions-add,
+  .transactions-header-actions .btn-secondary {
+    flex-grow: 1;
+  }
+
+  .transactions-history {
+    padding: var(--space-3);
+  }
+
+  .transactions-advanced .form-field:nth-child(-n + 2) {
+    grid-column: 1 / -1;
   }
 
   .transactions-create {
     padding: var(--space-4);
+  }
+}
+
+@media (max-width: 23rem) {
+  .transactions-advanced:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .transactions-clear-filters,
+  .transactions-filter-toggle {
+    padding-inline: var(--space-2);
+  }
+
+  .transactions-filter-toggle {
+    gap: var(--space-1);
   }
 }
 

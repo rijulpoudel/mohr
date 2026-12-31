@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from 'react'
 import { fetchAccounts, type Account } from '../api/accounts'
 import { fetchCategories, type Category } from '../api/categories'
 import {
@@ -42,6 +49,18 @@ const SEARCH_INVALID_MESSAGE =
 const SEARCH_HINT = 'Search notes and bank descriptions.'
 const SEARCH_HINT_ID = 'transactions-search-hint'
 const SEARCH_ERROR_ID = 'transactions-search-error'
+const COMPACT_LEDGER_QUERY = '(max-width: 64rem)'
+
+function subscribeToLedgerWidth(onChange: () => void) {
+  const query = window.matchMedia?.(COMPACT_LEDGER_QUERY)
+  query?.addEventListener('change', onChange)
+  return () => query?.removeEventListener('change', onChange)
+}
+
+function isCompactLedger() {
+  return window.matchMedia?.(COMPACT_LEDGER_QUERY).matches ?? false
+}
+
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 const CREATE_ACCOUNT_REQUIRED = 'Choose an account.'
@@ -91,10 +110,13 @@ function monthSubtotal(
 function ResultSummary({
   transactions,
   syncPendingAccountIds,
+  compact,
 }: {
   transactions: readonly LedgerRow[]
   syncPendingAccountIds: ReadonlySet<number>
+  compact: boolean
 }) {
+  const [expanded, setExpanded] = useState(false)
   const summary = summarizeTransactions(transactions, syncPendingAccountIds)
   const moneyInPositive = decimalToCents(summary.moneyIn) > 0n
   const moneyOutPositive = decimalToCents(summary.moneyOut) > 0n
@@ -105,6 +127,21 @@ function ResultSummary({
   return (
     <div className="transactions-summary">
       <p className="transactions-summary-count">{countLabel}</p>
+      {compact && (
+        <button
+          type="button"
+          className="transactions-summary-info"
+          aria-label="How totals work"
+          aria-controls="transactions-summary-caption"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+            <circle cx="10" cy="10" r="8" />
+            <path d="M10 9v5M10 6h.01" />
+          </svg>
+        </button>
+      )}
       <p
         className={
           moneyInPositive
@@ -123,7 +160,13 @@ function ResultSummary({
       >
         {`Money out ${formatMoney(summary.moneyOut)}`}
       </p>
-      <p className="transactions-summary-caption">{SUMMARY_CAPTION}</p>
+      <p
+        id="transactions-summary-caption"
+        className="transactions-summary-caption"
+        hidden={compact && !expanded}
+      >
+        {SUMMARY_CAPTION}
+      </p>
     </div>
   )
 }
@@ -171,16 +214,6 @@ function isStrictDate(value: string): boolean {
   if (!DATE_PATTERN.test(value)) return false
   const parsed = new Date(`${value}T00:00:00.000Z`)
   return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
-}
-
-function hasActiveFilters(draft: FilterDraft): boolean {
-  return (
-    draft.account !== '' ||
-    draft.category !== '' ||
-    draft.type !== '' ||
-    draft.start !== '' ||
-    draft.end !== ''
-  )
 }
 
 function validateCreateFields(
@@ -1419,7 +1452,8 @@ function CreateTransactionForm({
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
           <label htmlFor="create-transaction-account">
-            New transaction account
+            <span className="transactions-visually-hidden">New transaction</span>{' '}
+            <span className="transactions-field-name">account</span>
           </label>
           <select
             id="create-transaction-account"
@@ -1455,7 +1489,10 @@ function CreateTransactionForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor="create-transaction-type">New transaction type</label>
+          <label htmlFor="create-transaction-type">
+            <span className="transactions-visually-hidden">New transaction</span>{' '}
+            <span className="transactions-field-name">type</span>
+          </label>
           <select
             id="create-transaction-type"
             className="select"
@@ -1482,7 +1519,8 @@ function CreateTransactionForm({
         </div>
         <div className="form-field">
           <label htmlFor="create-transaction-category">
-            New transaction category
+            <span className="transactions-visually-hidden">New transaction</span>{' '}
+            <span className="transactions-field-name">category</span>
           </label>
           <select
             id="create-transaction-category"
@@ -1623,6 +1661,9 @@ export function TransactionsScreen() {
   const [categories, setCategories] = useState<Category[]>([])
   const [draft, setDraft] = useState<FilterDraft>(EMPTY_DRAFT)
   const [dateError, setDateError] = useState<string | null>(null)
+  const compact = useSyncExternalStore(subscribeToLedgerWidth, isCompactLedger)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const [searchDraft, setSearchDraft] = useState('')
   const [searchError, setSearchError] = useState<string | null>(null)
   const [filters, setFilters] = useState<TransactionFilters>({})
@@ -1813,6 +1854,8 @@ export function TransactionsScreen() {
   }
 
   function handleClearFilters(): void {
+    if (filtersLocked) return
+    searchInputRef.current?.focus()
     setDraft(EMPTY_DRAFT)
     setDateError(null)
     setSearchDraft('')
@@ -2009,9 +2052,10 @@ export function TransactionsScreen() {
     }
   }
   const searchApplied = filters.search !== undefined
-  const clearAllVisible =
-    hasActiveFilters(draft) || searchDraft.trim() !== '' || searchApplied
-  const hasQueryContext = hasActiveFilters(draft) || searchApplied
+  const filterCount = Object.values(draft).filter(Boolean).length
+  const showFilters = !compact || filtersOpen || draftDateInvalid
+  const hasQueryContext = filterCount > 0 || searchApplied
+  const clearAllVisible = hasQueryContext || searchDraft.trim() !== ''
 
   return (
     <div className="screen">
@@ -2029,7 +2073,10 @@ export function TransactionsScreen() {
           >
             Export CSV
           </button>
-          <a className="btn btn-secondary" href="#transaction-create-heading">
+          <a className="btn transactions-add" href="#transaction-create-heading">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+              <path d="M8 2v12M2 8h12" />
+            </svg>
             Add transaction
           </a>
         </div>
@@ -2039,9 +2086,7 @@ export function TransactionsScreen() {
         className="field-hint transactions-export-hint"
       >
         {unappliedSearch && 'Apply your search before exporting. '}
-        Exports the results shown, including plan, pending, import and transfer flags
-        and the refund category.
-        This file contains private financial data. Store it securely.
+        CSV includes only the results shown. Keep it private.
       </p>
       {exportError !== null && (
         <div className="error-summary" role="alert">
@@ -2071,100 +2116,25 @@ export function TransactionsScreen() {
                 Finish or cancel your deletion to change filters.
               </p>
             )}
-            <div className="form-field">
-              <label htmlFor="transactions-account">Account</label>
-              <select
-                id="transactions-account"
-                className="select"
-                name="account"
-                value={draft.account}
-                onChange={(event) => handleDraftChange({ account: event.target.value })}
-                disabled={filtersLocked}
+            <div className="transactions-tools">
+              <form
+                className="transaction-search"
+                onSubmit={handleSearchSubmit}
+                noValidate
               >
-                <option value="">All</option>
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-field">
-              <label htmlFor="transactions-category">Category</label>
-              <select
-                id="transactions-category"
-                className="select"
-                name="category"
-                value={draft.category}
-                onChange={(event) =>
-                  handleDraftChange({ category: event.target.value })
-                }
-                disabled={filtersLocked}
-              >
-                <option value="">All</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-field">
-              <label aria-hidden="true">Transaction type</label>
-              <SegmentedControl
-                options={TYPE_FILTER_OPTIONS}
-                value={draft.type}
-                onValueChange={(value) => handleDraftChange({ type: value })}
-                label="Transaction type"
-                disabled={filtersLocked}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="transactions-start">Start date</label>
-              <input
-                id="transactions-start"
-                className="input"
-                type="date"
-                name="start_date"
-                value={draft.start}
-                onChange={(event) => handleDraftChange({ start: event.target.value })}
-                disabled={filtersLocked}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="transactions-end">End date</label>
-              <input
-                id="transactions-end"
-                className="input"
-                type="date"
-                name="end_date"
-                value={draft.end}
-                onChange={(event) => handleDraftChange({ end: event.target.value })}
-                disabled={filtersLocked}
-                aria-invalid={dateError !== null}
-                aria-describedby={
-                  dateError !== null ? 'transactions-end-date-error' : undefined
-                }
-              />
-              {dateError !== null && (
-                <p id="transactions-end-date-error" className="field-errors" role="alert">
-                  {dateError}
-                </p>
-              )}
-            </div>
-            <form
-              className="transaction-search"
-              onSubmit={handleSearchSubmit}
-              noValidate
-            >
-              <div className="form-field transaction-search-field">
-                <label htmlFor="transactions-search">Search</label>
+                <label className="transactions-visually-hidden" htmlFor="transactions-search">
+                  Search
+                </label>
                 <input
+                  ref={searchInputRef}
                   id="transactions-search"
                   className="input"
                   type="search"
                   name="search"
                   autoComplete="off"
+                  placeholder={
+                    compact ? 'Note or merchant' : 'Search notes and bank descriptions'
+                  }
                   value={searchDraft}
                   onChange={(event) => {
                     setSearchDraft(event.target.value)
@@ -2176,36 +2146,149 @@ export function TransactionsScreen() {
                     searchError !== null ? SEARCH_ERROR_ID : SEARCH_HINT_ID
                   }
                 />
-                <p id={SEARCH_HINT_ID} className="field-hint">
+                <button
+                  type="submit"
+                  className="btn transactions-search-submit"
+                  disabled={searchDisabled}
+                >
+                  Search
+                </button>
+                <span id={SEARCH_HINT_ID} className="transactions-visually-hidden">
                   {SEARCH_HINT}
-                </p>
+                </span>
                 {searchError !== null && (
                   <ul id={SEARCH_ERROR_ID} className="field-errors" role="alert">
                     <li>{searchError}</li>
                   </ul>
                 )}
+              </form>
+              {compact && (
+                <button
+                  type="button"
+                  className="btn btn-secondary transactions-filter-toggle"
+                  aria-expanded={showFilters}
+                  aria-controls="transactions-advanced"
+                  aria-label={filterCount > 0 ? `Filters, ${filterCount} active` : 'Filters'}
+                  aria-describedby={dateError ? 'transactions-end-date-error' : undefined}
+                  onClick={() => setFiltersOpen(!filtersOpen)}
+                  disabled={filtersLocked || draftDateInvalid}
+                >
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+                    <path d="M2 5h3m3 0h6M2 11h6m3 0h3" />
+                    <circle cx="6.5" cy="5" r="1.5" />
+                    <circle cx="9.5" cy="11" r="1.5" />
+                  </svg>
+                  Filters
+                  {filterCount > 0 && (
+                    <span className="transactions-filter-count">{filterCount}</span>
+                  )}
+                  <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+                    <path d="m2 4 4 4 4-4" />
+                  </svg>
+                </button>
+              )}
+              {clearAllVisible && (
+                <button
+                  type="button"
+                  className="btn transactions-clear-filters"
+                  onClick={handleClearFilters}
+                  disabled={filtersLocked}
+                >
+                  Clear all filters
+                </button>
+              )}
+            </div>
+            <div
+              id="transactions-advanced"
+              className="transactions-advanced"
+              hidden={!showFilters}
+            >
+              <div className="form-field">
+                <label htmlFor="transactions-account">Account</label>
+                <select
+                  id="transactions-account"
+                  className="select"
+                  name="account"
+                  value={draft.account}
+                  onChange={(event) => handleDraftChange({ account: event.target.value })}
+                  disabled={filtersLocked}
+                >
+                  <option value="">All</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <button
-                type="submit"
-                className="btn transactions-search-submit"
-                disabled={searchDisabled}
-              >
-                Search
-              </button>
-            </form>
-            {clearAllVisible && (
-              <button
-                type="button"
-                className="btn transactions-clear-filters"
-                onClick={handleClearFilters}
-                disabled={filtersLocked}
-              >
-                Clear all filters
-              </button>
-            )}
+              <div className="form-field">
+                <label htmlFor="transactions-category">Category</label>
+                <select
+                  id="transactions-category"
+                  className="select"
+                  name="category"
+                  value={draft.category}
+                  onChange={(event) =>
+                    handleDraftChange({ category: event.target.value })
+                  }
+                  disabled={filtersLocked}
+                >
+                  <option value="">All</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label aria-hidden="true">Transaction type</label>
+                <SegmentedControl
+                  options={TYPE_FILTER_OPTIONS}
+                  value={draft.type}
+                  onValueChange={(value) => handleDraftChange({ type: value })}
+                  label="Transaction type"
+                  disabled={filtersLocked}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="transactions-start">Start date</label>
+                <input
+                  id="transactions-start"
+                  className="input"
+                  type="date"
+                  name="start_date"
+                  value={draft.start}
+                  onChange={(event) => handleDraftChange({ start: event.target.value })}
+                  disabled={filtersLocked}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="transactions-end">End date</label>
+                <input
+                  id="transactions-end"
+                  className="input"
+                  type="date"
+                  name="end_date"
+                  value={draft.end}
+                  onChange={(event) => handleDraftChange({ end: event.target.value })}
+                  disabled={filtersLocked}
+                  aria-invalid={dateError !== null}
+                  aria-describedby={
+                    dateError !== null ? 'transactions-end-date-error' : undefined
+                  }
+                />
+                {dateError !== null && (
+                  <p id="transactions-end-date-error" className="field-errors" role="alert">
+                    {dateError}
+                  </p>
+                )}
+              </div>
+            </div>
           </section>
           {state.status === 'ready' && state.transactions.length > 0 && (
             <ResultSummary
+              compact={compact}
               transactions={state.transactions}
               syncPendingAccountIds={syncPendingAccountIds}
             />
