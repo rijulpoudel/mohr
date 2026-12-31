@@ -4,11 +4,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from config.reporting import reporting_date
-from dashboard.selectors import cash_flow_summary, dashboard_summary
+from dashboard.selectors import cash_flow_summary, dashboard_summary, dashboard_trend
 from dashboard.serializers import (
-    CashFlowMonthQuerySerializer,
     CashFlowSummarySerializer,
     DashboardSummarySerializer,
+    MonthQuerySerializer,
+    TrendMonthSerializer,
 )
 
 
@@ -28,12 +29,29 @@ class DashboardSummaryView(APIView):
         return response
 
 
+class DashboardTrendView(APIView):
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request):
+        query = MonthQuerySerializer(
+            data=request.query_params, context={"request": request}
+        )
+        query.is_valid(raise_exception=True)
+        months = dashboard_trend(request.user, query.validated_data["month"])
+        serializer = TrendMonthSerializer(months, many=True)
+        return Response(
+            {"months": serializer.data},
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+
 class CashFlowSummaryView(APIView):
     permission_classes = [IsAuthenticated]
     http_method_names = ["get", "head", "options"]
 
     def get(self, request):
-        query_serializer = CashFlowMonthQuerySerializer(
+        query_serializer = MonthQuerySerializer(
             data=request.query_params,
             context={"request": request},
         )

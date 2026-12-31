@@ -40,7 +40,7 @@ class DashboardSummarySerializer(serializers.Serializer):
         return fields
 
 
-MONTH_KEY_PATTERN = r"^(?!0000)\d{4}-(0[1-9]|1[0-2])\Z"
+MONTH_KEY_PATTERN = r"^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])\Z"
 INVALID_MONTH_KEY_MESSAGE = "Enter a valid month in YYYY-MM format."
 DUPLICATE_MONTH_KEY_MESSAGE = "Exactly one month value is required."
 UNKNOWN_QUERY_PARAMETER_MESSAGE = "Unknown query parameters are not allowed."
@@ -57,9 +57,10 @@ class StrictMonthKeyField(serializers.RegexField):
         return value
 
 
-class CashFlowMonthQuerySerializer(serializers.Serializer):
+class MonthQuerySerializer(serializers.Serializer):
     month = StrictMonthKeyField(
         regex=MONTH_KEY_PATTERN,
+        trim_whitespace=False,
         error_messages={"invalid": INVALID_MONTH_KEY_MESSAGE},
     )
 
@@ -86,7 +87,7 @@ class CashFlowCategorySerializer(serializers.Serializer):
     transaction_count = serializers.IntegerField()
 
 
-class CashFlowSummarySerializer(serializers.Serializer):
+class MonthAmountsSerializer(serializers.Serializer):
     month = serializers.CharField()
     income = serializers.DecimalField(
         max_digits=30,
@@ -98,6 +99,13 @@ class CashFlowSummarySerializer(serializers.Serializer):
         decimal_places=2,
         coerce_to_string=True,
     )
+
+
+class TrendMonthSerializer(MonthAmountsSerializer):
+    transaction_count = serializers.IntegerField()
+
+
+class CashFlowSummarySerializer(MonthAmountsSerializer):
     net = serializers.DecimalField(
         max_digits=30,
         decimal_places=2,
