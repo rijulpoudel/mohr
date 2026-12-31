@@ -1254,7 +1254,7 @@ function CreateTransactionForm({
   setupRefreshing: boolean
   onSetupPendingChange: (pending: boolean) => void
   onSetupAdded: (created: Account | Category) => void
-  onCreated: (saved: Transaction) => void
+  onCreated: () => void
   submitLocked: boolean
 }) {
   const { clearSession } = useAuth()
@@ -1268,7 +1268,7 @@ function CreateTransactionForm({
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [created, setCreated] = useState(false)
+  const [creationNotice, setCreationNotice] = useState<string | null>(null)
   const initialJump = useRef(window.location.hash === '#transaction-create-heading')
   const nextField = useRef<string | null>(null)
   const mountedRef = useRef(true)
@@ -1331,7 +1331,7 @@ function CreateTransactionForm({
     if (submittingRef.current) return
     if (pending) return
     setSubmitError(null)
-    setCreated(false)
+    setCreationNotice(null)
 
     const normalizedAmount = normalizeTransactionAmount(amount)
     const clientErrors = validateCreateFields(
@@ -1367,8 +1367,9 @@ function CreateTransactionForm({
         setAmount('')
         setDate(getLocalToday())
         setNote('')
-        setCreated(!saved.is_planned)
-        onCreated(saved)
+        // A failed list refresh must not erase confirmation of a successful write.
+        setCreationNotice(saved.is_planned ? PLAN_SAVED_MESSAGE : 'Transaction created.')
+        onCreated()
       }
     } catch (caught) {
       if (!mountedRef.current) return
@@ -1451,9 +1452,9 @@ function CreateTransactionForm({
       <h3 id="transaction-create-heading" tabIndex={-1}>
         Add transaction
       </h3>
-      {created && (
+      {creationNotice && (
         <p role="status" className="notice">
-          Transaction created.
+          {creationNotice}
         </p>
       )}
       {pending && (
@@ -1918,8 +1919,8 @@ export function TransactionsScreen() {
     setCategories(nextCategories)
   }
 
-  const handleTransactionCreated = useCallback((saved: Transaction) => {
-    setUpdateNotice(saved.is_planned ? PLAN_SAVED_MESSAGE : null)
+  const handleTransactionCreated = useCallback(() => {
+    setUpdateNotice(null)
     if (stateRef.current.status === 'ready') {
       setRefreshing(true)
     }
