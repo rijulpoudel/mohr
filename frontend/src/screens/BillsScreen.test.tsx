@@ -2,17 +2,19 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createBill, deleteBill, fetchChargeHistory, fetchPlanning, setDismissed, updateBill } from '../api/planning'
+import {
+  createBill, deleteBill, fetchChargeHistory, fetchPlanning, setDismissed, setPaymentIgnored, updateBill,
+} from '../api/planning'
 import { ApiError } from '../api/types'
 import { dueDate } from '../planning/calendar'
-import type { Bill, PlanningAccount } from '../planning/types'
+import type { Bill, Payment, PlanningAccount } from '../planning/types'
 import { usePlanning } from '../planning/usePlanning'
 import { BillsScreen } from './BillsScreen'
 
 vi.mock('../planning/usePlanning', () => ({ usePlanning: vi.fn() }))
 vi.mock('../api/planning', () => ({
   createBill: vi.fn(), deleteBill: vi.fn(), updateBill: vi.fn(), fetchChargeHistory: vi.fn(), setDismissed: vi.fn(),
-  fetchPlanning: vi.fn(),
+  fetchPlanning: vi.fn(), setPaymentIgnored: vi.fn(),
 }))
 vi.mock('../format/reporting', () => ({ reportingDate: () => '2027-02-28' }))
 
@@ -33,8 +35,8 @@ const handleError = vi.fn()
 const button = (name: string) => screen.getByRole('button', { name })
 const dialog = () => within(screen.getByRole('dialog'))
 
-function setup(bills: Bill[] = [internet], accounts: PlanningAccount[] = [checking]) {
-  const data = { bills, accounts, plan: null, expenses: [] }
+function setup(bills: Bill[] = [internet], accounts: PlanningAccount[] = [checking], payments: Payment[] = []) {
+  const data = { bills, accounts, plan: null, expenses: [], payments }
   vi.mocked(fetchPlanning).mockResolvedValue(data)
   vi.mocked(usePlanning).mockReturnValue({
     data, loading: false, error: null, reload, handleError,
@@ -51,6 +53,104 @@ beforeEach(() => {
 })
 
 afterEach(cleanup)
+
+const paid: Payment = {
+  bill: 8, transaction: 51, name: 'River Fiber', amount: '52.33', date: '2027-02-27',
+  due_date: '2027-02-28', index: 1, ignored: false,
+}
+
+it('shows the posted charge, advances the schedule and lets me undo the match without editing the ledger', async () => {
+  const user = setup([internet], [checking], [paid])
+  const matches = within(screen.getByRole('region', { name: 'Matched payments' }))
+  expect(matches.getByText('Paid')).toBeVisible()
+  expect(matches.getByText(/River Fiber/)).toBeVisible()
+  expect(matches.getByText(/Feb 27, 2027/)).toBeVisible()
+  expect(matches.getByText(/Feb 28, 2027/)).toBeVisible()
+  const outlook = within(screen.getByRole('region', { name: 'Next 30 days' }))
+  expect(outlook.getByText('$0.00', { selector: 'strong' })).toBeVisible()
+  expect(button('Edit Internet')).toHaveAccessibleDescription(/Mar 31, 2027/)
+  await user.click(button('Undo match for Internet'))
+  expect(setPaymentIgnored).toHaveBeenCalledWith(paid, true)
+  expect(reload).toHaveBeenCalledOnce()
+  expect(updateBill).not.toHaveBeenCalled()
+})
+
+it('reserves an unmatched bill again and offers to restore the match', async () => {
+  const ignored = { ...paid, ignored: true }
+  const user = setup([internet], [checking], [ignored])
+  expect(button('Edit Internet')).toHaveAccessibleDescription(/Feb 28, 2027/)
+  expect(within(screen.getByRole('region', { name: 'Next 30 days' }))
+    .getByText('$52.33', { selector: 'strong' })).toBeVisible()
+  await user.click(button('Restore match for Internet'))
+  expect(setPaymentIgnored).toHaveBeenCalledWith(ignored, false)
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it('keeps the match visible on a failed correction and offers a refresh', async () => {
+  const user = setup([internet], [checking], [paid])
+  const cause = new ApiError('Stale', 400, null, {})
+  vi.mocked(setPaymentIgnored).mockRejectedValueOnce(cause)
+  await user.click(button('Undo match for Internet'))
+  expect(handleError).toHaveBeenCalledWith(cause)
+  expect(screen.getByRole('alert')).toBeVisible()
+  expect(button('Undo match for Internet')).toBeVisible()
+  await user.click(button('Refresh payments'))
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it('applies price changes to the next open occurrence instead of reopening a paid month', async () => {
+  const user = setup([internet], [checking], [paid])
+  await user.click(button('Edit Internet'))
+  const form = dialog()
+  expect(form.getByLabelText('Next due')).toHaveValue('2027-03-31')
+  await user.clear(form.getByLabelText('Amount'))
+  await user.type(form.getByLabelText('Amount'), '59')
+  await user.click(button('Save changes'))
+  expect(updateBill).toHaveBeenCalledWith(8, { amount: '59.00', next_index: 2 })
+})
+
+it('handles the next open occurrence and restores the original cursor on undo', async () => {
+  const user = setup([internet], [checking], [paid])
+  await user.click(button('Mark Internet handled'))
+  expect(updateBill).toHaveBeenCalledWith(8, { next_index: 3 })
+  expect(screen.getByText(/next due Apr 30, 2027/)).toBeVisible()
+  await user.click(button('Undo'))
+  expect(updateBill).toHaveBeenLastCalledWith(8, { next_index: 1 })
+})
+
+it('does not close a missed payment when the following payment posts', async () => {
+  const overdue = { ...internet, next_index: 0 }
+  const user = setup([overdue], [checking], [paid])
+  expect(button('Edit Internet')).toHaveAccessibleDescription(/Jan 31, 2027/)
+  await user.click(button('Mark Internet handled'))
+  expect(updateBill).toHaveBeenCalledWith(8, { next_index: 1 })
+  expect(screen.getByText(/next due Mar 31, 2027/)).toBeVisible()
+})
+
+it('does not apply a new amount across a missed date and a paid date', async () => {
+  const user = setup([{ ...internet, next_index: 0 }], [checking], [paid])
+  await user.click(button('Edit Internet'))
+  await user.clear(dialog().getByLabelText('Amount'))
+  await user.type(dialog().getByLabelText('Amount'), '60')
+  await user.click(button('Save changes'))
+  expect(dialog().getByRole('alert')).toHaveTextContent(/earlier unpaid date/i)
+  expect(updateBill).not.toHaveBeenCalled()
+})
+
+it('does not skip a reversed charge when saving a draft or marking the next date handled', async () => {
+  const user = setup([internet], [checking], [paid])
+  await user.click(button('Edit Internet'))
+  vi.mocked(fetchPlanning).mockResolvedValue({
+    accounts: [checking], bills: [internet], plan: null, expenses: [], payments: [],
+  })
+  await user.type(dialog().getByLabelText('Name'), ' Direct')
+  await user.click(button('Save changes'))
+  expect(dialog().getByRole('alert')).toHaveTextContent(/changed/)
+  await user.keyboard('{Escape}')
+  await user.click(button('Mark Internet handled'))
+  expect(updateBill).not.toHaveBeenCalled()
+  expect(reload).toHaveBeenCalledOnce()
+})
 
 const history = ['2026-11-30', '2026-12-31', '2027-01-31'].map((date, index) => ({
   account: 4, name: 'Canopy Music', amount: '12.99', date, id: index + 10, review: null,

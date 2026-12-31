@@ -1,0 +1,80 @@
+.panel {
+  padding: var(--panel-pad);
+  margin-bottom: var(--gutter);
+}
+
+.panel h3 { scroll-margin-top: calc(var(--shell-header-height, 4rem) + 1rem); }
+.panel .intro, .panel .notice, .error {
+  margin-top: .4rem;
+  font-size: .875rem;
+  color: var(--color-muted);
+}
+
+.panel .notice { color: var(--color-positive); }
+.error { color: var(--color-error); }
+.list { list-style: none; margin: 1rem 0 -.3rem; padding: 0; }
+.row {
+  border-top: 1px solid var(--color-hairline);
+  display: grid;
+  align-items: center;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 27%) minmax(0, 20%) 7rem;
+  grid-template-areas: "title dates amount action";
+  padding-block: .875rem;
+}
+
+.row:last-child { padding-bottom: 0; }
+.row strong { font-size: 1rem; font-weight: 650; }
+.title {
+  grid-area: title;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .2rem .55rem;
+}
+
+.title small { flex-basis: 100%; color: var(--color-muted); font-size: .8125rem; }
+.paid, .open {
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  font-size: .75rem;
+  font-weight: 650;
+  color: var(--color-muted);
+}
+
+.paid { color: var(--color-positive); }
+.dates { grid-area: dates; font-size: .875rem; }
+.dates time { display: block; }
+.dates time + time { margin-top: .125rem; color: var(--color-muted); font-size: .8125rem; }
+.amount { grid-area: amount; font-variant-numeric: tabular-nums; text-align: right; }
+
+.action {
+  min-height: 44px;
+  padding: .4rem .25rem;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--color-accent);
+  font: 650 .875rem/1.35 var(--font-sans);
+  border-radius: var(--radius-md);
+}
+
+.action:hover { text-decoration: underline; }
+.row .action { grid-area: action; justify-self: end; }
+
+@container (max-width: 42rem) {
+  .panel { padding-inline: .875rem; }
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title amount" "dates action";
+    gap: .65rem .4rem;
+  }
+  .amount { max-width: 7rem; align-self: start; }
+}
+
+@container (max-width: 22rem) {
+  .row { grid-template-columns: minmax(0, 1fr) minmax(0, 40%); }
+  .dates, .dates time + time { font-size: .8125rem; }
+  .row .action { padding-inline: 0; }
+}
