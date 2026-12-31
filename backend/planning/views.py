@@ -6,6 +6,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from planning.history import charge_history, lock_review
 from planning.models import Bill, SpendPlan
 from planning.serializers import BillSerializer, SpendPlanSerializer
 from planning.snapshot import account_snapshot
@@ -41,6 +42,30 @@ def planning(request):
             **account_snapshot(request.user),
         }
     return Response(data, headers={"Cache-Control": "private, no-store"})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def history(request):
+    return Response(
+        charge_history(request), headers={"Cache-Control": "private, no-store"}
+    )
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def dismissal(request, pk):
+    review = lock_review(request, pk)
+    if review.bill_id:
+        raise ValidationError(
+            {"source_transaction": ["You already track this charge."]}
+        )
+    if request.method == "POST" and not review.pk:
+        review.save()
+    elif request.method == "DELETE" and review.pk:
+        review.delete()
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @api_view(["POST"])

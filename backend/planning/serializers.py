@@ -4,6 +4,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from accounts.models import Account, AccountType
+from planning.history import lock_review
 from planning.models import MAX_NEXT_INDEX, Bill, SpendPlan
 
 
@@ -55,6 +56,9 @@ class BillSerializer(PlanningSerializer):
     start_date = CalendarDate()
     next_index = serializers.IntegerField(min_value=0, max_value=MAX_NEXT_INDEX)
     paused = serializers.BooleanField()
+    source_transaction = serializers.IntegerField(
+        min_value=1, max_value=2**63 - 1, required=False, write_only=True
+    )
 
     class Meta:
         model = Bill
@@ -68,7 +72,15 @@ class BillSerializer(PlanningSerializer):
             "start_date",
             "next_index",
             "paused",
+            "source_transaction",
         )
+
+    def validate_source_transaction(self, value):
+        if self.instance is not None:
+            raise serializers.ValidationError("A saved bill cannot change its source.")
+        if type(self.initial_data["source_transaction"]) is not int:
+            raise serializers.ValidationError("Provide a transaction ID.")
+        return value
 
     def validate(self, attrs):
         # Keep JSON types aligned with the demo. DRF otherwise converts a
@@ -83,6 +95,20 @@ class BillSerializer(PlanningSerializer):
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
+
+    def create(self, validated_data):
+        source = validated_data.pop("source_transaction", None)
+        if source is None:
+            return super().create(validated_data)
+        review = lock_review(self.context["request"], source, validated_data["account"])
+        if review.pk:
+            raise serializers.ValidationError(
+                {"source_transaction": ["You already reviewed this merchant."]}
+            )
+        bill = super().create(validated_data)
+        review.bill = bill
+        review.save()
+        return bill
 
 
 class SpendPlanSerializer(PlanningSerializer):
