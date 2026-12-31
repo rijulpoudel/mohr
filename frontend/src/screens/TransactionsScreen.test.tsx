@@ -256,7 +256,7 @@ afterEach(() => {
 })
 
 describe('transactions navigation', () => {
-  it('shows Transactions nav after Categories with current-page state when authenticated', async () => {
+  it('shows Transactions nav before Categories with current-page state when authenticated', async () => {
     installFetchMock(
       authenticatedTransactionsHandler(
         () => jsonResponse(serverOrderedTransactions()),
@@ -272,7 +272,7 @@ describe('transactions navigation', () => {
     expect(transactionsLink).toHaveAttribute('aria-current', 'page')
     expect(categoriesLink).not.toHaveAttribute('aria-current', 'page')
     expect(
-      categoriesLink.compareDocumentPosition(transactionsLink) &
+      transactionsLink.compareDocumentPosition(categoriesLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     expect(
