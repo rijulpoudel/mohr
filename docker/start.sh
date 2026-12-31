@@ -12,6 +12,7 @@ python manage.py migrate --noinput
 # query string, so transient Google callback codes/states and bank sync
 # parameters never land in deployed logs.
 exec gunicorn config.wsgi:application \
+  --config python:config.sync_scheduler \
   --bind "0.0.0.0:${PORT:-8000}" \
   --workers "${WEB_CONCURRENCY:-1}" \
   --timeout "${GUNICORN_TIMEOUT:-120}" \
