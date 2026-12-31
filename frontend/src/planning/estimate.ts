@@ -1,5 +1,6 @@
 import { decimalToCents } from '../format/money'
 import { addDays, dueDate, isCalendarDate } from './calendar'
+import { dailyForecast, withPurchase } from './forecast'
 import { unpaidDatesThrough } from './payments'
 import type { Bill, PlanningAccount, PlanningData, ReservedExpense, SpendPlan } from './types'
 
@@ -56,7 +57,7 @@ export function possibleOverlap(row: Reservation, options: Reservation[]) {
     (row.name !== '' && row.name.trim().toLowerCase() === other.name.trim().toLowerCase()))
 }
 
-function reconcile(rows: Reservation[], matches: Matches) {
+function reconcile(rows: Reservation[], matches: Matches, today: string) {
   // Each group may have at most one hold, one schedule and one manual plan.
   // A higher hold or revised bill amount remains fully reserved.
   const groups = new Map<string, Reservation[]>()
@@ -75,11 +76,20 @@ function reconcile(rows: Reservation[], matches: Matches) {
     group.push(row)
     groups.set(key, group)
   }
-  let total = 0n
-  for (const group of groups.values()) {
-    total += group.reduce((max, item) => item.cents > max ? item.cents : max, 0n)
-  }
-  return total
+  return Array.from(groups, ([key, group]) => {
+    // Rows arrive in date order. Reserve the largest amount at the first
+    // possible debit, treating all pending holds as already committed.
+    const date = group[0].date < today || group.some(row => row.kind === 'pending') ? today : group[0].date
+    const cents = group.reduce((max, row) => row.cents > max ? row.cents : max, 0n)
+    const source = group.find(row => row.key === key)!
+    const name = source.name || group.find(row => row.name)?.name ||
+      (source.kind === 'pending' ? 'Pending expense' : 'Planned expense')
+    return {
+      date, cents, name, kind: source.kind,
+      ...(group.length > 1 && { matched: true }),
+      ...(source.date !== date && { originalDate: source.date }),
+    }
+  })
 }
 
 export function estimate(
@@ -89,7 +99,7 @@ export function estimate(
   const account = data.accounts.find(item => item.id === plan.account)
   const rows: Reservation[] = []
   const unavailable = (problem: string) => ({
-    problem, rows, reserved: null, projected: null, available: null,
+    problem, rows, reserved: null, projected: null, available: null, forecast: null,
   })
   const issue = checkingIssue(account, now) ?? paydayIssue(plan.payday, today)
   if (!account || issue) return unavailable(issue ?? 'Choose a checking account.')
@@ -117,9 +127,11 @@ export function estimate(
     })
   }
   rows.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name))
-  const reserved = reconcile(rows, matches)
-  if (reserved === null) return unavailable('Review possible overlaps below. Match each charge once or count it separately.')
-  const projected = decimalToCents(account.current_balance) - reserved - purchase -
-    decimalToCents(plan.essentials) - decimalToCents(plan.other)
-  return { problem: null, rows, reserved, projected, available: projected - decimalToCents(plan.cushion) }
+  const charges = reconcile(rows, matches, today)
+  if (!charges) return unavailable('Review possible overlaps below. Match each charge once or count it separately.')
+  const reserved = charges.reduce((sum, row) => sum + row.cents, 0n)
+  const base = dailyForecast(decimalToCents(account.current_balance), plan, today, charges)
+  const forecast = withPurchase(base, purchase)
+  const projected = forecast.days.at(-1)!.balance
+  return { problem: null, rows, reserved, projected, available: projected - forecast.cushion, forecast }
 }
