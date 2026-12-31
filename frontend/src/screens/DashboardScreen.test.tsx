@@ -379,6 +379,7 @@ describe('dashboard statement', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Dashboard' })).toBeVisible()
     expect(within(report).getByText('This month')).toBeVisible()
     expect(within(report).getByText('Total balance')).toBeVisible()
+    expect(within(report).getByText('USD')).toBeVisible()
     expect(within(report).getByText('$1,234.56')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Sign out' })).toHaveClass('btn-secondary')
     for (const [name, path] of [
@@ -501,6 +502,7 @@ describe('dashboard statement', () => {
     expect(summaryValue('Remaining budget')).toContain(amount)
     expect(within(budget).getByText(label)).toBeVisible()
     const gauge = within(budget).getByRole('progressbar', { name: 'Remaining budget' })
+    expect(gauge.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
     expect(gauge).toHaveAttribute('aria-valuemin', '0')
     expect(gauge).toHaveAttribute('aria-valuemax', '100')
     expect(gauge).toHaveAttribute('aria-valuenow', percent)
