@@ -69,7 +69,7 @@ export function decodeNoContent(payload: unknown, status: number): undefined {
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {},
-  decode?: (body: unknown, status: number) => T,
+  decode?: (body: unknown, status: number, headers: Headers) => T,
 ): Promise<T> {
   const { method = 'GET', body, headers } = options
   const requestHeaders = new Headers(headers)
@@ -118,7 +118,7 @@ export async function apiFetch<T = unknown>(
 
     if (response.ok) {
       if (decode !== undefined) {
-        return decode(responseBody, response.status)
+        return decode(responseBody, response.status, response.headers)
       }
       if (responseBody === null) {
         if (response.status === 204) return undefined as T

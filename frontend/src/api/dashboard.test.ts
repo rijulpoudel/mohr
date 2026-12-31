@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fetchDashboardSummary,
   parseDashboardSummary,
@@ -64,9 +64,39 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 
 afterEach(() => {
   resetDashboardRequest()
+  vi.restoreAllMocks()
 })
 
 describe('fetchDashboardSummary', () => {
+  it('sends the browser zone and uses the exact month returned by the server', async () => {
+    const options = Intl.DateTimeFormat().resolvedOptions()
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    zone.mockReturnValue({ ...options, timeZone: 'America/Chicago' })
+    const mock = installFetchMock((_, init) => {
+      const headers = new Headers(init?.headers)
+      const local = headers.get('X-Mohr-Time-Zone') === 'America/Chicago'
+      const response = jsonResponse(summaryFixture())
+      response.headers.set('X-Mohr-Reporting-Month', local ? '2026-12' : '2027-01')
+      return response
+    })
+
+    const chicago = fetchDashboardSummary()
+    zone.mockReturnValue({ ...options, timeZone: 'Asia/Kathmandu' })
+    const kathmandu = fetchDashboardSummary()
+    expect(calls(mock, '/api/dashboard/summary/')).toHaveLength(2)
+    expect((await chicago).reporting_month).toBe('2026-12')
+    expect((await kathmandu).reporting_month).toBe('2027-01')
+  })
+
+  it('rejects an invalid month header instead of labeling a report incorrectly', async () => {
+    installFetchMock(() => {
+      const response = jsonResponse(summaryFixture())
+      response.headers.set('X-Mohr-Reporting-Month', '2027-13')
+      return response
+    })
+    await expect(fetchDashboardSummary()).rejects.toThrow('Unexpected server response.')
+  })
+
   it('parses five money values and recent transactions with all fourteen fields', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {

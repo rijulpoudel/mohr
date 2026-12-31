@@ -1,4 +1,6 @@
 import { isDecimalString } from '../format/money'
+import { isValidBudgetMonth } from '../format/month'
+import { reportingMonth, reportingTimeZone } from '../format/reporting'
 import { apiFetch } from './client'
 import { ApiError } from './types'
 
@@ -24,6 +26,7 @@ export interface DashboardTransaction {
 }
 
 export interface DashboardSummary {
+  reporting_month?: string
   total_balance: string
   current_month_income: string
   current_month_expenses: string
@@ -157,10 +160,13 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
 export function parseDashboardSummary(
   payload: unknown,
   status: number,
+  headers?: Headers,
 ): DashboardSummary {
   const malformed = () =>
     new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
   if (status !== 200) throw malformed()
+  const month = headers?.get('X-Mohr-Reporting-Month') ?? null
+  if (month !== null && !isValidBudgetMonth(month)) throw malformed()
   if (!isRecord(payload) || !hasExactKeys(payload, SUMMARY_KEYS)) {
     throw malformed()
   }
@@ -190,6 +196,7 @@ export function parseDashboardSummary(
     transactions.push(transaction)
   }
   return {
+    ...(month === null ? {} : { reporting_month: month }),
     total_balance,
     current_month_income,
     current_month_expenses,
@@ -199,24 +206,25 @@ export function parseDashboardSummary(
   }
 }
 
-let inFlightDashboard: Promise<DashboardSummary> | null = null
-
-function requestDashboardSummary(): Promise<DashboardSummary> {
-  return apiFetch('/api/dashboard/summary/', {}, parseDashboardSummary)
-}
+const inFlightDashboard = new Map<string, Promise<DashboardSummary>>()
 
 export function fetchDashboardSummary(): Promise<DashboardSummary> {
-  if (inFlightDashboard === null) {
-    const request = requestDashboardSummary().finally(() => {
-      if (inFlightDashboard === request) {
-        inFlightDashboard = null
-      }
+  const zone = reportingTimeZone()
+  const key = `${zone}:${reportingMonth(zone)}`
+  let request = inFlightDashboard.get(key)
+  if (!request) {
+    request = apiFetch(
+      '/api/dashboard/summary/',
+      { headers: { 'X-Mohr-Time-Zone': zone } },
+      parseDashboardSummary,
+    ).finally(() => {
+      if (inFlightDashboard.get(key) === request) inFlightDashboard.delete(key)
     })
-    inFlightDashboard = request
+    inFlightDashboard.set(key, request)
   }
-  return inFlightDashboard
+  return request
 }
 
 export function resetDashboardRequest(): void {
-  inFlightDashboard = null
+  inFlightDashboard.clear()
 }
