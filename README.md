@@ -132,7 +132,7 @@ Every account response uses exactly this public shape:
 
 `opening_balance` is always a JSON string with exactly two decimal places, so money values never lose precision. It may be positive, zero, or negative; a negative opening balance means the account started in debt, such as a credit card balance owed. `account_type` is one of `checking`, `savings`, `cash`, or `credit_card`.
 
-`current_balance` is a read-only JSON string with exactly two decimal places, derived live as `opening_balance` plus owned income transactions minus owned expense transactions for that account. It is not stored. Historical transactions continue to count after their linked account or category is archived, and balance-affecting transaction changes appear in the next account response automatically.
+`current_balance` is a read-only JSON string with exactly two decimal places. Mohr adds posted inflows and subtracts posted outflows from the opening balance. Manual plans have no effect until confirmed. Historical posted transactions continue to count after their linked account or category is archived. Balance changes appear in the next account response.
 
 | Method | Endpoint | Purpose | Success |
 | --- | --- | --- | --- |
@@ -196,6 +196,12 @@ Every transaction response uses exactly this public shape:
   "amount": "12.50",
   "date": "2026-09-11",
   "note": "Groceries",
+  "source": "manual",
+  "provider_name": "",
+  "is_planned": false,
+  "is_pending": false,
+  "is_pending_initial_import": false,
+  "is_transfer": false,
   "created_at": "2026-09-11T14:52:48.008850Z",
   "updated_at": "2026-09-11T14:52:48.008850Z"
 }
@@ -211,7 +217,7 @@ Every transaction response uses exactly this public shape:
 | `PATCH` | `/api/transactions/<id>/` | Partially update an owned transaction | `200` with the transaction |
 | `DELETE` | `/api/transactions/<id>/` | Permanently delete an owned transaction | `204` with no body |
 
-Only `account`, `category`, `transaction_type`, `amount`, `date`, and `note` are writable. `id`, `user`, `created_at`, and `updated_at` are server-controlled, and `user` is never returned. `PATCH` changes only the fields included in the request and leaves omitted fields unchanged. There is no full `PUT` update.
+For manual entries, write `account`, `category`, `transaction_type`, `amount`, `date`, `note`, `is_transfer`, and `is_planned`. The server controls IDs, timestamps, ownership and provider state. `user` is never returned. Use `PATCH` for partial updates. There is no full `PUT` update.
 
 `amount` is a strictly positive decimal with a maximum of 12 digits in total and 2 decimal places. `transaction_type` is exactly one of `income` or `expense`, and it must match the linked category's type. `date` is required when creating a transaction and uses strict `YYYY-MM-DD` format. `note` is optional, surrounding whitespace is trimmed, an omitted or whitespace-only note becomes an empty string, and `null` is rejected.
 
@@ -226,6 +232,14 @@ The collection is ordered by newest `date`, then newest `created_at`, then newes
 The collection accepts the optional filters `account`, `category`, `transaction_type`, `start_date`, and `end_date`. Filters combine with `AND`. Dates are strict `YYYY-MM-DD` values and are inclusive. Equal dates are allowed; a reversed range returns `400` under `end_date`. Archived owned account and category values may be used to find historical transactions. Invalid, foreign, or missing relation filter IDs return a privacy-safe field-level `400`. A valid filter with no matches returns `[]`. Unknown query params are ignored.
 
 Every endpoint requires an authenticated session, and unauthenticated requests return `401` before method dispatch. Authenticated clients may use only the methods listed above; unsupported methods return `405`. `POST`, `PATCH`, and `DELETE` additionally require the CSRF token from `/api/auth/csrf/`, sent as the `X-CSRFToken` header, and a failed CSRF check returns `403`.
+
+### Planned manual transactions
+
+- A future date on a new or edited manual entry automatically marks it as planned. The server checks the date in the request's `X-Mohr-Time-Zone` IANA time zone, defaulting to UTC. Send `{"is_planned": true}` to mark an earlier entry as planned.
+- Plans remain visible in Transactions and the owner download. They stay out of balances, recent activity, income, spending, monthly budgets and Cash Flow. A due date passing or an edit to the plan never posts it automatically.
+- To confirm a payment, send `PATCH /api/transactions/<id>/` with `{"is_planned": false}`. If it posted early, include its actual `date` in the same request. A future posting date returns `400` under `date`. Retrying confirmation of the same entry leaves totals unchanged. Use `DELETE` to cancel a plan.
+- Bank transactions keep their separate pending status and reject changes to `is_planned`. If a linked bank imports the same payment, cancel the manual plan to avoid counting it twice.
+- At upgrade, migration `0004_transaction_is_planned` marks existing manual entries later than the UTC migration day as plans. Older records lack a recorded reporting zone. The migration preserves transaction IDs, dates, amounts, timestamps and provider rows. Review any entries around local midnight.
 
 ## Monthly Budgets API
 
@@ -299,7 +313,7 @@ The response uses exactly this shape:
 
 `total_budgeted` is the sum of the user's budget amounts for the current month, including budgets whose categories were later archived. `remaining_budget` is the sum of each current-month budget's live remaining amount, following the same formula as the budgets API: budgeted minus owned expense transactions in the same category and calendar year and month. Overspending makes it negative.
 
-`recent_transactions` contains at most the five newest owned transactions in the exact transaction shape and order described above, including transactions outside the current month and those linked to archived accounts or categories. The owner is never exposed.
+`recent_transactions` contains at most the five newest posted transactions in the user's ledger, including transactions outside the current month and those linked to archived accounts or categories. It excludes unconfirmed plans. The owner is never exposed.
 
 All five money fields are JSON strings with exactly two decimal places, so money values never lose precision. They are calculated with the same 30-digit derived capacity used by account balances and budget spent/remaining totals, safely exceeding a single stored 12-digit amount. A user with no financial data receives `"0.00"` for every money field and `[]` for `recent_transactions`.
 
