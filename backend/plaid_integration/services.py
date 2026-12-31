@@ -1178,9 +1178,8 @@ def _apply_modified(connection, tx, categories, account_map, counters):
     """Update provider-owned fields of the matching row only.
 
     Amount, type, date, name, pending flag, and the provider pending id come
-    from the provider. ``note`` is never touched, and ``category`` is
-    restored to the default provider category while
-    ``category_customized`` is False. If a refund becomes an outflow, keep
+    from the provider. Keep notes and any owned category override that
+    still matches the direction. If a refund becomes an outflow, keep
     its chosen expense category and drop the inapplicable refund marker.
     The matching row is scoped to this connection, so a row stored by a
     different connection of the same user is never read or mutated. An
@@ -1192,7 +1191,8 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         counters.skipped += 1
         return
     row = (
-        Transaction.objects.select_for_update()
+        Transaction.objects.select_related("category")
+        .select_for_update(of=("self",))
         .filter(
             user=connection.user,
             connection=connection,
@@ -1220,8 +1220,13 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         updates["refund_category_id"] = None
         updates["category"] = target or categories[tx.transaction_type]
         updates["category_customized"] = target is not None
-    elif not row.category_customized:
+    elif (
+        not row.category_customized
+        or row.category.user_id != row.user_id
+        or row.category.category_type != tx.transaction_type
+    ):
         updates["category"] = categories[tx.transaction_type]
+        updates["category_customized"] = False
     changed = {
         name: value for name, value in updates.items() if getattr(row, name) != value
     }

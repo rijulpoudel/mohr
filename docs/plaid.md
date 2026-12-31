@@ -477,16 +477,15 @@ settled balance without ever being counted twice.
   an automatic one.
 - Every newly imported transaction defaults to the matching
   `Uncategorized` row.
-- `category_customized` flips true whenever the user changes a synced
-  row's category through `PATCH /api/transactions/<id>/`; `note_customized`
-  flips true on user note edits. These flags are write-once per row from
-  the API path (sync never clears them).
-- Sync preserves customized categories, notes and refund classifications on
-  repeated imports and provider updates. If a provider corrects a refund
-  from an inflow to an outflow, the original income category becomes
-  invalid. Mohr clears the refund marker and keeps the user's chosen
-  expense category as the corrected transaction's customized category.
-  The user's note stays intact.
+- Editing a synced category or note sets `category_customized` or
+  `note_customized`. Sync keeps the user's note and any owned category
+  that still matches the transaction direction. When a correction makes
+  an override invalid, Mohr uses the matching `Uncategorized` category
+  and clears `category_customized`.
+- A refund that becomes an outflow keeps its chosen expense category as
+  the new override and loses the refund marker. If the bank changes it
+  back to an inflow, Mohr restores `Uncategorized` income. Marking it as
+  a refund again requires explicit confirmation.
 - No sync path ever un-archives a category, and no sync path may ever
   insert a second `Uncategorized` row with the same name and type (v0.1's
   `UniqueConstraint(user, Lower(Trim(name)), category_type)` forbids it).
