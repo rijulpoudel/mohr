@@ -1,31 +1,33 @@
 # Mohr
 
-Mohr is a personal-finance and monthly-budgeting web application for people who want a clear answer to two questions:
+Mohr helps you answer two questions about your money.
 
-1. Where did my money go?
-2. What can I safely spend this month?
+1. Where did my money go this month?
+2. How much of each category budget is left?
 
 ## Project status
 
-Mohr is under active development toward its `v0.1 MVP`.
+The manual ledger is ready for local beta testing. Start with one account,
+record a purchase and compare spending with a monthly budget. The public home
+page uses fictional numbers. Its sample month never enters a private ledger.
 
-The backend uses Django REST Framework and PostgreSQL. The preserved Express and Prisma prototype remains available through Git history and the `express-prototype-v0.1` tag.
+A budget only describes the categories you included. It cannot tell you
+whether you have enough cash to cover upcoming bills. The
+[before-payday study](docs/research/README.md) keeps that question separate
+from the dashboard until we have evidence from people using Mohr.
 
-## MVP capabilities
+## What to try
 
-The first usable release will support:
+- Create checking and a category while entering your first purchase.
+- Search notes and bank descriptions, combine filters and export the displayed rows.
+- Save future entries as plans. Post them when the money actually moves.
+- Mark transfers and refunds so the dashboard, budgets and cash flow agree.
+- [Download your data](docs/data-export.md) as JSON.
 
-- User registration and authentication
-- User-owned financial accounts
-- Income and expense categories
-- Transaction CRUD and filtering
-- Monthly category budgets
-- Dashboard summaries for balance, income, spending, and remaining budget
-- Automated backend tests
-- React and TypeScript web interface
-- Deployed application
-
-See [`PLAN.md`](PLAN.md) for the complete scope, data model, non-goals, and implementation order.
+Password sign-in and manual entries work with external services disabled.
+[Google sign-in](docs/google-sign-in.md) and the
+[private bank pilot](docs/plaid-production-pilot.md) have separate acceptance
+steps. See the [beta checklist](docs/beta-checklist.md) and [product plan](PLAN.md).
 
 ## Technology
 
@@ -216,7 +218,7 @@ Every transaction response uses exactly this public shape:
 | `POST` | `/api/transactions/` | Create a transaction owned by the authenticated user | `201` with the transaction |
 | `GET` | `/api/transactions/<id>/` | Retrieve one owned transaction | `200` with the transaction |
 | `PATCH` | `/api/transactions/<id>/` | Partially update an owned transaction | `200` with the transaction |
-| `DELETE` | `/api/transactions/<id>/` | Permanently delete an owned transaction | `204` with no body |
+| `DELETE` | `/api/transactions/<id>/` | Permanently delete an owned manual transaction | `204` with no body |
 
 For manual entries, write `account`, `category`, `transaction_type`, `amount`, `date`, `note`, `is_planned`, `is_transfer`, and `refund_category`. The server controls IDs, timestamps, ownership and provider state. `user` is never returned. Use `PATCH` for partial updates. There is no full `PUT` update.
 
@@ -226,7 +228,7 @@ For manual entries, write `account`, `category`, `transaction_type`, `amount`, `
 
 Detail transaction lookups are owner-scoped: a foreign transaction ID and a missing transaction ID both return a generic `404`.
 
-`DELETE` permanently removes only the transaction row and returns an empty `204`, leaving the linked account and category rows unchanged. A repeated delete returns `404`. This differs from account and category archive behavior, which preserve the row.
+Deleting a manual transaction returns an empty `204` and leaves its account and category unchanged. A repeated delete returns `404`. Mohr rejects deletion of a bank transaction with `400`. On a bank entry you can edit your category and note, while the bank controls the account, amount, direction and date.
 
 The collection is ordered by newest `date`, then newest `created_at`, then newest `id`. It returns a plain JSON array with no pagination.
 
@@ -340,7 +342,12 @@ The response uses exactly this shape:
 | --- | --- | --- | --- |
 | `GET` | `/api/dashboard/summary/` | Read the authenticated user's dashboard summary | `200` with the summary object |
 
-`total_balance` is the sum of current balances across the authenticated user's active accounts only. Each balance uses posted account activity only. Manual plans and archived accounts contribute nothing to this total. `current_month_income` and `current_month_expenses` are the user's income and expense transaction sums from the first day of the current month up to, but excluding, the first day of the next month, using the request’s reporting time zone. History linked to archived accounts and categories still counts.
+`total_balance` adds the posted balances of active accounts. It excludes planned
+entries and archived accounts. `current_month_income` and
+`current_month_expenses` cover the reporting month in the request's time zone.
+Both exclude transfers and plans. Confirmed refunds reduce spending in their
+posting month. Posted history linked to archived accounts and categories
+still counts toward these monthly figures.
 
 `total_budgeted` sums the user's budgets for the current month, including budgets whose categories were later archived. `remaining_budget` sums their live remaining amounts using the budgets API formula. Confirmed refunds reduce spending in the month they post. Overspending can make `remaining_budget` negative.
 
@@ -371,7 +378,7 @@ From the repository root:
 ```bash
 cd backend
 uv sync
-cp .env.example .env
+cp -n .env.example .env
 ```
 
 Fill the blank values in `.env`. Generate a development secret with:
@@ -408,12 +415,26 @@ Verify the health endpoint at `http://127.0.0.1:8000/api/health/`. A healthy bac
 {"status": "ok"}
 ```
 
+### Frontend setup
+
+In a second terminal, start from the repository root. Vite proxies API
+requests to Django on port 8000.
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the local address shown by Vite. For the release checks, run
+`npm run lint`, `npm run test:run` and `npm run build` from `frontend/`.
+
 ## Deployment
 
-A public preview is live at <https://mohr-mnws.onrender.com>. It runs a
-Render Free Docker web service in Ohio with an external Neon PostgreSQL
-database over TLS. See [`docs/deployment.md`](docs/deployment.md) for the
-full runbook, including the Blueprint flow, verification, and rollback.
+The [public preview](https://mohr-mnws.onrender.com) and the private bank pilot
+must stay separate. A local build does not change either service. Follow the
+[deployment runbook](docs/deployment.md) for the Render and Neon setup,
+verification and rollback.
 
 ## Contributing
 
