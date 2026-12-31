@@ -14,8 +14,4 @@
 The asset is bundled and served locally. It is imported through
 `url('../assets/landing-sky.webp')` in `LandingScreen.module.css`, so Vite emits
 a hashed file under the `/static/` build prefix. The runtime never hotlinks the
-Unsplash URL. A flat blue tint (`rgba(0, 70, 110, 0.80)` over a `#075986`
-fallback) sits over the photo so ordinary white marketing text keeps at least
-4.5:1 contrast on the brightest pixels. The floating header reuses the same hue
-at `rgba(0, 70, 110, 0.42)` and paints above that hero tint, so the two layers
-compound on the header.
+Unsplash URL. The hero places navy copy directly over the sky.

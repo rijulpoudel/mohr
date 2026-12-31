@@ -162,17 +162,13 @@ The signed-out landing page (`/` for unauthenticated visitors) is the one
 marketing surface and may step outside the authenticated finance system in
 exactly two bounded ways:
 
-- **Natural photography.** A real sky photograph may back the hero. It is a
-  bundled local asset, not a hotlink, and it carries one uniform flat blue tint
-  (`rgba(0, 70, 110, 0.80)` over a `#075986` fallback) — never a CSS gradient,
-  blur, or glassmorphism. Ordinary white text lands at 5.81:1, the supporting
-  copy (white at 0.92) at 5.21:1, and the preview caption (white at 0.86) at
-  4.78:1 over the brightest cloud pixel; all pass 4.5:1. The floating header
-  uses the same hue at `rgba(0, 70, 110, 0.42)`; because the header paints above
-  the hero tint (z-index 6 over the hero overlay), its effective alpha compounds
-  to 0.884, so the header is darker than the hero behind it and needs no
-  opaque fill.
-- **Editorial serif.** The hero and closing headings may use a native serif
+- **Natural photography.** The local cloud photograph runs behind dark navy
+  text, with the primary action on a solid navy fill. Never put small white
+  text directly on the sky. The spending sample has an opaque white surface.
+  Its category marks use indigo, teal and two soft blue tones with visible
+  names and amounts. Each segment represents that category's share of the
+  selected sample month's spending.
+- **Editorial serif.** The hero and FAQ headings may use a native serif
   stack (Georgia / Times New Roman / Times) for a large editorial voice.
 
 Everything else holds: no gradients, no invented financial claims, no fake

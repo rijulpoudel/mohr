@@ -197,7 +197,7 @@ export function AppShell() {
           <div className="site-header-inner">
             <h1 className="brand">
               <Link to="/">
-                <MohrMark />
+                <MohrMark size={32} />
                 <span>Mohr</span>
               </Link>
             </h1>
@@ -208,6 +208,9 @@ export function AppShell() {
                   href="#features"
                 >
                   Features
+                </a>
+                <a className={landingStyles.publicNavFeatures} href="#questions">
+                  FAQ
                 </a>
                 <Link className={landingStyles.publicNavLink} to="/login">
                   Sign in
