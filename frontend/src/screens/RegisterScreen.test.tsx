@@ -17,6 +17,19 @@ async function openRegister(handler: FetchHandler) {
 }
 
 describe('registration', () => {
+  it('can reveal and hide the password without submitting or clearing it', async () => {
+    const { user, mock } = await openRegister(() => jsonResponse({}, 401))
+    const input = screen.getByLabelText('Password')
+    expect(input).toHaveAttribute('type', 'password')
+    await user.type(input, 'example')
+    await user.click(screen.getByRole('button', { name: 'Show password' }))
+    expect(input).toHaveAttribute('type', 'text')
+    expect(input).toHaveValue('example')
+    await user.click(screen.getByRole('button', { name: 'Hide password' }))
+    expect(input).toHaveAttribute('type', 'password')
+    expect(calls(mock, '/api/auth/register/', 'POST')).toHaveLength(0)
+  })
+
   it('renders backend field errors inline and never signs in', async () => {
     const { user, mock } = await openRegister((url) => {
       if (url === '/api/auth/me/') return jsonResponse({}, 401)

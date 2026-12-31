@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
+import { AuthFrame, PasswordInput } from '../components/AuthFrame'
 import { useAuth } from '../auth/AuthContext'
 
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -42,7 +43,7 @@ export function RegisterScreen() {
       : null)
 
   return (
-    <div className="screen screen-narrow">
+    <AuthFrame create>
       <h2>Create account</h2>
       {summary !== null && (
         <div className="error-summary" role="alert">
@@ -76,10 +77,9 @@ export function RegisterScreen() {
         </div>
         <div className="form-field">
           <label htmlFor="register-password">Password</label>
-          <input
+          <PasswordInput
             id="register-password"
             className="input"
-            type="password"
             name="password"
             autoComplete="new-password"
             required
@@ -89,9 +89,14 @@ export function RegisterScreen() {
             aria-describedby={
               fieldErrors?.password !== undefined
                 ? 'register-password-error'
-                : undefined
+                : 'register-password-hint'
             }
           />
+          {fieldErrors?.password === undefined && (
+            <p className="field-hint" id="register-password-hint">
+              Use at least 8 characters. Avoid common passwords.
+            </p>
+          )}
           {fieldErrors?.password !== undefined && (
             <ul id="register-password-error" className="field-errors">
               {fieldErrors.password.map((message) => (
@@ -107,6 +112,6 @@ export function RegisterScreen() {
       <p className="screen-alt">
         Already have an account? <Link to="/login">Sign in</Link>
       </p>
-    </div>
+    </AuthFrame>
   )
 }

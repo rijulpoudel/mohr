@@ -399,11 +399,6 @@ a {
   margin: 0;
 }
 
-.screen-narrow {
-  max-width: 22rem;
-  margin-inline: auto;
-}
-
 .form {
   display: grid;
   gap: var(--space-4);

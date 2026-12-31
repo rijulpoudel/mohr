@@ -26,6 +26,19 @@ async function openLogin(handler: FetchHandler) {
 }
 
 describe('login', () => {
+  it('can reveal and hide the password without submitting or clearing it', async () => {
+    const { user, mock } = await openLogin(() => jsonResponse({}, 401))
+    const input = screen.getByLabelText('Password')
+    expect(input).toHaveAttribute('type', 'password')
+    await user.type(input, 'example')
+    await user.click(screen.getByRole('button', { name: 'Show password' }))
+    expect(input).toHaveAttribute('type', 'text')
+    expect(input).toHaveValue('example')
+    await user.click(screen.getByRole('button', { name: 'Hide password' }))
+    expect(input).toHaveAttribute('type', 'password')
+    expect(calls(mock, '/api/auth/login/', 'POST')).toHaveLength(0)
+  })
+
   it('fetches a CSRF token, posts credentials, and navigates to the shell', async () => {
     const { user, mock } = await openLogin((url) => {
       if (url === '/api/auth/me/') return jsonResponse({}, 401)
