@@ -549,8 +549,8 @@ inflow**, delivered as JSON floats. Mohr uses positive `Decimal` plus an
 - Apply `added`, `modified`, and `removed` idempotently per page:
   - `added`: insert unless `plaid_transaction_id` already exists for this
     user (duplicate delivery safe).
-  - `modified`: update Plaid-owned fields of the matching row; preserve
-    customized category/note; clear or set `is_pending` per provider state.
+  - `modified`: update Plaid-owned fields and pending status. Preserve
+    the user's note and compatible category as described in section 6.
   - `removed`: set `is_provider_removed=true` on matching rows (idempotent
     when the row is already superseded, and the supersession annotation is
     preserved); never hard delete.
@@ -564,6 +564,12 @@ inflow**, delivered as JSON floats. Mohr uses positive `Decimal` plus an
   orders converge to the same final state, and the
   `is_superseded`/`superseded_by` annotation keeps the replacement
   distinguishable from a genuine provider removal.
+- The new posting inherits an explicitly edited note, including a cleared
+  note, and a customized category that belongs to the user and matches
+  the posting direction. The provider's pending ID must link one posting
+  to a pending row in the same account, connection and owner. Ambiguous
+  references never transfer edits. The original row retains its own edits.
+  Replaying the page leaves later edits on the posted row intact.
 - `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION`: Plaid requires
   restarting the pagination sequence from the cursor held at the start of
   that update, not retrying only the failed request. Restart from that
