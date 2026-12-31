@@ -9,6 +9,7 @@ import {
 } from '../api/categories'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { isValidAccountOrCategoryName } from '../format/name'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -37,7 +38,7 @@ function validateCategoryFields(name: string, categoryType: string): FieldErrors
   const errors: FieldErrors = {}
   if (name === '') {
     errors.name = [NAME_ERROR_BLANK]
-  } else if (name.length > 100) {
+  } else if (!isValidAccountOrCategoryName(name)) {
     errors.name = [NAME_ERROR_LONG]
   }
   if (!isCategoryType(categoryType)) {
@@ -161,7 +162,6 @@ function CreateCategoryForm({ onCreated }: { onCreated: (category: Category) => 
             type="text"
             name="name"
             autoComplete="off"
-            maxLength={100}
             required
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -250,7 +250,7 @@ function RenameCategoryForm({
       setFieldErrors({ name: [NAME_ERROR_BLANK] })
       return
     }
-    if (trimmedName.length > 100) {
+    if (!isValidAccountOrCategoryName(trimmedName)) {
       setFieldErrors({ name: [NAME_ERROR_LONG] })
       return
     }
@@ -313,7 +313,6 @@ function RenameCategoryForm({
             name="name"
             ref={nameRef}
             autoComplete="off"
-            maxLength={100}
             required
             value={name}
             onChange={(event) => setName(event.target.value)}

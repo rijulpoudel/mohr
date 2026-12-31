@@ -1664,6 +1664,42 @@ async function fillCreateForm(
 }
 
 describe('account creation form', () => {
+  it('retains 100 Unicode code points through creation, editing and reload', async () => {
+    let saved = ''
+    installFetchMock(
+      authenticatedMutationHandler((_url, init) => {
+        if (init?.method === 'POST' || init?.method === 'PATCH') {
+          saved = JSON.parse(String(init.body)).name
+          const record = accountFixture({ name: saved })
+          return jsonResponse(record, init.method === 'POST' ? 201 : 200)
+        }
+        return jsonResponse(saved ? [accountFixture({ name: saved })] : [])
+      }),
+    )
+    const page = renderApp('/accounts')
+    const user = userEvent.setup()
+    const name = 'x'.repeat(99) + '💰'
+    const input = await screen.findByLabelText('Name')
+    await user.click(input)
+    await user.paste(name)
+    expect(input).toHaveValue(name)
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
+
+    const editor = await openEditForm(user, name)
+    const rename = within(editor).getByLabelText('Name')
+    const updated = '💰'.repeat(100)
+    await user.clear(rename)
+    await user.paste(updated)
+    expect(rename).toHaveValue(updated)
+    await user.click(within(editor).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('heading', { name: updated })).toBeInTheDocument()
+
+    page.unmount()
+    renderApp('/accounts')
+    expect(await screen.findByRole('heading', { name: updated })).toBeInTheDocument()
+  })
+
   it('explains how to enter a card balance without changing the entered amount', async () => {
     installFetchMock(authenticatedHandler(() => jsonResponse([])))
     renderApp('/accounts')

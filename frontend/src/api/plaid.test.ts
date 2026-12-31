@@ -618,6 +618,18 @@ describe('exchangePlaidPublicToken', () => {
 })
 
 describe('fetchPlaidConnections', () => {
+  it('counts Unicode code points in linked account names', async () => {
+    const name = 'x'.repeat(99) + '💰'
+    let account = linkedAccountFixture({ name })
+    installFetchMock(() => jsonResponse([connectionFixture({ linked_accounts: [account] })]))
+
+    const [connection] = await fetchPlaidConnections()
+    expect(connection.linked_accounts[0].name).toBe(name)
+
+    account = linkedAccountFixture({ name: name + 'x' })
+    await expect(fetchPlaidConnections()).rejects.toBeInstanceOf(ApiError)
+  })
+
   it('GETs the connections list with no CSRF bootstrap and parses safe connections', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/plaid/connections/') {

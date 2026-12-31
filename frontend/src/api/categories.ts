@@ -1,3 +1,4 @@
+import { isValidAccountOrCategoryName } from '../format/name'
 import { getCsrfToken } from './auth'
 import { apiFetch, decodeNoContent } from './client'
 import { ApiError } from './types'
@@ -64,10 +65,7 @@ function parseCategory(value: unknown): Category | null {
   if (!isRecord(value) || !hasExactKeys(value, CATEGORY_KEYS)) return null
   const { id, name, category_type, is_archived, created_at, updated_at } = value
   if (!isPositiveInteger(id)) return null
-  if (typeof name !== 'string' || name.length === 0 || name.length > 100) {
-    return null
-  }
-  if (name.trim().length === 0) return null
+  if (!isValidAccountOrCategoryName(name)) return null
   if (typeof category_type !== 'string' || !CATEGORY_TYPES.has(category_type)) {
     return null
   }

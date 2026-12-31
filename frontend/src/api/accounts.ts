@@ -1,4 +1,5 @@
 import { isDecimalString } from '../format/money'
+import { isValidAccountOrCategoryName } from '../format/name'
 import { getCsrfToken } from './auth'
 import { apiFetch, decodeNoContent } from './client'
 import { ApiError } from './types'
@@ -93,10 +94,7 @@ export function parseAccount(value: unknown): Account | null {
     updated_at,
   } = value
   if (!isPositiveInteger(id)) return null
-  if (typeof name !== 'string' || name.length === 0 || name.length > 100) {
-    return null
-  }
-  if (name.trim().length === 0) return null
+  if (!isValidAccountOrCategoryName(name)) return null
   if (typeof account_type !== 'string' || !ACCOUNT_TYPES.has(account_type)) {
     return null
   }

@@ -2032,6 +2032,23 @@ describe('transaction creation form', () => {
     }
   })
 
+  it('shows account and category names of 100 Unicode code points in the entry form', async () => {
+    const account = 'x'.repeat(99) + '💰'
+    const category = 'y'.repeat(99) + '🧾'
+    installFetchMock(
+      authenticatedCreateHandler({
+        accounts: [accountFixture({ name: account })],
+        categories: [categoryFixture({ name: category })],
+      }),
+    )
+    renderApp('/transactions')
+
+    const accounts = await screen.findByRole('combobox', { name: 'New transaction account' })
+    const categories = screen.getByRole('combobox', { name: 'New transaction category' })
+    expect(await within(accounts).findByRole('option', { name: account })).toBeEnabled()
+    expect(within(categories).getByRole('option', { name: category })).toBeEnabled()
+  })
+
   it('limits create options to active accounts and type-matching active categories while archived names still resolve in old rows', async () => {
     installFetchMock(
       authenticatedCreateHandler({

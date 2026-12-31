@@ -759,6 +759,20 @@ describe('budgets workspace shell', () => {
 })
 
 describe('budget creation form', () => {
+  it('shows a saved category of 100 Unicode code points in budgets and choices', async () => {
+    const name = 'x'.repeat(99) + '💰'
+    installFetchMock(
+      authenticatedBudgetsHandler(() => jsonResponse([budgetFixture()]), {
+        categories: [categoryFixture({ name })],
+      }),
+    )
+    renderApp('/budgets')
+
+    expect(await screen.findByRole('option', { name })).toBeInTheDocument()
+    const list = screen.getByRole('region', { name: 'Category budgets' })
+    expect(within(list).getByText(name)).toBeInTheDocument()
+  })
+
   it('renders an accessible Add budget form after the list offering only active expense categories', async () => {
     installFetchMock(
       authenticatedBudgetsHandler(() => jsonResponse([]), {

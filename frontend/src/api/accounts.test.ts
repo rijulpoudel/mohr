@@ -75,6 +75,14 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe('fetchAccounts', () => {
+  it.each([
+    ['100 letters', 'x'.repeat(100)],
+    ['99 letters and an emoji', 'x'.repeat(99) + '💰'],
+  ])('accepts %s as an account name', async (_label, name) => {
+    installFetchMock(() => jsonResponse([accountFixture({ name })]))
+    expect((await fetchAccounts())[0].name).toBe(name)
+  })
+
   it('parses the exact backend account payload shape', async () => {
     installFetchMock((url) => {
       if (url === '/api/accounts/') {
@@ -239,6 +247,8 @@ describe('createAccount', () => {
   it.each([
     ['an empty object', {}],
     ['a missing current_balance', { id: 1, name: 'X', account_type: 'checking' }],
+    ['a blank name', accountFixture({ name: '   ' })],
+    ['a name with 101 code points', accountFixture({ name: 'x'.repeat(99) + 'e\u0301' })],
     ['a missing sync_pending', withoutKey(accountFixture(), 'sync_pending')],
     ['a string sync_pending', { ...accountFixture(), sync_pending: 'false' }],
     ['a numeric sync_pending', { ...accountFixture(), sync_pending: 1 }],
