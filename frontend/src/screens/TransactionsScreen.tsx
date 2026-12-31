@@ -22,6 +22,7 @@ import {
 } from '../format/ledger'
 import { decimalToCents, formatMoney, formatSignedMoney } from '../format/money'
 import { formatMonthLabel } from '../format/month'
+import { TransactionSetup } from './TransactionSetup'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -39,10 +40,6 @@ const CREATE_TYPE_REQUIRED = 'Choose a transaction type.'
 const CREATE_AMOUNT_ERROR =
   'Enter an amount with exactly 2 decimals and at most 12 digits.'
 const CREATE_DATE_ERROR = 'Enter a real date in YYYY-MM-DD format.'
-const NO_ACTIVE_ACCOUNTS_MESSAGE =
-  'Create an active account before adding transactions.'
-const NO_ACTIVE_CATEGORIES_MESSAGE =
-  'Create an active category for this type before adding transactions.'
 
 const NO_CHANGES_MESSAGE = 'Make at least one change before saving.'
 
@@ -1051,12 +1048,20 @@ function CreateTransactionForm({
   accounts,
   categories,
   setupLoaded,
+  setupPending,
+  setupRefreshing,
+  onSetupPendingChange,
+  onSetupAdded,
   onCreated,
   submitLocked,
 }: {
   accounts: Account[]
   categories: Category[]
   setupLoaded: boolean
+  setupPending: boolean
+  setupRefreshing: boolean
+  onSetupPendingChange: (pending: boolean) => void
+  onSetupAdded: (created: Account | Category) => void
   onCreated: () => void
   submitLocked: boolean
 }) {
@@ -1072,6 +1077,8 @@ function CreateTransactionForm({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [created, setCreated] = useState(false)
+  const initialJump = useRef(window.location.hash === '#transaction-create-heading')
+  const nextField = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const submittingRef = useRef(false)
 
@@ -1081,6 +1088,22 @@ function CreateTransactionForm({
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!setupLoaded) return
+    if (initialJump.current) {
+      initialJump.current = false
+      if (document.activeElement === document.body) {
+        const heading = document.getElementById('transaction-create-heading')
+        heading?.focus()
+        heading?.scrollIntoView?.({ block: 'start' })
+      }
+    }
+    if (nextField.current) {
+      document.getElementById(nextField.current)?.focus()
+      nextField.current = null
+    }
+  }, [setupLoaded, accounts, categories])
 
   function clearCreateFieldError(field: string): void {
     setFieldErrors((current) => {
@@ -1097,6 +1120,7 @@ function CreateTransactionForm({
   )
 
   function handleTypeChange(value: string): void {
+    if (setupPending) return
     const next = value as TransactionType
     setTransactionType(next)
     clearCreateFieldError('transaction_type')
@@ -1200,6 +1224,25 @@ function CreateTransactionForm({
     dateError !== null ||
     noteError !== null
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
+
+  function handleSetupAdded(item: Account | Category) {
+    const nextAccount = 'account_type' in item
+      ? String(item.id)
+      : account || (activeAccounts.length === 1 ? String(activeAccounts[0].id) : '')
+    const nextCategory = 'category_type' in item
+      ? String(item.id)
+      : category || (visibleCategories.length === 1 ? String(visibleCategories[0].id) : '')
+    setAccount(nextAccount)
+    setCategory(nextCategory)
+    if (nextAccount) clearCreateFieldError('account')
+    if (nextCategory) clearCreateFieldError('category')
+    if (!nextAccount) nextField.current = 'create-transaction-account'
+    else if (!nextCategory) {
+      nextField.current = visibleCategories.length ? 'create-transaction-category' : 'setup-category-name'
+    } else nextField.current = 'create-transaction-amount'
+    onSetupAdded(item)
+  }
+
   const hasActiveAccounts = activeAccounts.length > 0
   const hasVisibleCategories = visibleCategories.length > 0
   const submitDisabled =
@@ -1228,11 +1271,17 @@ function CreateTransactionForm({
           {summary}
         </div>
       )}
-      {setupLoaded && !hasActiveAccounts && (
-        <p className="notice">{NO_ACTIVE_ACCOUNTS_MESSAGE}</p>
-      )}
-      {setupLoaded && hasActiveAccounts && !hasVisibleCategories && (
-        <p className="notice">{NO_ACTIVE_CATEGORIES_MESSAGE}</p>
+      {setupLoaded && (!hasActiveAccounts || !hasVisibleCategories) && (
+        <TransactionSetup
+          key={hasActiveAccounts ? transactionType : 'account'}
+          accountNeeded={!hasActiveAccounts}
+          categoryType={transactionType}
+          categories={categories}
+          locked={submitLocked || setupRefreshing || pending}
+          pending={setupPending}
+          onPendingChange={onSetupPendingChange}
+          onAdded={handleSetupAdded}
+        />
       )}
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
@@ -1248,7 +1297,7 @@ function CreateTransactionForm({
               setAccount(event.target.value)
               clearCreateFieldError('account')
             }}
-            disabled={pending}
+            disabled={pending || setupPending}
             required
             aria-invalid={accountError !== null}
             aria-describedby={
@@ -1280,7 +1329,7 @@ function CreateTransactionForm({
             name="transaction_type"
             value={transactionType}
             onChange={(event) => handleTypeChange(event.target.value)}
-            disabled={pending}
+            disabled={pending || setupPending}
             required
             aria-invalid={typeError !== null}
             aria-describedby={
@@ -1311,7 +1360,7 @@ function CreateTransactionForm({
               setCategory(event.target.value)
               clearCreateFieldError('category')
             }}
-            disabled={pending}
+            disabled={pending || setupPending}
             required
             aria-invalid={categoryError !== null}
             aria-describedby={
@@ -1443,6 +1492,7 @@ export function TransactionsScreen() {
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [setupPending, setSetupPending] = useState(false)
   const metaPromiseRef = useRef<Promise<[Account[], Category[]]> | null>(null)
   const requestSeqRef = useRef(0)
   const mountedRef = useRef(true)
@@ -1608,6 +1658,15 @@ export function TransactionsScreen() {
     setAttempt((current) => current + 1)
   }, [])
 
+  function handleSetupAdded(item: Account | Category) {
+    const nextAccounts = 'account_type' in item ? [...accounts, item] : accounts
+    const nextCategories = 'category_type' in item ? [...categories, item] : categories
+    // Filters and transaction refreshes reuse this metadata snapshot.
+    metaPromiseRef.current = Promise.resolve([nextAccounts, nextCategories])
+    setAccounts(nextAccounts)
+    setCategories(nextCategories)
+  }
+
   const handleTransactionCreated = useCallback(() => {
     setUpdateNotice(null)
     if (stateRef.current.status === 'ready') {
@@ -1701,13 +1760,8 @@ export function TransactionsScreen() {
     state.status === 'ready' &&
     state.transactions.some((transaction) => transaction.source === 'plaid')
   const filtersLocked =
-    editPending || editingId !== null || deletePending || deletingId !== null
-  const rowLocked =
-    editPending ||
-    deletePending ||
-    refreshing ||
-    editingId !== null ||
-    deletingId !== null
+    setupPending || editPending || editingId !== null || deletePending || deletingId !== null
+  const rowLocked = filtersLocked || refreshing
 
   return (
     <div className="screen">
@@ -1939,6 +1993,10 @@ export function TransactionsScreen() {
           accounts={accounts}
           categories={categories}
           setupLoaded={state.status === 'ready'}
+          setupPending={setupPending}
+          setupRefreshing={refreshing}
+          onSetupPendingChange={setSetupPending}
+          onSetupAdded={handleSetupAdded}
           onCreated={handleTransactionCreated}
           submitLocked={filtersLocked}
         />
