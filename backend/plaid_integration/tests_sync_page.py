@@ -22,6 +22,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase, TransactionTestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import Account, AccountType
@@ -454,6 +455,10 @@ class SyncPageApplicationTests(TestCase):
         self.assertTrue(row.is_transfer)
 
     def test_valid_refund_survives_replays_and_clears_on_direction_reversal(self):
+        PlaidAccountLink.objects.filter(account=self.account).update(
+            anchor_applied_at=timezone.now()
+        )
+        self.client.force_login(self.user)
         credit = added_tx(transaction_type="income")
         self.apply(make_page(added=(credit,)))
         row = Transaction.objects.get()
@@ -496,6 +501,47 @@ class SyncPageApplicationTests(TestCase):
         self.assertTrue(row.category_customized)
         self.assertEqual(row.note, "Customer service")
         self.assertTrue(row.note_customized)
+
+        # A second correction makes the expense override incompatible.
+        self.apply(
+            make_page(
+                modified=(modified_tx(transaction_type="income"),),
+                next_cursor="cursor-opaque-d",
+            ),
+            request_cursor=CURSOR_C,
+        )
+        row.refresh_from_db()
+        self.assertEqual(row.transaction_type, TransactionType.INCOME)
+        self.assertIsNone(row.refund_category_id)
+        self.assertEqual(row.note, "Customer service")
+        self.assertTrue(row.note_customized)
+        response = self.client.patch(
+            reverse("transaction-detail", args=[row.pk]),
+            {"note": "Correction confirmed"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.json())
+        row.refresh_from_db()
+        self.assertEqual(row.note, "Correction confirmed")
+        self.assertFalse(row.category_customized)
+        self.assertEqual(row.category.category_type, CategoryType.INCOME)
+        self.assertEqual(row.category.name, "Uncategorized")
+        self.assertEqual(row.category.user, self.user)
+        flow = self.client.get(
+            reverse("cash-flow-summary"), {"month": "2024-01"}
+        ).json()
+        self.assertEqual(flow["expense_categories"], [])
+        self.assertEqual(
+            flow["income_categories"],
+            [
+                {
+                    "category_id": row.category_id,
+                    "category_name": "Uncategorized",
+                    "amount": "12.34",
+                    "transaction_count": 1,
+                }
+            ],
+        )
 
     def test_modified_updates_provider_fields_when_not_customized(self):
         self.apply(
