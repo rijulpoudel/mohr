@@ -447,7 +447,11 @@ class ProductionPilotAPITests(APITestCase):
     def test_configuration_reports_pilot_can_connect(self):
         self.client.force_login(self.pilot)
         with override_settings(**production_pilot_settings(self.pilot.pk)):
-            response = self.client.get(reverse("plaid-configuration"))
+            response = self.client.get(
+                reverse("plaid-configuration"),
+                HTTP_HOST="pilot.mohr.example",
+                secure=True,
+            )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
@@ -458,7 +462,11 @@ class ProductionPilotAPITests(APITestCase):
     def test_configuration_nonpilot_cannot_connect(self):
         self.client.force_login(self.other)
         with override_settings(**production_pilot_settings(self.pilot.pk)):
-            response = self.client.get(reverse("plaid-configuration"))
+            response = self.client.get(
+                reverse("plaid-configuration"),
+                HTTP_HOST="pilot.mohr.example",
+                secure=True,
+            )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         payload = response.json()
@@ -471,7 +479,11 @@ class ProductionPilotAPITests(APITestCase):
         with override_settings(
             **production_pilot_settings(self.pilot.pk, PLAID_PRODUCTION_ENABLED=False)
         ):
-            response = self.client.get(reverse("plaid-configuration"))
+            response = self.client.get(
+                reverse("plaid-configuration"),
+                HTTP_HOST="pilot.mohr.example",
+                secure=True,
+            )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(
@@ -503,7 +515,11 @@ class ProductionPilotAPITests(APITestCase):
             issue_exchange_handle(
                 self.pilot, timezone.now() + timedelta(hours=1), ENV_PRODUCTION
             )
-            config = self.client.get(reverse("plaid-configuration"))
+            config = self.client.get(
+                reverse("plaid-configuration"),
+                HTTP_HOST="pilot.mohr.example",
+                secure=True,
+            )
             response = self.client.post(
                 reverse("plaid-link-token"), HTTP_HOST="pilot.mohr.example", secure=True
             )

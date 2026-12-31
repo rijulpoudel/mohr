@@ -207,6 +207,42 @@ class LinkContinuationTests(APITestCase):
         self.assertFalse(PlaidExchangeHandle.objects.exists())
         self.assertEqual(type(conn).objects.values().get(), before)
 
+    @override_settings(
+        PLAID_ENV="sandbox",
+        PLAID_REDIRECT_URI="http://localhost:5173/connections",
+        ALLOWED_HOSTS=["localhost", "127.0.0.1"],
+    )
+    def test_sandbox_matching_origin_is_required_before_offering_or_minting_link(self):
+        conn = make_connection(self.owner, item_id="sandbox-origin")
+        with patch(
+            "plaid_integration.views.decrypt_connection_access_token"
+        ) as decrypt:
+            for host, secure in (
+                ("127.0.0.1:5173", False),
+                ("localhost:8000", False),
+                ("localhost:5173", True),
+            ):
+                headers = {"HTTP_HOST": host, "secure": secure}
+                with self.subTest(host=host, secure=secure):
+                    config = self.client.get("/api/plaid/configuration/", **headers)
+                    self.assertFalse(config.json()["can_connect"])
+                    for path in ("link-token", f"connections/{conn.pk}/link-token"):
+                        self.assertEqual(self.post(path, **headers).status_code, 503)
+            decrypt.assert_not_called()
+        self.gateway.assert_not_called()
+        self.assertFalse(PlaidExchangeHandle.objects.exists())
+        config = self.client.get(
+            "/api/plaid/configuration/", HTTP_HOST="localhost:5173"
+        )
+        self.assertTrue(config.json()["can_connect"])
+
+    def test_configuration_does_not_offer_production_link_from_another_origin(self):
+        response = self.client.get(
+            "/api/plaid/configuration/", HTTP_HOST="testserver", secure=True
+        )
+        self.assertFalse(response.json()["can_connect"])
+        self.assertIsNone(response.json()["item_limit"])
+
     def test_resume_and_cancel_require_the_original_session_user_environment_and_origin(
         self,
     ):
