@@ -15,6 +15,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -877,6 +878,46 @@ describe('cash flow money-out composition', () => {
 })
 
 describe('cash flow month selection', () => {
+  it.each([
+    ['America/Chicago', '2026-12', 'December 2026', '150.00'],
+    ['Asia/Kathmandu', '2027-01', 'January 2027', '5.00'],
+  ])(
+    'opens the reporting month in %s at the year boundary',
+    async (timeZone, month, label, expenses) => {
+      vi.setSystemTime(new Date('2027-01-01T02:00:00Z'))
+      const options = Intl.DateTimeFormat().resolvedOptions()
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+        .mockReturnValue({ ...options, timeZone })
+      const flow = cashFlowFixture({
+        month,
+        expenses,
+        income: '0.00',
+        net: `-${expenses}`,
+        transaction_count: 1,
+        income_categories: [],
+        expense_categories: [
+          categoryFixture({
+            category_name: 'Food',
+            amount: expenses,
+            transaction_count: 1,
+          }),
+        ],
+      })
+      const mock = installFetchMock(
+        authenticatedHandler(cashFlowForMonth({ [month]: flow })),
+      )
+      renderApp('/cash-flow')
+
+      expect(await screen.findByText('Money out', {
+        selector: '.cash-flow-metrics-grid dt',
+      })).toBeInTheDocument()
+      expect(metricValue('Money out')).toContain(`$${expenses}`)
+      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(screen.getByLabelText('Month')).toHaveValue(month)
+      expect(calls(mock, `/api/cash-flow/summary/?month=${month}`)).toHaveLength(1)
+    },
+  )
+
   it('refetches when the month changes and updates the heading', async () => {
     const mock = installFetchMock(
       authenticatedHandler(

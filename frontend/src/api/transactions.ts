@@ -1,3 +1,4 @@
+import { reportingTimeZone } from '../format/reporting'
 import { getCsrfToken } from './auth'
 import { apiFetch, decodeNoContent } from './client'
 import { ApiError } from './types'
@@ -328,7 +329,11 @@ export async function createTransaction(
   })
   return apiFetch(
     '/api/transactions/',
-    { method: 'POST', headers: { 'X-CSRFToken': token }, body },
+    {
+      method: 'POST',
+      headers: { 'X-CSRFToken': token, 'X-Mohr-Time-Zone': reportingTimeZone() },
+      body,
+    },
     parseTransactionWithStatus(201),
   )
 }
@@ -353,7 +358,7 @@ export async function updateTransaction(
     `/api/transactions/${transactionId}/`,
     {
       method: 'PATCH',
-      headers: { 'X-CSRFToken': token },
+      headers: { 'X-CSRFToken': token, 'X-Mohr-Time-Zone': reportingTimeZone() },
       body: JSON.stringify(body),
     },
     parseUpdatedTransaction(transactionId),

@@ -9,6 +9,7 @@ import { ApiError, userMessage } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { BankSyncNotice } from '../components/BankSyncNotice'
 import { formatMonthLabel } from '../format/month'
+import { reportingMonth } from '../format/reporting'
 import {
   clampedPercent,
   decimalToCents,
@@ -23,11 +24,6 @@ type SummaryState =
   | { status: 'idle' }
   | { status: 'ready'; summary: CashFlowSummary }
   | { status: 'error'; message: string }
-
-function currentLocalMonth(): string {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-}
 
 function netValueClassName(net: string): string | undefined {
   const cents = decimalToCents(net)
@@ -365,7 +361,7 @@ function CashFlowSummaryPanel({ summary }: { summary: CashFlowSummary }) {
 
 export function CashFlowScreen() {
   const { clearSession } = useAuth()
-  const [month, setMonth] = useState(currentLocalMonth)
+  const [month, setMonth] = useState(() => reportingMonth())
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<SummaryState>({ status: 'loading' })
 

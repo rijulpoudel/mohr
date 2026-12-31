@@ -2001,11 +2001,11 @@ async function fillValidCreateForm(
 
 describe('transaction creation form', () => {
   it('renders the ledger history before an accessible Add transaction form with local-date default', async () => {
-    const yearSpy = vi
-      .spyOn(Date.prototype, 'getFullYear')
-      .mockReturnValue(2026)
-    const monthSpy = vi.spyOn(Date.prototype, 'getMonth').mockReturnValue(0)
-    const dateSpy = vi.spyOn(Date.prototype, 'getDate').mockReturnValue(5)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-06T02:00:00Z'))
+    const options = Intl.DateTimeFormat().resolvedOptions()
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ ...options, timeZone: 'America/Chicago' })
     try {
       installFetchMock(authenticatedCreateHandler())
       renderApp('/transactions')
@@ -2054,13 +2054,9 @@ describe('transaction creation form', () => {
       expect(
         screen.getByRole('button', { name: 'Create transaction' }),
       ).toBeInTheDocument()
-      expect(yearSpy).toHaveBeenCalled()
-      expect(monthSpy).toHaveBeenCalled()
-      expect(dateSpy).toHaveBeenCalled()
     } finally {
-      yearSpy.mockRestore()
-      monthSpy.mockRestore()
-      dateSpy.mockRestore()
+      zone.mockRestore()
+      vi.useRealTimers()
     }
   })
 

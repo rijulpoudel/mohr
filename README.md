@@ -298,6 +298,22 @@ Every endpoint requires an authenticated session, and unauthenticated requests r
 
 ## Dashboard Summary API
 
+The browser reads its device’s IANA time zone (for example, `America/Chicago`)
+and falls back to UTC if the browser cannot supply a valid zone. It sends
+`X-Mohr-Time-Zone` on dashboard requests and manual transaction creates and
+edits. Django reads the server clock in that zone. A missing header means UTC.
+A blank or unknown zone returns HTTP 400 under `time_zone`. The server never
+stores this setting or changes a transaction’s calendar date.
+
+The dashboard response includes `X-Mohr-Reporting-Month` in `YYYY-MM` format. This
+identifies the exact period behind the numbers even when a response arrives
+after local midnight. The JSON fields remain unchanged.
+
+Cash Flow opens on the device’s current month in the same zone. Budgets opens
+with all months visible. **This month** selects the current month and pre-fills
+the new budget form. A manually entered month takes precedence. Changing the
+filter never shifts a transaction or budget into a different month.
+
 The dashboard summary route is `GET /api/dashboard/summary/`. Every request must come from an authenticated session, and all values are calculated live from the authenticated user's own records; another user's data never affects the response.
 
 The response uses exactly this shape:
@@ -317,7 +333,7 @@ The response uses exactly this shape:
 | --- | --- | --- | --- |
 | `GET` | `/api/dashboard/summary/` | Read the authenticated user's dashboard summary | `200` with the summary object |
 
-`total_balance` is the sum of current balances across the authenticated user's active accounts only. Each account balance is its opening balance plus owned income minus owned expense across all dates; archived accounts contribute nothing. `current_month_income` and `current_month_expenses` are the user's income and expense transaction sums from the first day of the current month up to, but excluding, the first day of the next month, using Django's active timezone (currently UTC). History linked to archived accounts and categories still counts.
+`total_balance` is the sum of current balances across the authenticated user's active accounts only. Each balance uses posted account activity only. Manual plans and archived accounts contribute nothing to this total. `current_month_income` and `current_month_expenses` are the user's income and expense transaction sums from the first day of the current month up to, but excluding, the first day of the next month, using the request’s reporting time zone. History linked to archived accounts and categories still counts.
 
 `total_budgeted` is the sum of the user's budget amounts for the current month, including budgets whose categories were later archived. `remaining_budget` is the sum of each current-month budget's live remaining amount, following the same formula as the budgets API: budgeted minus owned expense transactions in the same category and calendar year and month. Overspending makes it negative.
 

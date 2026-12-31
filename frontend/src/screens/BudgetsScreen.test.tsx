@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetBudgetsRequest } from '../api/budgets'
 import { resetCategoriesRequest } from '../api/categories'
 import {
@@ -592,6 +592,74 @@ describe('budgets list', () => {
 })
 
 describe('budget month filter', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('selects the local reporting month and preserves a manual draft month', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2027-01-01T02:00:00Z'))
+    const options = Intl.DateTimeFormat().resolvedOptions()
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ ...options, timeZone: 'America/Chicago' })
+    installFetchMock(
+      authenticatedBudgetsHandler(() =>
+        jsonResponse([
+          budgetFixture({
+            id: 2,
+            month: '2027-01-01',
+            budgeted: '200.00',
+            spent: '5.00',
+            remaining: '195.00',
+          }),
+          budgetFixture({
+            id: 1,
+            month: '2026-12-01',
+            budgeted: '200.00',
+            spent: '150.00',
+            remaining: '50.00',
+          }),
+        ]),
+      ),
+    )
+    renderApp('/budgets')
+
+    expect(await screen.findAllByRole('listitem')).toHaveLength(2)
+    const filter = screen.getByLabelText('Budget month')
+    const draft = screen.getByLabelText('Month')
+    fireEvent.click(screen.getByRole('button', { name: 'This month' }))
+    expect(filter).toHaveValue('2026-12')
+    expect(draft).toHaveValue('2026-12')
+    const december = within(screen.getByRole('listitem'))
+    expect(december.getByText('December 2026')).toBeInTheDocument()
+    expect(december.getByText('$150.00')).toBeInTheDocument()
+    expect(december.getByText('$50.00')).toBeInTheDocument()
+
+    fireEvent.change(draft, { target: { value: '2026-11' } })
+    fireEvent.change(filter, { target: { value: '2027-01' } })
+    const january = within(screen.getByRole('listitem'))
+    expect(january.getByText('January 2027')).toBeInTheDocument()
+    expect(january.getByText('$5.00')).toBeInTheDocument()
+    expect(january.getByText('$195.00')).toBeInTheDocument()
+    expect(draft).toHaveValue('2026-11')
+  })
+
+  it('removes the missing month error when a filter fills an untouched draft', async () => {
+    installFetchMock(authenticatedBudgetsHandler(() => jsonResponse([])))
+    renderApp('/budgets')
+    await screen.findByText(/no budgets exist yet/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }))
+    const draft = screen.getByLabelText('Month')
+    expect(draft).toHaveAttribute('aria-invalid', 'true')
+
+    fireEvent.change(screen.getByLabelText('Budget month'), {
+      target: { value: '2027-02' },
+    })
+    expect(draft).toHaveValue('2027-02')
+    expect(draft).toHaveAttribute('aria-invalid', 'false')
+  })
+
   it('filters loaded budgets by exact month, shows a friendly empty state, and restores all months on clear with no requests', async () => {
     const mock = installFetchMock(
       authenticatedBudgetsHandler(() => jsonResponse(serverOrderedBudgets()), {

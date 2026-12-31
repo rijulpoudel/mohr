@@ -24,6 +24,7 @@ import {
 import { decimalToCents, formatMoney, formatSignedMoney } from '../format/money'
 import { formatMonthLabel } from '../format/month'
 import { transactionsToCsv } from '../format/transactionsCsv'
+import { reportingDate as getLocalToday } from '../format/reporting'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const EXPORT_FAILURE_MESSAGE = 'Could not prepare the CSV download.'
@@ -173,14 +174,6 @@ function hasActiveFilters(draft: FilterDraft): boolean {
     draft.start !== '' ||
     draft.end !== ''
   )
-}
-
-function getLocalToday(): string {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
 }
 
 function isValidCreateAmount(value: string): boolean {
