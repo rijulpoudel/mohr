@@ -6865,7 +6865,7 @@ describe('transactions result summary', () => {
     await screen.findByText('Monthly paycheck')
     expect(
       screen.getByText(
-        'Settled account movement in this view, including transfers. Pending/importing rows and accounts are omitted. Marked transfers are excluded from Dashboard, Cash Flow, and budgets.',
+        'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Transfers are excluded from Dashboard, Cash Flow, and budgets.',
       ),
     ).toBeInTheDocument()
   })

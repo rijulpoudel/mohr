@@ -1180,6 +1180,7 @@ a {
   color: var(--color-error);
 }
 
+.transactions-list .transaction-mark-planned,
 .transactions-list .transaction-mark-transfer {
   background: var(--color-surface-muted);
   color: var(--color-muted);
@@ -1210,6 +1211,7 @@ a {
   color: var(--color-error);
 }
 
+.transactions-list .transaction-type-planned,
 .transactions-list .transaction-type-transfer {
   color: var(--color-muted);
   font-weight: 600;
@@ -1230,6 +1232,7 @@ a {
   color: var(--color-error);
 }
 
+.transactions-list .transaction-amount-planned,
 .transactions-list .transaction-amount-transfer {
   color: var(--color-muted);
 }
@@ -1298,9 +1301,32 @@ a {
   color: var(--color-accent);
 }
 
+.transactions-badge-planned,
 .transactions-badge-importing {
   background: var(--color-primary-container);
   color: var(--color-accent);
+}
+
+.plan-posting {
+  padding: 0 var(--space-3) var(--space-3);
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-md);
+}
+
+.plan-posting label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.plan-posting input {
+  margin: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--color-accent);
 }
 
 .transactions-status {
