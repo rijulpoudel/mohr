@@ -72,6 +72,7 @@ from plaid_integration.models import (
     PlaidConnectionStatus,
     PlaidEnvironment,
     PlaidExchangeHandle,
+    PlaidExchangeRecovery,
     PlaidItemRemovalRequest,
     PlaidLinkContinuation,
     PlaidWebhookEvent,
@@ -216,6 +217,8 @@ def environment_data_consistent(environment):
         return False
     if PlaidExchangeHandle.objects.exclude(environment=environment).exists():
         return False
+    if environment != ENV_PRODUCTION and PlaidExchangeRecovery.objects.exists():
+        return False
     return True
 
 
@@ -234,7 +237,10 @@ def production_pilot_link_allowed(user):
         return False
     if user.pk != settings.PLAID_PILOT_USER_ID:
         return False
-    if not environment_data_consistent(ENV_PRODUCTION):
+    if (
+        not environment_data_consistent(ENV_PRODUCTION)
+        or PlaidExchangeRecovery.objects.exists()
+    ):
         return False
     persisted = PlaidConnection.objects.filter(environment=ENV_PRODUCTION).count()
     return persisted < settings.PLAID_PILOT_ITEM_LIMIT
@@ -254,7 +260,10 @@ def production_exchange_allowed(user_id):
         return False
     if user_id != settings.PLAID_PILOT_USER_ID:
         return False
-    return environment_data_consistent(ENV_PRODUCTION)
+    return (
+        environment_data_consistent(ENV_PRODUCTION)
+        and not PlaidExchangeRecovery.objects.exists()
+    )
 
 
 def has_open_exchange_handle(user, environment):
@@ -387,7 +396,7 @@ def _heal_institution_name(institution_name):
     return stripped
 
 
-def _lock_production_owner_or_refuse(user):
+def lock_production_owner_or_refuse(user):
     """Lock the owner row and refuse an unsafe or unauthorized Production persist.
 
     Runs inside the caller's ``transaction.atomic()`` before any connection
@@ -412,6 +421,7 @@ def _lock_production_owner_or_refuse(user):
         raise PlaidPilotRefused()
     if not environment_data_consistent(ENV_PRODUCTION):
         raise PlaidPilotRefused()
+    return owner
 
 
 def persist_exchange_connection(
@@ -451,7 +461,7 @@ def persist_exchange_connection(
     try:
         with transaction.atomic():
             if environment == ENV_PRODUCTION:
-                _lock_production_owner_or_refuse(user)
+                lock_production_owner_or_refuse(user)
             try:
                 existing = PlaidConnection.objects.select_for_update().get(
                     item_id=item_id

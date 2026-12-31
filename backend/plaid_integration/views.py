@@ -48,6 +48,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 
+from plaid_integration.exchange_recovery import exchange_for_pilot
 from plaid_integration.gateway import (
     PLAID_UNAVAILABLE_DETAIL,
     PlaidExchangeInvalidError,
@@ -650,59 +651,38 @@ def exchange(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    if not claim_exchange_handle(
-        request.user,
-        serializer.validated_data["exchange_handle"],
-        environment,
+    handle = serializer.validated_data["exchange_handle"]
+    public_token = serializer.validated_data["public_token"]
+    try:
+        if environment == ENV_PRODUCTION:
+            result = exchange_for_pilot(request.user, handle, public_token, gateway)
+        else:
+            if not claim_exchange_handle(request.user, handle, environment):
+                raise PlaidExchangeInvalidError()
+            exchanged = gateway.exchange_public_token(public_token)
+            item = gateway.get_item(exchanged.access_token)
+            token_package, key_id = settings.PLAID_TOKEN_RING.encrypt(
+                exchanged.access_token.encode("utf-8")
+            )
+            result = persist_exchange_connection(
+                request.user,
+                exchanged.item_id,
+                item.institution_name,
+                token_package,
+                key_id,
+                environment,
+            )
+    except (PlaidExchangeInvalidError, PlaidExchangeDuplicateItem):
+        return Response(
+            {"detail": EXCHANGE_INVALID_DETAIL},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    except (
+        PlaidGatewayError,
+        PlaidPilotRefused,
+        PlaidEnvironmentMismatch,
+        PlaidExchangeProviderDataError,
     ):
-        return Response(
-            {"detail": EXCHANGE_INVALID_DETAIL},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-    # From here the handle stays consumed: on provider error, timeout,
-    # invalid or replayed public token, item lookup failure, or local
-    # validation failure. Retry means restarting Link for a new handle and
-    # public token; a consumed handle is never reset.
-    try:
-        exchanged = gateway.exchange_public_token(
-            serializer.validated_data["public_token"]
-        )
-        item = gateway.get_item(exchanged.access_token)
-    except PlaidExchangeInvalidError:
-        return Response(
-            {"detail": EXCHANGE_INVALID_DETAIL},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    except PlaidGatewayError:
-        return Response(
-            {"detail": PLAID_UNAVAILABLE_DETAIL},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-        )
-
-    token_package, key_id = settings.PLAID_TOKEN_RING.encrypt(
-        exchanged.access_token.encode("utf-8")
-    )
-    try:
-        result = persist_exchange_connection(
-            request.user,
-            exchanged.item_id,
-            item.institution_name,
-            token_package,
-            key_id,
-            environment,
-        )
-    except PlaidExchangeDuplicateItem:
-        return Response(
-            {"detail": EXCHANGE_INVALID_DETAIL},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    except (PlaidPilotRefused, PlaidEnvironmentMismatch):
-        return Response(
-            {"detail": PLAID_UNAVAILABLE_DETAIL},
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-        )
-    except PlaidExchangeProviderDataError:
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
