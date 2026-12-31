@@ -48,6 +48,7 @@ describe('refund classification', () => {
     ['unsafe integer', { refund_category: 9007199254740992 }],
     ['expense', { refund_category: 3, transaction_type: 'expense' }],
     ['transfer', { refund_category: 3, is_transfer: true }],
+    ['planned', { refund_category: 3, is_planned: true }],
   ])('rejects a bad refund field in both lists (%s)', async (_, changes) => {
     const row = { ...inflow, ...changes }
     installFetchMock(() => jsonResponse([row]))

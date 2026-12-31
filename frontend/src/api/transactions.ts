@@ -198,7 +198,10 @@ function parseTransaction(value: unknown): Transaction | null {
   if (typeof is_transfer !== 'boolean') return null
   if (
     refund_category !== null &&
-    (!isPositiveInteger(refund_category) || transaction_type !== 'income' || is_transfer)
+    (!isPositiveInteger(refund_category) ||
+      transaction_type !== 'income' ||
+      is_transfer ||
+      is_planned)
   ) {
     return null
   }
