@@ -106,7 +106,7 @@ describe('planned transactions', () => {
     await user.selectOptions(await screen.findByLabelText('New transaction type'), 'income')
     await user.selectOptions(screen.getByLabelText('New transaction account'), '1')
     await user.selectOptions(screen.getByLabelText('New transaction category'), '1')
-    await user.type(screen.getByLabelText('Amount'), '850.00')
+    await user.type(screen.getByLabelText('Amount'), '850.0')
     await user.type(screen.getByLabelText('Note'), payday.note)
     const date = screen.getByLabelText('Date')
     changeDate(date, payday.date)
@@ -121,7 +121,9 @@ describe('planned transactions', () => {
     expect(screen.getByText(/plans stay out of totals/i)).toBeVisible()
     expectUnpostedTotals()
     const [request] = calls(mock, '/api/transactions/', 'POST')
-    expect(JSON.parse(String(request[1]?.body))).not.toHaveProperty('is_planned')
+    const body = JSON.parse(String(request[1]?.body))
+    expect(body.amount).toBe('850.00')
+    expect(body).not.toHaveProperty('is_planned')
   })
 
   it('keeps a corrected plan unposted when the user changes the date again', async () => {
