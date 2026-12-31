@@ -1,0 +1,203 @@
+.rail {
+  --rail-padding: min(3.75vw, clamp(.75rem, 1.15vw, 1.125rem));
+  --item-padding: min(.75rem, 3.75vw);
+}
+
+.rail :global(.site-header-inner) {
+  padding-inline: min(1.125rem, 5vw);
+  gap: .375rem;
+}
+
+.rail :global(.brand) {
+  font-size: min(1.625rem, 8vw);
+  letter-spacing: -.05em;
+}
+
+.rail :global(.mohr-mark) {
+  width: min(2rem, 9vw);
+  height: auto;
+}
+
+.menu {
+  display: inline-flex;
+  gap: .5rem;
+  align-items: center;
+  justify-content: center;
+  padding: .375rem .625rem;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin-inline-end: max(-.625rem, -2vw);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.menu:is(:hover, [aria-expanded='true']) {
+  background: var(--color-wash, var(--color-surface-muted));
+}
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  border: 0;
+  padding: 0;
+  background: var(--color-scrim);
+  cursor: pointer;
+}
+
+.nav {
+  position: fixed;
+  z-index: 4;
+  inset-block: var(--shell-header-height) 0;
+  inset-inline-end: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  width: min(18rem, calc(100% - 44px));
+  padding: 1.25rem var(--rail-padding) max(1rem, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-surface);
+  border-inline-start: 1px solid var(--color-hairline, var(--color-border));
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 160ms ease-out, visibility 160ms;
+}
+
+.nav:global(.is-open) {
+  transform: none;
+  visibility: visible;
+  transition: transform 160ms ease-out;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: .125rem;
+}
+
+.heading {
+  padding: 0 var(--item-padding) .3125rem;
+  color: var(--color-muted);
+  font-size: .75rem;
+  line-height: 1.4;
+  font-weight: 580;
+}
+
+.group :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: var(--item-padding);
+  min-height: 2.75rem;
+  padding: .5rem var(--item-padding);
+  border-radius: var(--radius-md);
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  color: var(--color-text);
+  font-size: .9375rem;
+  font-weight: 525;
+  line-height: 1.35;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.group svg {
+  color: var(--color-muted);
+  flex: none;
+  width: min(1.1875rem, 8vw);
+  height: auto;
+}
+
+.utilities {
+  margin-block-start: auto;
+  border-block-start: 1px solid var(--color-hairline, var(--color-border));
+  padding-block-start: .75rem;
+}
+
+.utilities :is(a, button) {
+  font-size: .875rem;
+  color: var(--color-muted);
+}
+
+.group :is(a, button):is(:hover, :focus-visible) {
+  color: var(--color-text);
+  background: var(--color-wash, var(--color-surface-muted));
+}
+
+.group a[aria-current='page'] {
+  background: var(--color-nav-active);
+  color: var(--color-accent);
+  font-weight: 675;
+}
+
+.group a[aria-current='page'] svg {
+  color: currentColor;
+  stroke-width: 2;
+}
+
+@media (forced-colors: active) {
+  .group a[aria-current='page'] {
+    text-decoration: underline;
+  }
+}
+
+@media (min-width: 48rem) {
+  .menu,
+  .scrim {
+    display: none;
+  }
+
+  .rail :global(.site-header-inner) {
+    padding-inline: calc(var(--rail-padding) + var(--item-padding));
+  }
+
+  .nav {
+    position: sticky;
+    inset-block-end: auto;
+    inset-inline-end: auto;
+    width: 100%;
+    height: calc(100dvh - var(--shell-header-height));
+    padding-block-start: 1rem;
+    border: none;
+    transform: none;
+    visibility: visible;
+    transition: none;
+  }
+}
+
+@media (max-height: 41rem) {
+  .nav {
+    gap: .75rem;
+    padding-block: .625rem max(.625rem, env(safe-area-inset-bottom));
+  }
+
+  .utilities {
+    padding-block-start: .375rem;
+  }
+}
+
+@media (max-height: 36rem) {
+  .nav {
+    gap: .5rem;
+    padding-block: .5rem max(.5rem, env(safe-area-inset-bottom));
+  }
+
+  .group { gap: 0; }
+  .heading { padding-block-end: .125rem; }
+  .utilities { padding-block-start: .25rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The first link must be visible as soon as the drawer takes focus. */
+  .rail .nav,
+  .nav * {
+    transition-property: none;
+  }
+}

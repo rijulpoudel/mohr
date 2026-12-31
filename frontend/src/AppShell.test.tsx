@@ -101,6 +101,13 @@ describe('application shell navigation', () => {
       'Dashboard', 'Transactions', 'Budgets', 'Cash Flow',
       'Accounts', 'Categories', 'Connections', 'Download data',
     ])
+    const overview = within(nav).getByRole('group', { name: 'Overview' })
+    const manage = within(nav).getByRole('group', { name: 'Manage' })
+    const utilities = within(nav).getByRole('group', { name: 'Preferences and data' })
+    expect(within(overview).getAllByRole('link')).toHaveLength(4)
+    expect(within(manage).getAllByRole('link')).toHaveLength(3)
+    expect(within(utilities).getByRole('button', { name: /theme/ })).toBeInTheDocument()
+    expect(within(utilities).getByRole('link', { name: 'Download data' })).toBeInTheDocument()
   })
 
   it('renders the seven authenticated routes with current-page state', async () => {

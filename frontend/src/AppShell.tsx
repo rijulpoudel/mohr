@@ -1,96 +1,99 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { MohrMark } from './components/MohrMark'
 import { ThemeToggle } from './components/ThemeToggle'
 import landingStyles from './screens/LandingScreen.module.css'
+import styles from './AppShell.module.css'
 
-const DOWNLOAD_ICON = (
-  <>
-    <path d="M12 3v12" />
-    <path d="m7 10 5 5 5-5" />
-    <path d="M5 21h14" />
-  </>
-)
-
-const NAV_ITEMS = [
+const NAV_GROUPS = [
   {
-    to: '/',
-    label: 'Dashboard',
-    section: 'Overview',
-    end: true,
-    icon: (
-      <>
-        <rect x="3" y="3" width="8" height="8" rx="1.5" />
-        <rect x="13" y="3" width="8" height="8" rx="1.5" />
-        <rect x="3" y="13" width="8" height="8" rx="1.5" />
-        <rect x="13" y="13" width="8" height="8" rx="1.5" />
-      </>
-    ),
+    label: 'Overview',
+    links: [
+      {
+        to: '/',
+        label: 'Dashboard',
+        icon: (
+          <>
+            <rect x="3" y="3" width="7.5" height="7.5" rx="1.75" />
+            <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.75" />
+            <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.75" />
+            <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.75" />
+          </>
+        ),
+      },
+      {
+        to: '/transactions',
+        label: 'Transactions',
+        icon: <path d="M3 7h17l-4-4M21 17H4l4 4" />,
+      },
+      {
+        to: '/budgets',
+        label: 'Budgets',
+        icon: <path d="M10 3a9 9 0 1 0 11 11H10ZM14 2.5a9 9 0 0 1 7.5 7.5H14Z" />,
+      },
+      {
+        to: '/cash-flow',
+        label: 'Cash Flow',
+        icon: <path d="m2.5 17 7-7 4.5 4.5L21 7m-6 0h6v6" />,
+      },
+    ],
   },
   {
-    to: '/transactions',
-    label: 'Transactions',
-    icon: (
-      <>
-        <path d="M4 7h13l-3-3" />
-        <path d="M20 17H7l3 3" />
-      </>
-    ),
-  },
-  {
-    to: '/budgets',
-    label: 'Budgets',
-    icon: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 3v9h9" />
-      </>
-    ),
-  },
-  {
-    to: '/cash-flow',
-    label: 'Cash Flow',
-    icon: (
-      <>
-        <path d="M3 3v18h18" />
-        <path d="m7 14 4-4 3 3 5-6" />
-      </>
-    ),
-  },
-  {
-    to: '/accounts',
-    label: 'Accounts',
-    section: 'Manage',
-    icon: (
-      <>
-        <rect x="3" y="6" width="18" height="13" rx="2" />
-        <path d="M3 10h18" />
-        <path d="M7 15h4" />
-      </>
-    ),
-  },
-  {
-    to: '/categories',
-    label: 'Categories',
-    icon: (
-      <>
-        <path d="M3 3h8l10 10-8 8L3 11V3Z" />
-        <circle cx="7.5" cy="7.5" r="1.5" />
-      </>
-    ),
-  },
-  {
-    to: '/connections',
-    label: 'Connections',
-    icon: (
-      <>
-        <path d="M10.5 13.5a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 0 0-5.7-5.7l-1.1 1.1" />
-        <path d="M13.5 10.5a4 4 0 0 0-5.7 0l-2.3 2.3a4 4 0 0 0 5.7 5.7l1.1-1.1" />
-      </>
-    ),
+    label: 'Manage',
+    links: [
+      {
+        to: '/accounts',
+        label: 'Accounts',
+        icon: (
+          <>
+            <rect x="2" y="5" width="20" height="14" rx="3" />
+            <path d="M2 10h20M6 15h4" />
+          </>
+        ),
+      },
+      {
+        to: '/categories',
+        label: 'Categories',
+        icon: (
+          <>
+            <path d="M3 5a2 2 0 0 1 2-2h6.5l9 9a2 2 0 0 1 0 2.8l-5.7 5.7a2 2 0 0 1-2.8 0l-9-9Z" />
+            <circle cx="7.8" cy="7.8" r="1.4" />
+          </>
+        ),
+      },
+      {
+        to: '/connections',
+        label: 'Connections',
+        icon: (
+          <>
+            <path d="M10 13a5 5 0 0 0 7.5 0l3-3a4.6 4.6 0 0 0-6.5-6.5l-1.6 1.6" />
+            <path d="M14 11a5 5 0 0 0-7.5 0l-3 3a4.6 4.6 0 0 0 6.5 6.5l1.6-1.6" />
+          </>
+        ),
+      },
+    ],
   },
 ]
+
+function NavIcon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="20"
+      height="20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  )
+}
 
 const DESKTOP_MEDIA_QUERY = '(min-width: 48rem)'
 
@@ -208,7 +211,7 @@ export function AppShell() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <div className="site-rail">
+      <div className={authenticated ? `site-rail ${styles.rail}` : 'site-rail'}>
         <header className="site-header">
           <div className="site-header-inner">
             <h1 className="brand">
@@ -245,7 +248,8 @@ export function AppShell() {
               <button
                 ref={toggleRef}
                 type="button"
-                className="menu-toggle"
+                className={styles.menu}
+                aria-label={menuOpen ? 'Close menu' : 'Menu'}
                 aria-expanded={menuOpen}
                 aria-controls="primary-nav"
                 onClick={() => setMenuOpen((open) => !open)}
@@ -259,7 +263,7 @@ export function AppShell() {
                     strokeLinecap="round"
                   />
                 </svg>
-                {menuOpen ? 'Close menu' : 'Menu'}
+                {menuOpen ? 'Close' : 'Menu'}
               </button>
             )}
           </div>
@@ -267,7 +271,7 @@ export function AppShell() {
         {authenticated && menuOpen && (
           <button
             type="button"
-            className="scrim"
+            className={styles.scrim}
             aria-label="Close navigation"
             tabIndex={-1}
             onClick={() => setMenuOpen(false)}
@@ -278,58 +282,42 @@ export function AppShell() {
             id="primary-nav"
             ref={navRef}
             aria-label="Primary"
-            className={`site-nav${menuOpen ? ' is-open' : ''}`}
+            className={`${styles.nav}${menuOpen ? ' is-open' : ''}`}
           >
-            {NAV_ITEMS.map((item) => (
-              <Fragment key={item.to}>
-                {item.section && <span className="nav-section">{item.section}</span>}
-                <NavLink
-                  to={item.to}
-                  end={item.end}
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <svg
-                    className="nav-icon"
-                    viewBox="0 0 24 24"
-                    width="20"
-                    height="20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                    focusable="false"
-                  >
-                    {item.icon}
-                  </svg>
-                  <span>{item.label}</span>
-                </NavLink>
-              </Fragment>
-            ))}
-            <ThemeToggle labeled />
-            <a
-              className="site-nav-export"
-              href="/api/auth/export/"
-              onClick={() => setMenuOpen(false)}
-            >
-              <svg
-                className="nav-icon"
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                focusable="false"
+            {NAV_GROUPS.map(({ label, links }) => (
+              <div
+                key={label}
+                className={styles.group}
+                role="group"
+                aria-labelledby={`nav-${label}`}
               >
-                {DOWNLOAD_ICON}
-              </svg>
-              <span>Download data</span>
-            </a>
+                <span id={`nav-${label}`} className={styles.heading}>{label}</span>
+                {links.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.to === '/'}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    <NavIcon>{item.icon}</NavIcon>
+                    <span>{item.label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            ))}
+            <div
+              className={`${styles.group} ${styles.utilities}`}
+              role="group"
+              aria-label="Preferences and data"
+            >
+              <ThemeToggle labeled />
+              <a href="/api/auth/export/" onClick={() => setMenuOpen(false)}>
+                <NavIcon>
+                  <path d="M12 3v12m-5-5 5 5 5-5M3 15v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3" />
+                </NavIcon>
+                <span>Download data</span>
+              </a>
+            </div>
           </nav>
         )}
       </div>
