@@ -198,7 +198,7 @@ export function AppShell() {
         <header className="site-header">
           <div className="site-header-inner">
             <h1 className="brand">
-              <Link to="/">
+              <Link to="/" onClick={() => setMenuOpen(false)}>
                 <MohrMark size={32} />
                 <span>Mohr</span>
               </Link>
