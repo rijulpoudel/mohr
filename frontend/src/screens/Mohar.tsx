@@ -43,15 +43,11 @@ export function Mohar() {
           <span className={styles.origin} aria-hidden={!turned}>
             <MohrMark size={52} />
             <span className={styles.originTitle}>The mohar</span>
-            <span id="about-mohar" aria-live="polite">
-              {turned && (
-                <>
-                  Mohr takes its name from the mohar, a coin from Nepal.
-                  <span className={styles.syllable}>
-                    {' '}Eight petals frame <span lang="ne">मो</span>, the first syllable of its name.
-                  </span>
-                </>
-              )}
+            <span id="about-mohar">
+              Mohr takes its name from the mohar, a coin from Nepal.
+              <span className={styles.syllable}>
+                {' '}Eight petals frame <span lang="ne">मो</span>, the first syllable of its name.
+              </span>
             </span>
           </span>
         </span>
