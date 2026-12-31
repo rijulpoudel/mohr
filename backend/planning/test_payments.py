@@ -3,10 +3,18 @@ from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.test import skipUnlessDBFeature
+from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import Account
 from plaid_integration.models import PlaidAccountLink, PlaidConnection
+from plaid_integration.services import apply_sync_page
+from plaid_integration.tests_sync_page import (
+    SYNTHETIC_ACCOUNT_ID,
+    added_tx,
+    make_page,
+    modified_tx,
+)
 from planning.models import Bill, IgnoredPayment
 from planning.test_history import ChargeFixtures
 from transactions.models import Transaction
@@ -210,6 +218,71 @@ class PaymentTests(ChargeFixtures, APITestCase):
         self.account.is_archived = True
         self.account.save()
         self.assertEqual(self.snapshot()["payments"], [])
+
+    def test_older_plan_posted_early_after_scheduling_counts_once(self):
+        charge = self.add(note="Rent", is_planned=True)
+        bill = self.new_bill(name="Rent", start_date=self.due + timedelta(days=1))
+        url = f"/api/transactions/{charge.pk}/"
+        self.assertEqual(self.snapshot()["payments"], [])
+        posted = self.client.patch(url, {"is_planned": False}, format="json")
+        self.assertEqual(posted.status_code, 200)
+        self.assertNotIn("posted_at", posted.json())
+        self.assertEqual(
+            [row["bill"] for row in self.snapshot()["payments"]], [bill.pk]
+        )
+        charge.refresh_from_db()
+        first_post = charge.posted_at
+        self.assertGreater(first_post, bill.created_at)
+        self.client.patch(url, {"is_planned": False}, format="json")
+        charge.refresh_from_db()
+        self.assertEqual(charge.posted_at, first_post)
+
+    def test_editing_an_existing_debit_cannot_make_it_an_early_payment(self):
+        charge = self.add(note="Rent")
+        self.new_bill(name="Rent", start_date=self.due + timedelta(days=1))
+        response = self.client.patch(
+            f"/api/transactions/{charge.pk}/",
+            {"note": "RENT", "is_planned": False},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.snapshot()["payments"], [])
+
+    def test_earlier_hold_settled_in_place_after_scheduling_counts_once(self):
+        bank = PlaidConnection.objects.create(
+            user=self.owner, item_id="bank", institution_name="Bank"
+        )
+        PlaidAccountLink.objects.create(
+            user=self.owner,
+            account=self.account,
+            connection=bank,
+            plaid_account_id=SYNTHETIC_ACCOUNT_ID,
+            anchor_applied_at=timezone.now(),
+        )
+        fields = {"transaction_date": self.due, "amount": "19.95", "name": "Rent"}
+        page = make_page(
+            added=[added_tx(is_pending=True, **fields)], next_cursor="first"
+        )
+        self.assertEqual(apply_sync_page(bank, page, request_cursor=None).added, 1)
+        bill = self.new_bill(name="Rent", start_date=self.due + timedelta(days=1))
+        self.assertEqual(self.snapshot()["payments"], [])
+        page = make_page(modified=[modified_tx(**fields)], next_cursor="second")
+        self.assertEqual(
+            apply_sync_page(bank, page, request_cursor="first").modified, 1
+        )
+        self.assertEqual(
+            [row["bill"] for row in self.snapshot()["payments"]], [bill.pk]
+        )
+        posted = Transaction.objects.get(connection=bank)
+        self.assertGreater(posted.posted_at, bill.created_at)
+        first_post = posted.posted_at
+        fields["name"] = "RENT"
+        page = make_page(modified=[modified_tx(**fields)], next_cursor="third")
+        self.assertEqual(
+            apply_sync_page(bank, page, request_cursor="second").modified, 1
+        )
+        posted.refresh_from_db()
+        self.assertEqual(posted.posted_at, first_post)
 
     def test_linked_merchant_survives_renaming_without_matching_display_name(self):
         data = {**self.bill, "start_date": "2025-05-01"}

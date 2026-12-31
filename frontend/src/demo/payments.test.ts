@@ -146,6 +146,17 @@ it('computes dates from the original anchor across gaps and keeps payments newes
   expect((await snapshot()).payments).toMatchObject([{ transaction: march }])
 })
 
+it('distinguishes the posting of an older plan from a later edit to old evidence', async () => {
+  const note = 'River Rentals'
+  const earlier = await post({ note })
+  const planned = await post({ note, date: '2028-02-02' })
+  const saved = await add({ name: note, start_date: '2028-02-02' })
+  edit('transactions/' + earlier + '/', 'PATCH', { note: 'RIVER RENTALS' })
+  expect((await snapshot()).payments).toEqual([])
+  edit('transactions/' + planned + '/', 'PATCH', { is_planned: false, date: clock.today })
+  expect((await snapshot()).payments).toMatchObject([{ transaction: planned, bill: saved.id }])
+})
+
 it('rejects malformed, missing and stale corrections', async () => {
   const id = await post()
   const path = 'planning/bills/1/payments/' + id + '/'

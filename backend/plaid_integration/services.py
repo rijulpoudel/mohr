@@ -1247,6 +1247,8 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         "is_pending": tx.is_pending,
         "plaid_pending_transaction_id": tx.pending_transaction_id,
     }
+    if row.is_pending != tx.is_pending:
+        updates["posted_at"] = None if tx.is_pending else timezone.now()
     if row.refund_category_id and tx.transaction_type != TransactionType.INCOME:
         # Keep the owner's expense category even if it has since been archived.
         target = Category.objects.filter(

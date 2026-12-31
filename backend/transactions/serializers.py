@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from decimal import Decimal
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from accounts.models import Account
@@ -305,4 +306,7 @@ class TransactionSerializer(serializers.ModelSerializer):
             return instance
         if not instance.is_planned and validated_data == {"is_planned": False}:
             return instance
+        planned = validated_data.get("is_planned", instance.is_planned)
+        if planned != instance.is_planned:
+            instance.posted_at = None if planned else timezone.now()
         return super().update(instance, validated_data)

@@ -21,8 +21,8 @@ def _occurrence(bill, charge):
     posted = charge.date.toordinal()
     first = max(start.toordinal(), posted - WINDOW)
     last = min(date.max.toordinal(), posted + WINDOW)
-    if charge.created_at <= bill.created_at:
-        # A charge already present when the schedule was created is not
+    if (charge.posted_at or charge.created_at) <= bill.created_at:
+        # A charge already posted when the schedule was created is not
         # evidence of an early payment toward a new, upcoming bill.
         last = min(last, posted)
     for ordinal in range(first, last + 1):
@@ -68,7 +68,15 @@ def payment_matches(request, bills):
             date__gte=date.fromordinal(max(1, earliest - WINDOW)),
             amount__in={bill.amount for bill in active},
         )
-        .only("account_id", "amount", "date", "created_at", "provider_name", "note")
+        .only(
+            "account_id",
+            "amount",
+            "date",
+            "created_at",
+            "posted_at",
+            "provider_name",
+            "note",
+        )
         .order_by("-date", "-id")
     )
 

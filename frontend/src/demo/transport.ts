@@ -116,9 +116,12 @@ function write(path: string, method: string, body: RequestInit['body'], today: s
   const data = method === 'DELETE' ? {} : fields(body)
   const status = method === 'POST' ? 201 : 200
   if (resource === 'transactions') {
+    const wasPlanned = id !== null && ledger.transactions.find(row => row.id === id)?.is_planned
     const entry = writeTransaction(ledger, method, id, data, today)
     if (entry) {
-      if (method === 'POST') planning.chargeOrder.set(entry.id, ++planning.lastCharge)
+      if (method === 'POST' || (wasPlanned && !entry.is_planned)) {
+        planning.chargeOrder.set(entry.id, ++planning.lastCharge)
+      }
       return json(entry, status)
     }
     if (id !== null) {
