@@ -387,6 +387,35 @@ function reportingCategory(transaction: Transaction): number {
   return transaction.refund_category ?? transaction.category
 }
 
+// Normalize the offset but preserve Django's microseconds beyond JS Date precision.
+function creationKey(timestamp: string): string {
+  const seconds = new Date(timestamp).toISOString().slice(0, 19)
+  const fraction = timestamp.match(/\.(\d+)/)?.[1] ?? ''
+  return seconds + fraction.padEnd(6, '0')
+}
+
+function replaceTransaction(rows: Transaction[], updated: Transaction): Transaction[] {
+  const previous = rows.findIndex((row) => row.id === updated.id)
+  if (previous < 0) return rows
+  const next = rows.slice()
+  if (next[previous].date === updated.date) {
+    next[previous] = updated
+    return next
+  }
+
+  // Match Transaction.Meta.ordering (-date, -created_at, -id) while leaving
+  // every other row in server order. The list and CSV share this snapshot.
+  next.splice(previous, 1)
+  const created = creationKey(updated.created_at)
+  const position = next.findIndex((row) => {
+    if (row.date !== updated.date) return row.date < updated.date
+    const other = creationKey(row.created_at)
+    return other === created ? row.id < updated.id : other < created
+  })
+  next.splice(position < 0 ? next.length : position, 0, updated)
+  return next
+}
+
 function transactionMatchesFilters(
   transaction: Transaction,
   filters: TransactionFilters,
@@ -1985,9 +2014,7 @@ export function TransactionsScreen() {
       }
       return {
         status: 'ready',
-        transactions: current.transactions.map((item) =>
-          item.id === updated.id ? updated : item,
-        ),
+        transactions: replaceTransaction(current.transactions, updated),
       }
     })
     setEditingId(null)
