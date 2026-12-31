@@ -1,5 +1,6 @@
 import { decimalToCents } from '../format/money'
-import { addDays, datesThrough, dueDate, isCalendarDate } from './calendar'
+import { addDays, dueDate, isCalendarDate } from './calendar'
+import { unpaidDatesThrough } from './payments'
 import type { Bill, PlanningAccount, PlanningData, ReservedExpense, SpendPlan } from './types'
 
 export type Reservation = {
@@ -94,8 +95,10 @@ export function estimate(
   if (!account || issue) return unavailable(issue ?? 'Choose a checking account.')
   for (const bill of data.bills) {
     if (bill.paused || bill.account !== account.id) continue
-    const dates = datesThrough(bill, plan.payday, 401)
-    if (!dueDate(bill) || dates.length > 400 || bill.next_index + dates.length > 52000) {
+    const dates = unpaidDatesThrough(bill, plan.payday, data.payments, 401)
+    // The number of unpaid occurrences no longer tells us the last index.
+    const finalDate = dueDate(bill, 52000)
+    if (!dueDate(bill) || dates.length > 400 || (finalDate && finalDate <= plan.payday)) {
       return unavailable('Update the next due date for ' + bill.name + ' in Bills.')
     }
     for (const date of dates) {
