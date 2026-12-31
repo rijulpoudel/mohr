@@ -451,6 +451,11 @@ a {
   font-variant-numeric: lining-nums tabular-nums;
 }
 
+/* WebKit ignores min-height on a native popup menu. Keep the native picker. */
+.select {
+  height: 2.75rem;
+}
+
 .input::placeholder {
   color: var(--color-muted);
   opacity: 1;
