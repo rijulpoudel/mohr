@@ -4,7 +4,8 @@ import {
   CSRF_TOKEN, deferred, emptyResponse, installFetchMock, jsonResponse, requestLog, setCsrfCookie,
 } from '../test/testUtils'
 import {
-  createBill, deleteBill, deleteSpendPlan, fetchPlanning, saveSpendPlan, updateBill,
+  createBill, deleteBill, deleteSpendPlan, fetchChargeHistory, fetchPlanning,
+  saveSpendPlan, setDismissed, updateBill,
 } from './planning'
 
 const account: PlanningAccount = {
@@ -23,6 +24,58 @@ const expense: ReservedExpense = {
   id: 3, account: 7, amount: '10.00', date: '2028-02-27', note: '', status: 'pending',
 }
 const snapshot = { accounts: [account], bills: [bill], plan, expenses: [expense] }
+
+describe('recurring payment review', () => {
+  const charge = { id: 1, name: 'Bus pass', date: '2028-01-31', account: 7, amount: '29.99', review: null }
+
+  it('reads each charge once and links reviews to the source without resending the history', async () => {
+    setCsrfCookie()
+    const history = [charge, { ...charge, id: 2, review: 'tracked' }, { ...charge, id: 3, review: 'dismissed' }]
+    const mock = installFetchMock((path) => {
+      if (path === '/api/auth/csrf/') return jsonResponse({})
+      if (path === '/api/planning/history/') return jsonResponse(history)
+      if (path === '/api/planning/bills/') return jsonResponse(bill, 201)
+      return emptyResponse()
+    })
+    await expect(fetchChargeHistory()).resolves.toEqual(history)
+    await setDismissed(1, true)
+    await setDismissed(1, false)
+    await expect(createBill(bill, 1)).resolves.toEqual(bill)
+    expect(requestLog(mock)).toEqual([
+      'GET /api/planning/history/',
+      'GET /api/auth/csrf/', 'POST /api/planning/dismissals/1/',
+      'GET /api/auth/csrf/', 'DELETE /api/planning/dismissals/1/',
+      'GET /api/auth/csrf/', 'POST /api/planning/bills/',
+    ])
+    for (const [path, init] of mock.mock.calls) {
+      if (path === '/api/auth/csrf/') continue
+      const headers = new Headers(init?.headers)
+      expect(headers.get('X-Mohr-Time-Zone')).toBeTruthy()
+      if (init?.method !== 'GET') expect(headers.get('X-CSRFToken')).toBe(CSRF_TOKEN)
+      if (path === '/api/planning/bills/') {
+        expect(JSON.parse(String(init?.body))).toEqual({ ...input, source_transaction: 1 })
+      } else expect(init?.body).toBeUndefined()
+    }
+  })
+
+  it.each([
+    { rows: {} }, { rows: [charge, charge] }, { rows: [{ ...charge, review: 'approved' }] },
+    { rows: [{ ...charge, amount: '0.00' }] }, { rows: [{ ...charge, name: 1 }] },
+    { rows: [{ ...charge, date: '2027-02-29' }] }, { rows: [{ ...charge, account: -1 }] },
+  ])('rejects malformed suggestion history %#', async ({ rows }) => {
+    installFetchMock(() => jsonResponse(rows))
+    await expect(fetchChargeHistory()).rejects.toThrow('Unexpected server response.')
+  })
+
+  it('never turns a bad source ID into a manual schedule or an invalid path', async () => {
+    const mock = installFetchMock(() => emptyResponse())
+    for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(setDismissed(id, true)).rejects.toThrow('Invalid transaction id.')
+      await expect(createBill(input, id)).rejects.toThrow('Invalid transaction id.')
+    }
+    expect(mock).not.toHaveBeenCalled()
+  })
+})
 
 describe('planning snapshots', () => {
   it('loads an independent owner snapshot for each read, including accounts needing attention', async () => {

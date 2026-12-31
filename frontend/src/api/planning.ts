@@ -1,6 +1,8 @@
 import { isDecimalString } from '../format/money'
 import { isValidAccountOrCategoryName } from '../format/name'
+import { reportingTimeZone } from '../format/reporting'
 import { frequencyLabel, isCalendarDate } from '../planning/calendar'
+import type { Charge } from '../planning/detection'
 import type {
   Bill, BillInput, PlanningAccount, PlanningData, ReservedExpense, SpendPlan,
 } from '../planning/types'
@@ -90,6 +92,20 @@ export function fetchPlanning(signal?: AbortSignal): Promise<PlanningData> {
   return apiFetch('/api/planning/', { signal }, parsePlanning)
 }
 
+function isCharge(row: unknown): row is Charge {
+  return record(row, 6) && validId(row.id) && validId(row.account) && amount(row.amount) &&
+    isCalendarDate(row.date) && typeof row.name === 'string' &&
+    (row.review === null || row.review === 'tracked' || row.review === 'dismissed')
+}
+
+export function fetchChargeHistory(signal?: AbortSignal): Promise<Charge[]> {
+  const headers = { 'X-Mohr-Time-Zone': reportingTimeZone() }
+  return apiFetch('/api/planning/history/', { signal, headers }, (rows, status) => {
+    if (status !== 200 || !distinctRows(rows, isCharge)) malformed(status)
+    return rows
+  })
+}
+
 function billUrl(id: number): string {
   if (!validId(id)) throw new ApiError('Invalid bill id.', null, null, {})
   return billsUrl + id + '/'
@@ -97,11 +113,19 @@ function billUrl(id: number): string {
 
 async function mutation(method: string, body?: string): Promise<RequestInit> {
   const token = await getCsrfToken()
-  return { method, headers: { 'X-CSRFToken': token }, body }
+  return { method, headers: { 'X-CSRFToken': token, 'X-Mohr-Time-Zone': reportingTimeZone() }, body }
 }
 
-export async function createBill(input: BillInput): Promise<Bill> {
-  const options = await mutation('POST', JSON.stringify(input, billFields))
+export async function setDismissed(sourceId: number, dismissed: boolean): Promise<void> {
+  if (!validId(sourceId)) throw new ApiError('Invalid transaction id.', null, null, {})
+  const options = await mutation(dismissed ? 'POST' : 'DELETE')
+  await apiFetch('/api/planning/dismissals/' + sourceId + '/', options, decodeNoContent)
+}
+
+export async function createBill(input: BillInput, sourceId?: number): Promise<Bill> {
+  if (sourceId !== undefined && !validId(sourceId)) throw new ApiError('Invalid transaction id.', null, null, {})
+  const body = JSON.stringify({ ...input, source_transaction: sourceId }, [...billFields, 'source_transaction'])
+  const options = await mutation('POST', body)
   return apiFetch(billsUrl, options, (row, status) => {
     if (status !== 201 || !isBill(row)) malformed(status)
     return row
