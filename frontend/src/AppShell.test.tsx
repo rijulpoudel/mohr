@@ -433,6 +433,43 @@ describe('application shell navigation', () => {
   })
 })
 
+describe('route scroll position', () => {
+  function startScrolled() {
+    const scroll = vi.fn()
+    vi.stubGlobal('scrollTo', scroll)
+    vi.stubGlobal('scrollY', 640)
+    return scroll
+  }
+
+  it('opens the destination at the top after a drawer link and leaves Back to the browser', async () => {
+    const scroll = startScrolled()
+    installFetchMock(authenticatedHandler)
+    const user = userEvent.setup()
+    renderApp('/accounts')
+
+    await user.click(await screen.findByRole('button', { name: 'Menu' }))
+    expect(scroll).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('link', { name: 'Dashboard' }))
+    await screen.findByRole('heading', { name: 'Dashboard' })
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 0, behavior: 'instant' })
+
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Accounts' })
+    expect(scroll).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves the Add transaction fragment from Dashboard', async () => {
+    const scroll = startScrolled()
+    installFetchMock(authenticatedHandler)
+    const user = userEvent.setup()
+    renderApp('/')
+
+    await user.click(await screen.findByRole('link', { name: 'Add transaction' }))
+    expect(window.location.hash).toBe('#transaction-create-heading')
+    expect(scroll).not.toHaveBeenCalled()
+  })
+})
+
 describe('mobile drawer keyboard focus', () => {
   it('focuses the first nav link, contains Tab, and skips the scrim', async () => {
     installFetchMock(authenticatedHandler)

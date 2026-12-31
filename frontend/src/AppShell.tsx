@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { MohrMark } from './components/MohrMark'
 import landingStyles from './screens/LandingScreen.module.css'
@@ -95,7 +95,20 @@ const DESKTOP_MEDIA_QUERY = '(min-width: 48rem)'
 
 export function AppShell() {
   const { status } = useAuth()
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
+  const navigation = useNavigationType()
+  const lastPath = useRef(pathname)
+
+  useLayoutEffect(() => {
+    const changed = lastPath.current !== pathname
+    lastPath.current = pathname
+    // Let anchors and browser history own their scroll positions.
+    if (!changed || hash || navigation === 'POP') return
+    if (window.scrollX || window.scrollY) {
+      window.scrollTo({ left: 0, top: 0, behavior: 'instant' })
+    }
+  }, [pathname, hash, navigation])
+
   const authenticated = status === 'authenticated'
   // Marketing chrome belongs only on the signed-out landing; every private
   // route, auth form, and not-found screen keeps the standard shell.
