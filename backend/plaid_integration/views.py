@@ -709,7 +709,8 @@ def exchange(request):
 def plaid_configuration(request):
     """Read-only safe Plaid configuration for the authenticated browser.
 
-    Returns exactly ``{environment, can_connect, item_limit}`` with no
+    Returns the environment, Link eligibility, Item cap and optional
+    automatic sync indicator with no
     credentials, provider identifiers, user identifiers, or remaining-billing
     claims. ``environment`` is the configured sandbox/production name hint,
     ``can_connect`` is False for a non-pilot or otherwise ineligible user, and
@@ -743,13 +744,22 @@ def plaid_configuration(request):
         if environment == ENV_PRODUCTION and can_link_here
         else None
     )
-    return Response(
-        {
-            "environment": environment,
-            "can_connect": can_connect,
-            "item_limit": item_limit,
-        }
-    )
+    payload = {
+        "environment": environment,
+        "can_connect": can_connect,
+        "item_limit": item_limit,
+    }
+    if (
+        settings.PLAID_AUTO_SYNC_ENABLED
+        and can_link_here
+        and (
+            environment == ENV_SANDBOX
+            or request.user.pk == settings.PLAID_PILOT_USER_ID
+        )
+        and environment_data_consistent(environment)
+    ):
+        payload["auto_sync_enabled"] = True
+    return Response(payload)
 
 
 def _owned_connections(user):
@@ -957,7 +967,7 @@ def connection_sync(request, pk):
         pk=pk,
     )
     result = perform_sync(connection)
-    if result.blocked:
+    if result.blocked and not result.busy:
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,

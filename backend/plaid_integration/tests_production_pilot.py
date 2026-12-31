@@ -459,6 +459,24 @@ class ProductionPilotAPITests(APITestCase):
             {"environment": "production", "can_connect": True, "item_limit": 1},
         )
 
+    def test_configuration_sync_indicator_requires_owner_but_not_spare_capacity(self):
+        make_connection(self.pilot, item_id="pilot-item", environment=ENV_PRODUCTION)
+        with override_settings(
+            **production_pilot_settings(self.pilot.pk, PLAID_AUTO_SYNC_ENABLED=True)
+        ):
+            for user in (self.pilot, self.other):
+                self.client.force_login(user)
+                payload = self.client.get(
+                    reverse("plaid-configuration"),
+                    HTTP_HOST="pilot.mohr.example",
+                    secure=True,
+                ).json()
+                self.assertFalse(payload["can_connect"])
+                self.assertEqual(
+                    payload.get("auto_sync_enabled"),
+                    True if user == self.pilot else None,
+                )
+
     def test_configuration_nonpilot_cannot_connect(self):
         self.client.force_login(self.other)
         with override_settings(**production_pilot_settings(self.pilot.pk)):
