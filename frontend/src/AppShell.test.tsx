@@ -93,6 +93,16 @@ function installDesktopMediaQuery(initialMatches = false) {
 }
 
 describe('application shell navigation', () => {
+  it('puts the ledger beside the dashboard and keeps setup links together', async () => {
+    installFetchMock(authenticatedHandler)
+    renderApp('/accounts')
+    const nav = await screen.findByRole('navigation', { name: 'Primary' })
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Dashboard', 'Transactions', 'Budgets', 'Cash Flow',
+      'Accounts', 'Categories', 'Connections', 'Download data',
+    ])
+  })
+
   it('renders the seven authenticated routes with current-page state', async () => {
     installFetchMock(authenticatedHandler)
     renderApp('/accounts')

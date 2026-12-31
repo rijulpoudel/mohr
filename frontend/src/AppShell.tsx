@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { MohrMark } from './components/MohrMark'
@@ -16,6 +16,7 @@ const NAV_ITEMS = [
   {
     to: '/',
     label: 'Dashboard',
+    section: 'Overview',
     end: true,
     icon: (
       <>
@@ -23,47 +24,6 @@ const NAV_ITEMS = [
         <rect x="13" y="3" width="8" height="8" rx="1.5" />
         <rect x="3" y="13" width="8" height="8" rx="1.5" />
         <rect x="13" y="13" width="8" height="8" rx="1.5" />
-      </>
-    ),
-  },
-  {
-    to: '/cash-flow',
-    label: 'Cash Flow',
-    icon: (
-      <>
-        <path d="M3 3v18h18" />
-        <path d="m7 14 4-4 3 3 5-6" />
-      </>
-    ),
-  },
-  {
-    to: '/accounts',
-    label: 'Accounts',
-    icon: (
-      <>
-        <rect x="3" y="6" width="18" height="13" rx="2" />
-        <path d="M3 10h18" />
-        <path d="M7 15h4" />
-      </>
-    ),
-  },
-  {
-    to: '/connections',
-    label: 'Connections',
-    icon: (
-      <>
-        <path d="M10.5 13.5a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 0 0-5.7-5.7l-1.1 1.1" />
-        <path d="M13.5 10.5a4 4 0 0 0-5.7 0l-2.3 2.3a4 4 0 0 0 5.7 5.7l1.1-1.1" />
-      </>
-    ),
-  },
-  {
-    to: '/categories',
-    label: 'Categories',
-    icon: (
-      <>
-        <path d="M3 3h8l10 10-8 8L3 11V3Z" />
-        <circle cx="7.5" cy="7.5" r="1.5" />
       </>
     ),
   },
@@ -84,6 +44,48 @@ const NAV_ITEMS = [
       <>
         <circle cx="12" cy="12" r="9" />
         <path d="M12 3v9h9" />
+      </>
+    ),
+  },
+  {
+    to: '/cash-flow',
+    label: 'Cash Flow',
+    icon: (
+      <>
+        <path d="M3 3v18h18" />
+        <path d="m7 14 4-4 3 3 5-6" />
+      </>
+    ),
+  },
+  {
+    to: '/accounts',
+    label: 'Accounts',
+    section: 'Manage',
+    icon: (
+      <>
+        <rect x="3" y="6" width="18" height="13" rx="2" />
+        <path d="M3 10h18" />
+        <path d="M7 15h4" />
+      </>
+    ),
+  },
+  {
+    to: '/categories',
+    label: 'Categories',
+    icon: (
+      <>
+        <path d="M3 3h8l10 10-8 8L3 11V3Z" />
+        <circle cx="7.5" cy="7.5" r="1.5" />
+      </>
+    ),
+  },
+  {
+    to: '/connections',
+    label: 'Connections',
+    icon: (
+      <>
+        <path d="M10.5 13.5a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 0 0-5.7-5.7l-1.1 1.1" />
+        <path d="M13.5 10.5a4 4 0 0 0-5.7 0l-2.3 2.3a4 4 0 0 0 5.7 5.7l1.1-1.1" />
       </>
     ),
   },
@@ -232,6 +234,15 @@ export function AppShell() {
                 aria-controls="primary-nav"
                 onClick={() => setMenuOpen((open) => !open)}
               >
+                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                  <path
+                    d={menuOpen ? 'm3 3 12 12M15 3 3 15' : 'M2 4h14M2 9h14M2 14h14'}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                </svg>
                 {menuOpen ? 'Close menu' : 'Menu'}
               </button>
             )}
@@ -254,29 +265,31 @@ export function AppShell() {
             className={`site-nav${menuOpen ? ' is-open' : ''}`}
           >
             {NAV_ITEMS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={() => setMenuOpen(false)}
-              >
-                <svg
-                  className="nav-icon"
-                  viewBox="0 0 24 24"
-                  width="20"
-                  height="20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  focusable="false"
+              <Fragment key={item.to}>
+                {item.section && <span className="nav-section">{item.section}</span>}
+                <NavLink
+                  to={item.to}
+                  end={item.end}
+                  onClick={() => setMenuOpen(false)}
                 >
-                  {item.icon}
-                </svg>
-                <span>{item.label}</span>
-              </NavLink>
+                  <svg
+                    className="nav-icon"
+                    viewBox="0 0 24 24"
+                    width="20"
+                    height="20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    {item.icon}
+                  </svg>
+                  <span>{item.label}</span>
+                </NavLink>
+              </Fragment>
             ))}
             <a
               className="site-nav-export"
