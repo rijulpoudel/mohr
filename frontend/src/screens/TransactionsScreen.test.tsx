@@ -1450,6 +1450,105 @@ describe('transactions filters', () => {
   })
 })
 
+describe('compact transaction controls', () => {
+  function compactLedger() {
+    const listeners = new Set<() => void>()
+    let compact = true
+    vi.stubGlobal('matchMedia', (query: string) => {
+      const ledger = query === '(max-width: 64rem)'
+      return {
+        get matches() { return ledger && compact },
+        addEventListener: (_: string, fn: () => void) => { if (ledger) listeners.add(fn) },
+        removeEventListener: (_: string, fn: () => void) => { listeners.delete(fn) },
+      }
+    })
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    return {
+      mock,
+      showDesktop: () => act(() => {
+        compact = false
+        listeners.forEach((listener) => listener())
+      }),
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps search, reset and the selected filter count available with the controls closed', async () => {
+    const { mock } = compactLedger()
+    const user = userEvent.setup()
+    await screen.findByText('Weekly groceries run')
+    const search = screen.getByRole('searchbox', { name: 'Search' })
+    const toggle = screen.getByRole('button', { name: 'Filters' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'New transaction account' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toHaveAccessibleDescription(/private/)
+    await user.click(toggle)
+    const account = screen.getByRole('combobox', { name: 'Account' })
+    expect(search.compareDocumentPosition(account) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await user.selectOptions(account, '1')
+    await user.selectOptions(screen.getByLabelText('Category'), '2')
+    await user.click(toggle)
+    expect(toggle).toHaveAccessibleName('Filters, 2 active')
+    expect(account).not.toBeVisible()
+    await user.type(search, 'grocer{Enter}')
+    expect(await screen.findByText('1 transaction shown')).toBeVisible()
+    expect(toggle).toHaveAccessibleName('Filters, 2 active')
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }))
+    expect(search).toHaveFocus()
+    expect(search).toHaveValue('')
+    expect(toggle).toHaveAccessibleName('Filters')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(await screen.findByText('4 transactions shown')).toBeVisible()
+    expect(calls(mock, '/api/transactions/')).toHaveLength(2)
+  })
+
+  it('keeps invalid dates visible and locks search, filters and reset while editing', async () => {
+    compactLedger()
+    const user = userEvent.setup()
+    await screen.findByText('Weekly groceries run')
+    const filters = screen.getByRole('button', { name: 'Filters' })
+    await user.click(filters)
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-09-10' } })
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-09-01' } })
+    await user.click(filters)
+    expect(filters).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Start date must not be after end date.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }))
+    await user.click(filters)
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await openEditorFor(user)
+    expect(filters).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeDisabled()
+    expect(screen.getByLabelText('Search')).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(filters).toBeEnabled()
+    expect(screen.getByLabelText('Search')).toHaveValue('grocer')
+  })
+
+  it('explains the totals on demand and restores all fields when the viewport widens', async () => {
+    const { showDesktop } = compactLedger()
+    const user = userEvent.setup()
+    await screen.findByText('Weekly groceries run')
+    const info = screen.getByRole('button', { name: 'How totals work' })
+    const explanation = screen.getByText(/Plans stay out of totals/)
+    expect(explanation).not.toBeVisible()
+    await user.click(info)
+    expect(info).toHaveAttribute('aria-expanded', 'true')
+    expect(explanation).toBeVisible()
+    await user.click(info)
+    await showDesktop()
+    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Account' })).toBeVisible()
+    expect(explanation).toBeVisible()
+  })
+})
+
 describe('transactions search', () => {
   it('keeps an unsaved search draft out of requests and the rendered result', async () => {
     const mock = installFetchMock(searchAwareHandler(searchableRows()))
