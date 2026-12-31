@@ -118,8 +118,43 @@ class PlanningApiTests(APITestCase):
         self.assertEqual(result.data, replacement)
         self.assertEqual(SpendPlan.objects.get().user_id, self.owner.pk)
         self.assertEqual(self.client.get(ROOT).data["plan"], replacement)
-        self.assertEqual(self.client.delete(PLAN).status_code, 204)
-        self.assertEqual(self.client.delete(PLAN).status_code, 404)
+        target = {"account": self.account.pk}
+        self.assertEqual(
+            self.client.delete(PLAN, target, format="json").status_code, 204
+        )
+        self.assertEqual(
+            self.client.delete(PLAN, target, format="json").status_code, 404
+        )
+        self.assertIsNone(self.client.get(ROOT).data["plan"])
+
+    def test_delete_requires_an_explicit_positive_account_id(self):
+        self.client.put(PLAN, self.plan, format="json")
+        for value in [None, False, True, "1", 0, -1, 1.5, 2**63, {}, []]:
+            with self.subTest(value=value):
+                result = self.client.delete(PLAN, {"account": value}, format="json")
+                self.assertEqual(result.status_code, 400)
+                self.assertIn("account", result.data)
+        self.assertEqual(self.client.delete(PLAN).status_code, 400)
+        self.assertEqual(self.client.delete(PLAN, [], format="json").status_code, 400)
+        self.assertEqual(self.client.get(ROOT).data["plan"], self.plan)
+
+    def test_delete_cannot_clear_reassigned_plan_but_allows_archived_account(self):
+        self.client.put(PLAN, self.plan, format="json")
+        replacement = Account.objects.create(
+            user=self.owner,
+            name="New",
+            account_type="checking",
+            opening_balance="50.00",
+        )
+        updated = {**self.plan, "account": replacement.pk}
+        self.client.put(PLAN, updated, format="json")
+        stale = self.client.delete(PLAN, {"account": self.account.pk}, format="json")
+        self.assertEqual(stale.status_code, 404)
+        self.assertEqual(self.client.get(ROOT).data["plan"], updated)
+        replacement.is_archived = True
+        replacement.save()
+        result = self.client.delete(PLAN, {"account": replacement.pk}, format="json")
+        self.assertEqual(result.status_code, 204)
         self.assertIsNone(self.client.get(ROOT).data["plan"])
 
     def test_active_checking_only_for_plan_but_other_bill_accounts_allowed(self):
@@ -188,7 +223,11 @@ class PlanningApiTests(APITestCase):
             self.client.patch(url, {"paused": True}, format="json").status_code, 404
         )
         self.assertEqual(self.client.delete(url).status_code, 404)
-        self.assertEqual(self.client.delete(PLAN).status_code, 404)
+        other_plan = {**self.plan, "account": self.their_account.pk}
+        self.client.put(PLAN, other_plan, format="json")
+        stale = self.client.delete(PLAN, {"account": self.account.pk}, format="json")
+        self.assertEqual(stale.status_code, 404)
+        self.assertEqual(self.client.get(ROOT).data["plan"], other_plan)
         self.assertEqual(
             self.client.patch(BILLS + "999999/", {}, format="json").status_code, 404
         )

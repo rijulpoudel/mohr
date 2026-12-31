@@ -2,7 +2,7 @@ from django.db import connection, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -76,9 +76,20 @@ def bill_detail(request, pk):
 @transaction.atomic
 def spend_plan(request):
     if request.method == "DELETE":
-        deleted, _ = owned_plan(request.user).delete()
-        if not deleted:
-            raise NotFound()
+        # A tab can outlive its login or the chosen account. Lock the exact
+        # plan the user saw, even if its checking account has since been archived.
+        account_id = (
+            request.data.get("account") if isinstance(request.data, dict) else None
+        )
+        if type(account_id) is not int or not 0 < account_id < 2**63:
+            raise ValidationError(
+                {"account": ["Provide the plan's checking account ID."]}
+            )
+        plan = get_object_or_404(
+            owned_plan(request.user).select_for_update(of=("self",)),
+            account_id=account_id,
+        )
+        plan.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     context = {"request": request}

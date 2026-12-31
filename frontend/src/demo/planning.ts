@@ -65,10 +65,15 @@ function reserve(body: Record<string, unknown>, field: 'essentials' | 'other' | 
 export function writePlan(
   ledger: DemoLedger,
   planning: DemoPlanning,
-  body: Record<string, unknown> | null,
+  method: 'PUT' | 'DELETE',
+  body: Record<string, unknown>,
 ): SpendPlan | null {
-  if (!body) {
-    if (!planning.plan) throw new DemoError('Not found.', undefined, 404)
+  if (method === 'DELETE') {
+    const { account } = body
+    if (typeof account !== 'number' || !Number.isSafeInteger(account) || account <= 0) {
+      throw new DemoError('Choose a valid account.', 'account')
+    }
+    if (planning.plan?.account !== account) throw new DemoError('Not found.', undefined, 404)
     planning.plan = null
     return null
   }

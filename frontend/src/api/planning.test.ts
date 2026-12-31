@@ -84,7 +84,7 @@ describe('planning edits', () => {
     await expect(updateBill(18, { paused: true })).resolves.toEqual(paused)
     await expect(saveSpendPlan(plan)).resolves.toEqual(plan)
     await deleteBill(18)
-    await deleteSpendPlan()
+    await deleteSpendPlan(plan.account)
     const writes = [
       'POST /api/planning/bills/', 'PATCH /api/planning/bills/18/', 'PUT /api/planning/plan/',
       'DELETE /api/planning/bills/18/', 'DELETE /api/planning/plan/',
@@ -94,7 +94,15 @@ describe('planning edits', () => {
       expect(new Headers(init?.headers).get('X-CSRFToken')).toBe(CSRF_TOKEN)
       return typeof init?.body === 'string' ? JSON.parse(init.body) : null
     })
-    expect(payloads).toEqual([input, { paused: true }, plan, null, null])
+    expect(payloads).toEqual([input, { paused: true }, plan, null, { account: plan.account }])
+  })
+
+  it('requires a valid account before requesting a plan deletion', async () => {
+    const mock = installFetchMock(() => emptyResponse())
+    for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(deleteSpendPlan(id)).rejects.toThrow('Invalid account id.')
+    }
+    expect(mock).not.toHaveBeenCalled()
   })
 
   it('rejects unsafe schedule IDs before requesting CSRF', async () => {
@@ -110,7 +118,7 @@ describe('planning edits', () => {
     await expect(createBill(input)).rejects.toThrow('Unexpected server response.')
     await expect(updateBill(21, { amount: '22.30' })).rejects.toThrow('Unexpected server response.')
     await expect(saveSpendPlan(plan)).rejects.toThrow('Unexpected server response.')
-    await expect(deleteSpendPlan()).rejects.toThrow('Unexpected server response.')
+    await expect(deleteSpendPlan(plan.account)).rejects.toThrow('Unexpected server response.')
   })
 
   it('retains authentication and field errors', async () => {

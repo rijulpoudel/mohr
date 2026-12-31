@@ -129,6 +129,8 @@ export async function saveSpendPlan(plan: SpendPlan): Promise<SpendPlan> {
   })
 }
 
-export async function deleteSpendPlan(): Promise<void> {
-  await apiFetch(planUrl, await mutation('DELETE'), decodeNoContent)
+export async function deleteSpendPlan(accountId: number): Promise<void> {
+  if (!validId(accountId)) throw new ApiError('Invalid account id.', null, null, {})
+  const options = await mutation('DELETE', JSON.stringify({ account: accountId }))
+  await apiFetch(planUrl, options, decodeNoContent)
 }

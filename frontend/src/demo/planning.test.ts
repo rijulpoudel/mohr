@@ -67,14 +67,23 @@ it('edits, advances and deletes schedules and updates the plan without posting o
   expect((await fetchPlanning()).bills.at(-1)).toEqual(advanced)
   await deleteBill(created.id)
   await expect(deleteBill(created.id)).rejects.toMatchObject({ status: 404 })
-  await deleteSpendPlan()
+  await deleteSpendPlan(before.plan!.account)
   expect((await fetchPlanning()).plan).toBeNull()
-  await expect(deleteSpendPlan()).rejects.toMatchObject({ status: 404 })
+  await expect(deleteSpendPlan(before.plan!.account)).rejects.toMatchObject({ status: 404 })
   expect(await saveSpendPlan(plan)).toEqual(plan)
   expect((await fetchPlanning()).plan).toEqual(plan)
   await saveSpendPlan(before.plan!)
   expect(await fetchPlanning()).toEqual(before)
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('deletes a plan only when its checking account matches the reviewed account', async () => {
+  const before = await fetchPlanning()
+  for (const body of [undefined, {}, { account: 0 }, { account: '1' }, { account: true }, { account: 1.5 }]) {
+    expect(request('plan/', 'DELETE', body).status).toBe(400)
+  }
+  await expect(deleteSpendPlan(2)).rejects.toMatchObject({ status: 404 })
+  expect((await fetchPlanning()).plan).toEqual(before.plan)
 })
 
 it('moves a planned debit into the posted balance exactly once', async () => {

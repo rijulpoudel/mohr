@@ -72,7 +72,7 @@ function fields(body: RequestInit['body']): Record<string, unknown> {
 function write(path: string, method: string, body: RequestInit['body'], today: string) {
   if (path === '/api/planning/plan/') {
     if (method !== 'PUT' && method !== 'DELETE') throw new DemoError('Method not allowed.', undefined, 405)
-    const plan = writePlan(ledger, planning, method === 'DELETE' ? null : fields(body))
+    const plan = writePlan(ledger, planning, method, fields(body))
     return plan ? json(plan) : new Response(null, { status: 204 })
   }
   const match = /^\/api\/([a-z]+|planning\/bills)\/(?:(\d+)\/)?$/.exec(path)
