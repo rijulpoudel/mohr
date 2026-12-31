@@ -588,6 +588,9 @@ describe('createTransaction', () => {
     const headers = init?.headers as Headers
     expect(headers.get('Content-Type')).toBe('application/json')
     expect(headers.get('X-CSRFToken')).toBe('create-csrf-token')
+    expect(headers.get('X-Mohr-Time-Zone')).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    )
     expect(init?.body).toBe(
       JSON.stringify({
         account: 1,
@@ -860,6 +863,9 @@ describe('updateTransaction', () => {
     const headers = init?.headers as Headers
     expect(headers.get('Content-Type')).toBe('application/json')
     expect(headers.get('X-CSRFToken')).toBe('create-csrf-token')
+    expect(headers.get('X-Mohr-Time-Zone')).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    )
     expect(JSON.parse(String(init?.body))).toEqual({
       amount: '25.00',
       note: 'Updated note',

@@ -22,6 +22,7 @@ import {
 } from '../format/ledger'
 import { decimalToCents, formatMoney, formatSignedMoney } from '../format/money'
 import { formatMonthLabel } from '../format/month'
+import { reportingDate as getLocalToday } from '../format/reporting'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -163,14 +164,6 @@ function hasActiveFilters(draft: FilterDraft): boolean {
     draft.start !== '' ||
     draft.end !== ''
   )
-}
-
-function getLocalToday(): string {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
 }
 
 function isValidCreateAmount(value: string): boolean {
