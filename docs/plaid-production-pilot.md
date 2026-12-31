@@ -13,19 +13,46 @@ requires a separate, supervised run.
 
 ## 1. Isolate the deployment
 
+### Render Free and Neon Free
+
+1. Create a new empty Neon Free project. Confirm the project's restore window
+   and backup plan before connecting a bank. Copy its TLS connection string
+   directly into the private service's `DATABASE_URL` prompt. Never reuse the
+   public database, its credentials, or a branch containing existing data.
+2. In Render, create a **new** Blueprint from main with path
+   [render.pilot.yaml](../render.pilot.yaml). Check that it lists one Free
+   web service, no disks or databases, no previews and no paid resources.
+   Keep the existing public Blueprint on [render.yaml](../render.yaml).
+3. The private Blueprint sets `MOHR_PRIVATE_PILOT=True`. Render generates
+   independent Django, password and token secrets. After migrations,
+   `bootstrap_pilot` creates one non-staff owner in an empty user database.
+   It refuses unrelated users even if the ID or email matches. The private
+   site blocks admin, signup, social login and the demo. Only the sign-in
+   shell, static assets, health, authentication bootstrap and verified
+   webhook receiver need to be reachable before login.
+4. Verify a signed-out visit redirects to `/login`, registration and demo
+   return 404 and the bank API returns 401. The owner signs in with the
+   fixed alias `owner@mohr.invalid` and the generated `MOHR_PILOT_PASSWORD`
+   in the private Render environment. Rotate that value and redeploy to
+   revoke existing sessions. Leave the token seed stable.
+5. Confirm the hostname with the owner. Register the return URL in Plaid,
+   then follow sections 2 and 3. No Plaid key or enable flag ships in the
+   Blueprint. Use only a confirmed [Trial](https://plaid.com/docs/quickstart/)
+   with Production Transactions access for a free real-bank pilot.
+
+### Deployment controls
+
 - Provision a private service with a dedicated PostgreSQL database, backups,
   Django secret, token key ring, host and Production credentials. Keep the
   preview and Sandbox separate. Never copy or relabel Sandbox rows or reuse
   their credentials. Migration `0004_environment` leaves old rows in Sandbox.
   Migration `0005_link_continuation` adds temporary OAuth records.
   Migration `0006_exchange_recovery` adds a durable Production reservation.
+  Migration `0007_auto_sync` adds four nullable scheduling and concurrency fields.
 - Keep `PLAID_ENABLED=False` and `PLAID_PRODUCTION_ENABLED=False` during
-  provisioning. The default environment is `sandbox`. Use the normal deployment
-  migration step and create one active owner in the private database. Obtain
-  the owner's numeric database ID from that deployment.
-- Restrict the browser app, admin, registration and API to the owner at the
-  access gateway. The pilot ID restricts Plaid actions inside Mohr. It does
-  not disable general signup. Preserve the owner's authenticated browser
+  provisioning. The private Blueprint selects `production` with both flags off.
+- The pilot ID alone only restricts Plaid actions. Enforce owner access
+  with the private middleware. Preserve the owner's authenticated browser
   session through the bank redirect. Keep database-backed sessions.
 - Use a single web process for the bounded webhook inbox. Terminate HTTPS
   at a trusted proxy that sets the forwarded scheme itself and passes the
@@ -65,10 +92,17 @@ chat, screenshot or support log.
 | `PLAID_ENV` | `production` |
 | `PLAID_PILOT_USER_ID` | Positive ID of the one active owner |
 | `PLAID_PILOT_ITEM_LIMIT` | Keep the default `1` for this pilot |
-| `PLAID_REDIRECT_URI` | Exact HTTPS browser return above |
+| `PLAID_REDIRECT_URI` | Defaults to the exact HTTPS return above on the private single-host deployment |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | Production credentials held only by the backend |
-| `PLAID_TOKEN_KEYS` | Separate Fernet keys as comma-separated `key_id:key` pairs, primary first. Retain older keys until all pending removals and encrypted data have been handled. |
+| `MOHR_PILOT_TOKEN_SEED` | Keep Render's independent 256-bit generated secret. The private service encodes the SHA-256 digest of its UTF-8 text as a URL-safe Fernet key named `pilot-v1`. Explicit `PLAID_TOKEN_KEYS` takes precedence. Include the original key when rotating until no data or pending removal needs it. |
 | `PLAID_ENABLED`, `PLAID_PRODUCTION_ENABLED` | Both `True` only for an approved private Production configuration |
+| `PLAID_AUTO_SYNC_ENABLED` | Set to `True` with the two enable flags to start automatic sync. Defaults to `False`. |
+
+On Render Free, save the two Production credentials and the three enable
+flags on the private service together. The Gunicorn master runs
+`plaid_preflight` after owner provisioning and before listening when Plaid is
+enabled. A failed preflight prevents startup. There is no need for a paid
+worker or a web-accessible administration endpoint.
 
 From `backend/` with the deployed Python environment, run these read-only
 checks after the normal migration step.
@@ -92,12 +126,13 @@ the Dashboard allowlist, actual Trial usage or public reachability.
 1. Verify the private hostname and the owner's session. Under Connections,
    check that the environment is Production and the real-data consent is
    clear. Stop on a Sandbox label, an unavailable configuration or unexpected
-   data. The authenticated `GET /api/plaid/configuration/` reports only
-   `environment`, `can_connect` and `item_limit`.
+   data. The authenticated `GET /api/plaid/configuration/` reports
+   `environment`, `can_connect`, `item_limit` and an optional `auto_sync_enabled`.
 2. Let the owner start Link, review permissions and complete the bank's
    consent flow. Never enter credentials on behalf of the owner. Keep the
    original tab and return to `/connections`.
-3. Confirm one connection and the expected accounts. Use manual sync.
+3. Confirm one connection and the expected accounts. Check automatic
+   import and the manual sync fallback.
    A `202` means history is still processing. A `200` means the history
    window reached the opening-balance anchor. Verified webhooks can mark
    a sync due. They do not import transactions themselves. Check the imported
@@ -168,8 +203,36 @@ delete a pending removal record to silence a failure. Disconnected Items
 still count against Mohr's cap. [Plaid's removal documentation](https://plaid.com/docs/api/items/#itemremove)
 also explains why removing a Trial Item does not restore Trial capacity.
 
-**Emergency stop.** Block pilot traffic, pause removal retries, set both
-Plaid enable flags to `False` and restart. Preserve the database, key ring
+**Emergency stop.** Block pilot traffic, pause removal retries, set
+`PLAID_AUTO_SYNC_ENABLED` and both Plaid enable flags to `False` and restart.
+Leave owner protection on. Preserve the database, key ring
 and pending removals. Disabling the integration does not revoke an existing
 bank grant. Reconcile access with the owner and provider before restoring
 service. Never point Sandbox or a pre-pilot build at this database.
+
+## Automatic sync
+
+The Gunicorn master starts one scheduler when enabled. It checks at startup
+and waits five minutes between completed batches. [Render Free](https://render.com/docs/free)
+sleeps after 15 idle minutes and shares free hours across the workspace.
+No timer runs during sleep. A visit or webhook can wake the service.
+The bank sets its own refresh schedule.
+
+- Each batch handles new Items, incomplete imports, verified alerts and
+  retryable failures. A six-hour fallback catches missed notifications.
+  Repeated transaction alerts can carry identical bodies. The inbox uses
+  the verified body digest and signed issue time to identify a delivery.
+  Replaying a delivery cannot reapply a charge.
+- Batches use the same cursor and opening-balance rules as manual sync.
+  An overlapping manual request returns 202. A late provider response
+  cannot replace a newer run or import after a disconnect. A crash leaves
+  a claim that expires after 15 minutes. Failed attempts back off from
+  five minutes to six hours. Revoked and disconnected Items are skipped.
+- A GET only shows stored state. No browser timer calls Plaid. The worker
+  uses Transactions Sync without requesting a paid on-demand refresh.
+  Leave the service asleep when idle. No keep-alive traffic is required.
+- With an authorized operator shell, `python manage.py sync_plaid_due --dry-run`
+  reports a bounded eligible count without contacting Plaid. Removing
+  `--dry-run` can contact Production. The default batch is five, with
+  `--batch-size` between 1 and 25. To pause only scheduled work, set
+  `PLAID_AUTO_SYNC_ENABLED=False` and restart.

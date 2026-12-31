@@ -1,5 +1,9 @@
 # Plaid Sandbox synchronization architecture (v0.2)
 
+For the optional scheduler, owner-only site and revised handling of repeated
+transaction alerts, see the [private pilot runbook](plaid-production-pilot.md).
+The manual-only paths below describe the original Sandbox milestone.
+
 This document freezes the product, security, ownership, persistence,
 reconciliation, retention, webhook, and delivery contracts for Mohr's first
 bank-synchronization milestone. It is documentation only: it proposes exact

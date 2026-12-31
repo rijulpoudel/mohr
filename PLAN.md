@@ -378,6 +378,18 @@ the private deployment, verified provider settings and explicit owner consent.
 Additional owners, banks, Plaid products, household budgets, multiple currencies,
 AI advice, billing and self-host packaging remain outside this pilot.
 
+## Private bank sync (#161)
+
+- Provision one owner on a dedicated Render Free site with an empty Neon
+  database. Disable registration, demo access, admin and social login there.
+  The public preview stays separate. Keep live linking off until approval.
+- Check for due imports at startup and about every five minutes while awake.
+  Retry failures with backoff. Reconcile after six hours without updates.
+  Keep all provider calls out of GET requests and webhook ingestion.
+- Serialize manual and scheduled imports. Respect disconnection and new
+  alerts during a run. Keep forecasts pending while bank data is stale.
+  Verify real-bank access separately under [the pilot runbook](docs/plaid-production-pilot.md).
+
 ## Bills and payday planning (#153, #155, #157, #159)
 
 - Track recurring bills and subscriptions manually. Show the next 30 days

@@ -450,7 +450,8 @@ Open the local address shown by Vite. For the release checks, run
 The [public preview](https://mohr-mnws.onrender.com) and the private bank pilot
 must stay separate. A local build does not change either service. Follow the
 [deployment runbook](docs/deployment.md) for the Render and Neon setup,
-verification and rollback.
+verification and rollback. The [owner-only setup](docs/plaid-production-pilot.md)
+uses a separate free service, a new Neon project and optional automatic sync.
 
 ## Contributing
 
