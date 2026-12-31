@@ -9,7 +9,10 @@ import {
 } from '../api/categories'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { CategoryMark } from '../components/CategoryMark'
+import { EntrySheet } from '../components/EntrySheet'
 import { isValidAccountOrCategoryName } from '../format/name'
+import styles from './CategoriesScreen.module.css'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -67,7 +70,6 @@ function CreateCategoryForm({ onCreated }: { onCreated: (category: Category) => 
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [created, setCreated] = useState(false)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -81,7 +83,6 @@ function CreateCategoryForm({ onCreated }: { onCreated: (category: Category) => 
     event.preventDefault()
     if (pending) return
     setSubmitError(null)
-    setCreated(false)
 
     const trimmedName = name.trim()
     const clientErrors = validateCategoryFields(trimmedName, categoryType)
@@ -98,7 +99,6 @@ function CreateCategoryForm({ onCreated }: { onCreated: (category: Category) => 
         onCreated(category)
         setName('')
         setCategoryType('expense')
-        setCreated(true)
       }
     } catch (caught) {
       if (!mountedRef.current) return
@@ -131,18 +131,10 @@ function CreateCategoryForm({ onCreated }: { onCreated: (category: Category) => 
     submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
 
   return (
-    <section
-      className="category-create"
-      aria-labelledby="add-category-heading"
-    >
+    <section aria-labelledby="add-category-heading">
       <h3 id="add-category-heading" tabIndex={-1}>
         Add category
       </h3>
-      {created && (
-        <p role="status" className="notice">
-          Category created.
-        </p>
-      )}
       {summary !== null && (
         <div className="error-summary" role="alert">
           {summary}
@@ -161,6 +153,7 @@ function CreateCategoryForm({ onCreated }: { onCreated: (category: Category) => 
             className="input"
             type="text"
             name="name"
+            placeholder="e.g. Groceries"
             autoComplete="off"
             required
             value={name}
@@ -291,7 +284,7 @@ function RenameCategoryForm({
     submitError ?? (nameError !== null ? FIELD_ERROR_SUMMARY : null)
 
   return (
-    <div className="category-edit">
+    <div className={styles.editor}>
       <h3 id="rename-category-heading">Rename category</h3>
       {summary !== null && (
         <div className="error-summary" role="alert">
@@ -330,7 +323,7 @@ function RenameCategoryForm({
             </ul>
           )}
         </div>
-        <div className="category-edit-actions">
+        <div className={styles.actions}>
           <button type="submit" className="btn" disabled={pending}>
             {pending ? 'Saving category…' : 'Save'}
           </button>
@@ -396,7 +389,7 @@ function ArchiveCategoryConfirm({
 
   return (
     <div
-      className="category-archive"
+      className={styles.editor}
       role="group"
       aria-labelledby="archive-category-heading"
     >
@@ -413,7 +406,7 @@ function ArchiveCategoryConfirm({
           {errorMessage}
         </div>
       )}
-      <div className="category-archive-actions">
+      <div className={styles.actions}>
         <button
           type="button"
           className="btn"
@@ -460,7 +453,7 @@ function CategoryItem({
 }) {
   if (editing) {
     return (
-      <li className="category-item">
+      <li className={styles.row}>
         <RenameCategoryForm
           category={category}
           onUpdated={onUpdated}
@@ -471,7 +464,7 @@ function CategoryItem({
   }
   if (archiving) {
     return (
-      <li className="category-item">
+      <li className={styles.row}>
         <ArchiveCategoryConfirm
           category={category}
           onArchived={onArchived}
@@ -481,47 +474,38 @@ function CategoryItem({
     )
   }
   return (
-    <li className="category-item">
-      <div className="category-main" data-type={category.category_type}>
-        <svg
-          aria-hidden="true"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d={category.category_type === 'income'
-            ? 'M19 5 5 19m0-11v11h11'
-            : 'M5 19 19 5M8 5h11v11'} />
-        </svg>
-        <h4 className="category-name">{category.name}</h4>
-        <span className="category-type">
-          {CATEGORY_TYPE_LABELS[category.category_type]}
-        </span>
+    <li className={styles.row}>
+      <CategoryMark name={category.name} kind={category.category_type} size={36} />
+      <div className={styles.identity}>
+        <h4>{category.name}</h4>
+        <span>{CATEGORY_TYPE_LABELS[category.category_type]}</span>
       </div>
-      <div className="category-actions">
+      <div className={styles.tools}>
         <button
           type="button"
           id={`category-rename-${category.id}`}
-          className="btn btn-secondary"
+          className={styles.tool}
+          title="Rename"
           aria-label={`Rename ${category.name}`}
           onClick={onRename}
         >
-          Rename
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 16 16.6 3.4a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8 20l-5 1zM14 6l4 4" />
+          </svg>
         </button>
         {!category.is_archived && (
           <button
             type="button"
             id={`category-archive-${category.id}`}
-            className="btn btn-secondary"
+            className={styles.tool}
+            title="Archive"
             aria-label={`Archive ${category.name}`}
             onClick={onArchiveRequest}
           >
-            Archive
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <rect x="3" y="4" width="18" height="4" rx="1" />
+              <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-9 5h4" />
+            </svg>
           </button>
         )}
       </div>
@@ -535,8 +519,8 @@ export function CategoriesScreen() {
   const [state, setState] = useState<CategoriesState>({ status: 'loading' })
   const [editingId, setEditingId] = useState<number | null>(null)
   const [archivingId, setArchivingId] = useState<number | null>(null)
-  const [updatedNotice, setUpdatedNotice] = useState(false)
-  const [archivedNotice, setArchivedNotice] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [createdCount, setCreatedCount] = useState(0)
   type ReturnFocusTarget = { kind: 'rename' | 'archive'; id: number }
   const returnFocusRef = useRef<ReturnFocusTarget | null>(null)
 
@@ -584,6 +568,8 @@ export function CategoriesScreen() {
   }, [attempt, clearSession])
 
   const handleCreated = useCallback((category: Category) => {
+    setCreatedCount((current) => current + 1)
+    setNotice('Category created.')
     setState((current) => {
       if (current.status === 'ready') {
         return { status: 'ready', categories: [...current.categories, category] }
@@ -598,8 +584,7 @@ export function CategoriesScreen() {
   const handleRename = useCallback((categoryId: number) => {
     setEditingId(categoryId)
     setArchivingId(null)
-    setUpdatedNotice(false)
-    setArchivedNotice(false)
+    setNotice(null)
   }, [])
 
   const handleCancelled = useCallback((categoryId: number) => {
@@ -610,8 +595,7 @@ export function CategoriesScreen() {
   const handleArchiveRequest = useCallback((categoryId: number) => {
     setArchivingId(categoryId)
     setEditingId(null)
-    setUpdatedNotice(false)
-    setArchivedNotice(false)
+    setNotice(null)
   }, [])
 
   const handleArchiveCancelled = useCallback((categoryId: number) => {
@@ -632,7 +616,7 @@ export function CategoriesScreen() {
     })
     returnFocusRef.current = { kind: 'rename', id: updated.id }
     setEditingId(null)
-    setUpdatedNotice(true)
+    setNotice('Category updated.')
   }, [])
 
   const handleArchived = useCallback((categoryId: number) => {
@@ -649,7 +633,7 @@ export function CategoriesScreen() {
     // The row moves to the Archived section, so its remaining action is Rename.
     returnFocusRef.current = { kind: 'rename', id: categoryId }
     setArchivingId(null)
-    setArchivedNotice(true)
+    setNotice('Category archived.')
   }, [])
 
   const handleRetry = useCallback(() => {
@@ -660,8 +644,12 @@ export function CategoriesScreen() {
   if (state.status === 'loading') {
     return (
       <div className="screen">
-        <h2>Categories</h2>
-        <p role="status">Loading your categories…</p>
+        <header className="page-heading">
+          <div>
+            <h2>Categories</h2>
+          </div>
+        </header>
+        <p role="status" className="notice">Loading your categories…</p>
       </div>
     )
   }
@@ -669,7 +657,11 @@ export function CategoriesScreen() {
   if (state.status === 'error') {
     return (
       <div className="screen">
-        <h2>Categories</h2>
+        <header className="page-heading">
+          <div>
+            <h2>Categories</h2>
+          </div>
+        </header>
         <div className="error-summary" role="alert">
           <p>{state.message}</p>
           <button type="button" className="btn" onClick={handleRetry}>
@@ -680,92 +672,72 @@ export function CategoriesScreen() {
     )
   }
 
-  const active = state.categories.filter((category) => !category.is_archived)
-  const archived = state.categories.filter((category) => category.is_archived)
+  const groups = [
+    { name: 'Active', items: state.categories.filter((category) => !category.is_archived) },
+    { name: 'Archived', items: state.categories.filter((category) => category.is_archived) },
+  ]
 
   return (
-    <div className="screen categories-screen">
-      <header className="categories-header">
+    <div className={`screen ${styles.page}`}>
+      <header className="page-heading">
         <div>
           <h2>Categories</h2>
-          <p>Use expense categories to set monthly budgets.</p>
+          <p className="page-subtitle">Use expense categories to set monthly budgets.</p>
         </div>
-        <a className="btn categories-add-link" href="#add-category-heading">
-          <span aria-hidden="true">+</span>
+        <a
+          className="btn"
+          href="#add-category-heading"
+          data-entry-trigger="add-category-heading"
+          onClick={() => setNotice(null)}
+        >
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
+            <path d="M12 4v16M4 12h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
           Add category
         </a>
       </header>
-      <div className="categories-workspace">
-        <div className="categories-collection">
-          {updatedNotice && (
-            <p role="status" className="notice">
-              Category updated.
-            </p>
-          )}
-          {archivedNotice && (
-            <p role="status" className="notice">
-              Category archived.
-            </p>
-          )}
-          {state.categories.length === 0 ? (
-            <p className="empty-state">
-              No categories yet. Categories you create will appear here.
-            </p>
-          ) : (
-            <div className="category-groups">
-              {active.length > 0 && (
-                <section
-                  className="category-group"
-                  aria-labelledby="category-active-heading"
-                >
-                  <h3 id="category-active-heading">Active ({active.length})</h3>
-                  <ul className="category-list">
-                    {active.map((category) => (
-                      <CategoryItem
-                        key={category.id}
-                        category={category}
-                        editing={editingId === category.id}
-                        archiving={archivingId === category.id}
-                        onRename={() => handleRename(category.id)}
-                        onArchiveRequest={() => handleArchiveRequest(category.id)}
-                        onUpdated={handleUpdated}
-                        onCancelled={() => handleCancelled(category.id)}
-                        onArchived={handleArchived}
-                        onArchiveCancelled={() => handleArchiveCancelled(category.id)}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              )}
-              {archived.length > 0 && (
-                <section
-                  className="category-group"
-                  aria-labelledby="category-archived-heading"
-                >
-                  <h3 id="category-archived-heading">Archived ({archived.length})</h3>
-                  <ul className="category-list">
-                    {archived.map((category) => (
-                      <CategoryItem
-                        key={category.id}
-                        category={category}
-                        editing={editingId === category.id}
-                        archiving={archivingId === category.id}
-                        onRename={() => handleRename(category.id)}
-                        onArchiveRequest={() => handleArchiveRequest(category.id)}
-                        onUpdated={handleUpdated}
-                        onCancelled={() => handleCancelled(category.id)}
-                        onArchived={handleArchived}
-                        onArchiveCancelled={() => handleArchiveCancelled(category.id)}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              )}
-            </div>
-          )}
+      {notice && <p role="status" className="notice">{notice}</p>}
+      {state.categories.length === 0 ? (
+        <section className={`sheet ${styles.empty}`}>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 4a1 1 0 0 1 1-1h7l10 10-8 8L3 11Z" />
+            <circle cx="8" cy="8" r="1.5" />
+          </svg>
+          <h3>No categories yet</h3>
+          <p>Add a category like Groceries or Salary to organize your transactions.</p>
+        </section>
+      ) : (
+        <div className={styles.groups}>
+          {groups.map(({ name, items }) => {
+            if (!items.length) return null
+            const headingId = `category-${name.toLowerCase()}-heading`
+            return (
+              <section key={name} className={`sheet ${styles.group}`} aria-labelledby={headingId}>
+                <h3 id={headingId}>{name} <span>({items.length})</span></h3>
+                <ul className={styles.list}>
+                  {items.map((category) => (
+                    <CategoryItem
+                      key={category.id}
+                      category={category}
+                      editing={editingId === category.id}
+                      archiving={archivingId === category.id}
+                      onRename={() => handleRename(category.id)}
+                      onArchiveRequest={() => handleArchiveRequest(category.id)}
+                      onUpdated={handleUpdated}
+                      onCancelled={() => handleCancelled(category.id)}
+                      onArchived={handleArchived}
+                      onArchiveCancelled={() => handleArchiveCancelled(category.id)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )
+          })}
         </div>
+      )}
+      <EntrySheet headingId="add-category-heading" label="Add category" completeKey={createdCount}>
         <CreateCategoryForm onCreated={handleCreated} />
-      </div>
+      </EntrySheet>
     </div>
   )
 }

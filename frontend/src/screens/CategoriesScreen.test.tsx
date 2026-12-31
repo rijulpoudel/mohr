@@ -91,6 +91,7 @@ async function fillCreateForm(
   name = 'Transport',
   categoryType = 'expense',
 ) {
+  await user.click(screen.getByRole('link', { name: 'Add category' }))
   await user.type(screen.getByLabelText('Name'), name)
   await user.selectOptions(screen.getByLabelText('Category type'), categoryType)
 }
@@ -362,6 +363,7 @@ describe('category creation form', () => {
     const page = renderApp('/categories')
     const user = userEvent.setup()
     const name = 'x'.repeat(99) + '💰'
+    await user.click(await screen.findByRole('link', { name: 'Add category' }))
     const input = await screen.findByLabelText('Name')
     await user.click(input)
     await user.paste(name)
@@ -383,7 +385,7 @@ describe('category creation form', () => {
     expect(await screen.findByRole('heading', { name: updated })).toBeInTheDocument()
   })
 
-  it('renders the collection before a linked creation form with a name input and type select defaulting to expense', async () => {
+  it('opens a linked creation dialog after the collection, defaulting to expense', async () => {
     installFetchMock(
       authenticatedCategoriesHandler((_url, init) => {
         if ((init?.method ?? 'GET') === 'GET') return jsonResponse([])
@@ -393,13 +395,16 @@ describe('category creation form', () => {
     renderApp('/categories')
     await screen.findByText(/No categories yet/)
 
-    const addHeading = screen.getByRole('heading', { name: 'Add category' })
-    expect(addHeading).toBeInTheDocument()
-    expect(addHeading).toHaveAttribute('id', 'add-category-heading')
-    expect(addHeading).toHaveAttribute('tabindex', '-1')
     const addLink = screen.getByRole('link', { name: 'Add category' })
     expect(addLink).toHaveAttribute('href', '#add-category-heading')
     expect(addLink.closest('header')).not.toBeNull()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.click(addLink)
+    const dialog = screen.getByRole('dialog', { name: 'Add category' })
+    const addHeading = within(dialog).getByRole('heading', { name: 'Add category' })
+    expect(addHeading).toHaveAttribute('id', 'add-category-heading')
+    expect(addHeading).toHaveAttribute('tabindex', '-1')
+    expect(addHeading).toHaveFocus()
     const nameInput = screen.getByLabelText('Name')
     expect(nameInput).toHaveAttribute('type', 'text')
     expect(nameInput).not.toHaveAttribute('maxlength')
@@ -419,14 +424,29 @@ describe('category creation form', () => {
       screen.getByRole('button', { name: 'Create category' }),
     ).toBeInTheDocument()
 
-    const collection = document.querySelector('.categories-collection')
-    const createForm = document.querySelector('.category-create')
-    expect(collection).not.toBeNull()
-    expect(createForm).not.toBeNull()
+    const collection = screen.getByText(/No categories yet/)
+    const createForm = within(dialog).getByRole('form', { name: 'Add category' })
     expect(
-      collection!.compareDocumentPosition(createForm!) &
+      collection.compareDocumentPosition(createForm) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+
+  it('opens a category deep link and keeps its draft when closed and reopened', async () => {
+    installFetchMock(authenticatedCategoriesHandler(() => jsonResponse([])))
+    renderApp('/categories#add-category-heading')
+
+    const user = userEvent.setup()
+    const dialog = await screen.findByRole('dialog', { name: 'Add category' })
+    await user.type(within(dialog).getByLabelText('Name'), 'Groceries')
+    await user.click(within(dialog).getByRole('button', { name: 'Close Add category' }))
+
+    expect(window.location.hash).toBe('')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const opener = screen.getByRole('link', { name: 'Add category' })
+    expect(opener).toHaveFocus()
+    await user.click(opener)
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Groceries')
   })
 
   it('creates with exact CSRF order and body, appends once, resets, and announces on an empty list', async () => {
@@ -516,6 +536,7 @@ describe('category creation form', () => {
     await screen.findByText(/No categories yet/)
 
     const user = userEvent.setup()
+    await user.click(screen.getByRole('link', { name: 'Add category' }))
     const nameInput = screen.getByLabelText('Name')
     await user.type(nameInput, name)
     await user.click(screen.getByRole('button', { name: 'Create category' }))
@@ -544,6 +565,7 @@ describe('category creation form', () => {
     renderApp('/categories')
     await screen.findByText(/No categories yet/)
 
+    await userEvent.click(screen.getByRole('link', { name: 'Add category' }))
     fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'x'.repeat(101) },
     })
@@ -1572,7 +1594,7 @@ describe('category native focus', () => {
     ).toHaveFocus()
   })
 
-  it('does not steal focus to a row action on an ordinary list update', async () => {
+  it('closes the sheet and returns focus to Add category instead of a row action after creation', async () => {
     installFetchMock(
       authenticatedCategoriesHandler((_url, init) => {
         if ((init?.method ?? 'GET') === 'GET') {
@@ -1593,7 +1615,8 @@ describe('category native focus', () => {
     await user.click(submitButton)
 
     expect(await screen.findByText('Category created.')).toBeInTheDocument()
-    expect(submitButton).toHaveFocus()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add category' })).toHaveFocus()
     expect(
       within(categoryItem('Food')).getByRole('button', { name: 'Rename Food' }),
     ).not.toHaveFocus()
