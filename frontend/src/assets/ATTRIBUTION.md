@@ -1,17 +1,15 @@
-# Landing asset attribution
+# Mohr artwork and fonts
 
-## `landing-sky.webp`
+The mark uses a hand-drawn **मो** from **मोहर**, surrounded by eight petals.
+The detailed [engraving](mohar.svg) adds a beaded rim, a crescent and a sun.
+The [coin](mohar.webp) renders that original engraving as a copper relief.
+The artwork interprets motifs seen on [a Nepalese mohar](https://en.numista.com/64680).
+No photograph, official currency artwork or historic inscription is reproduced.
 
-- **Subject:** Blue sky with clouds, used as the full-bleed backdrop of the
-  public landing hero (`/` for signed-out visitors) only.
-- **Photographer:** Sonny Mauricio
-- **Photo page:** https://unsplash.com/photos/kIr8e-01eAw
-- **Image source:** https://images.unsplash.com/photo-1617150119111-09bbb85178b0
-- **License:** Unsplash License — https://unsplash.com/license
-- **Downloaded:** 2400 × 1600, converted to WebP, ~354 KiB
-- **Stored at:** `frontend/src/assets/landing-sky.webp`
+Use the compact mark in navigation, the monochrome engraving on dark panels
+and the full coin only where its relief remains visible. The SVG favicon and
+180px touch icon live in `frontend/public`.
 
-The asset is bundled and served locally. It is imported through
-`url('../assets/landing-sky.webp')` in `LandingScreen.module.css`, so Vite emits
-a hashed file under the `/static/` build prefix. The runtime never hotlinks the
-Unsplash URL. The hero places navy copy directly over the sky.
+Fraunces and Figtree are self-hosted through their Fontsource variable
+packages under the SIL Open Font License. The packages include the license
+and copyright notices. The offline research page uses system typefaces.

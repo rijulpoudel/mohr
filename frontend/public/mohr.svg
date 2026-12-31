@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-56 -56 112 112" width="112" height="112">
+  <rect x="-56" y="-56" width="112" height="112" rx="23" fill="#a3341c"/>
+  <g color="#fff4dc" fill="currentColor">
+    <defs><path id="petal" d="M-15 -28Q0 -54 15 -28Q0 -36 -15 -28Z"/></defs>
+    <circle r="46" fill="none" stroke="currentColor" stroke-width="5"/>
+    <use href="#petal" transform="rotate(0)"/>
+    <use href="#petal" transform="rotate(45)"/>
+    <use href="#petal" transform="rotate(90)"/>
+    <use href="#petal" transform="rotate(135)"/>
+    <use href="#petal" transform="rotate(180)"/>
+    <use href="#petal" transform="rotate(225)"/>
+    <use href="#petal" transform="rotate(270)"/>
+    <use href="#petal" transform="rotate(315)"/>
+    <path d="M-3 -20Q4 -23 8 -15L12 -10H18L21 -5H15V18L9 14V-5H4V18L-2 14V7H-8V11Q-18 3 -14 1V-5H-18L-21 -10H9L5 -14Q3 -16 -1 -15ZM-8 -5V2H-2V-5Z" fill-rule="evenodd" transform="scale(1.19)"/>
+  </g>
+</svg>
