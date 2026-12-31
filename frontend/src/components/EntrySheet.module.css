@@ -1,0 +1,112 @@
+.sheet {
+  --sheet-pad: var(--panel-pad, 1.5rem);
+  --sheet-enter: translateX(100%);
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 29rem);
+  max-width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 0;
+  box-shadow: -8px 0 48px rgb(28 22 16 / 10%);
+}
+
+.sheet::backdrop {
+  background: var(--color-scrim, rgb(28 22 16 / 42%));
+}
+
+.body {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 5rem var(--sheet-pad);
+  padding: 0 var(--sheet-pad) calc(var(--sheet-pad) + env(safe-area-inset-bottom));
+  padding-inline-end: max(var(--sheet-pad), env(safe-area-inset-right));
+}
+
+.sheet .body > section {
+  display: block;
+  position: static;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.sheet .body > section > h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: 4.25rem;
+  margin: 0 0 var(--sheet-pad);
+  padding: .75rem 3rem .75rem 0;
+  font: 650 1.125rem/1.3 var(--font-sans);
+  letter-spacing: -.015em;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-hairline, var(--color-border));
+}
+
+.sheet .body > section > h3::after {
+  display: none;
+}
+
+.close {
+  position: absolute;
+  z-index: 2;
+  top: calc(2.125rem - 22px);
+  right: calc(max(var(--sheet-pad), env(safe-area-inset-right)) - .5rem);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: .75rem;
+  color: var(--color-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--color-wash);
+  color: var(--color-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sheet[open] {
+    animation: arrive 180ms ease-out;
+  }
+
+  @keyframes arrive {
+    from { transform: var(--sheet-enter); }
+  }
+}
+
+@media (max-width: 36rem) {
+  .sheet {
+    --sheet-enter: translateY(100%);
+    inset: auto 0 0;
+    width: 100%;
+    height: auto;
+    max-height: 92vh;
+    max-height: 92dvh;
+    border-radius: var(--panel-radius, 1rem) var(--panel-radius, 1rem) 0 0;
+  }
+
+  .body {
+    height: auto;
+    max-height: inherit;
+  }
+}
