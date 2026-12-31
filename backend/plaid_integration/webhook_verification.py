@@ -80,8 +80,9 @@ class VerifiedWebhookClaims:
 
     ``idempotency_key`` is the lowercase hex SHA-256 of the exact raw
     request body bytes; it was validated in constant time against the JWT
-    ``request_body_sha256`` claim and doubles as the durable inbox
-    idempotency key. No JWT, raw body, JWK coordinate, provider response,
+    ``request_body_sha256`` claim. Transaction alerts scope their inbox
+    key to this digest and the signed issue time after verification.
+    No JWT, raw body, JWK coordinate, provider response,
     or secret is retained or rendered in ``repr``.
     """
 

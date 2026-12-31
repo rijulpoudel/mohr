@@ -25,9 +25,10 @@ exempt only here because signature verification replaces browser CSRF
 protection; the exemption never weakens the authenticated Plaid routes.
 """
 
+import hashlib
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -351,10 +352,14 @@ def webhook_transactions(request):
         connection = connection_for_webhook_item(payload.item_id)
         if connection is None:
             return Response(WEBHOOK_RECEIVED_RESPONSE)
+        # Plaid can send the same body for every update after history loads.
+        # Scope deduplication to the verified issuance time and exact body.
+        delivery = f"transactions:{claims.iat}:{claims.idempotency_key}"
+        delivery_key = hashlib.sha256(delivery.encode("ascii")).hexdigest()
         try:
             persist_verified_webhook(
                 connection,
-                claims,
+                replace(claims, idempotency_key=delivery_key),
                 webhook_type=payload.webhook_type,
                 webhook_code=payload.webhook_code,
                 initial_update_complete=payload.initial_update_complete,
