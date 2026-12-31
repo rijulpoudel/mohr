@@ -50,6 +50,11 @@ def total_balance(user):
     )
 
 
+def _owned_report_rows(user):
+    """Exclude mismatched account or category owners, retaining archived links."""
+    return reporting_transactions(user).filter(account__user=user, category__user=user)
+
+
 def _report_aggregates():
     return {
         "income": Sum(
@@ -73,7 +78,7 @@ def current_month_totals(user, month_start, next_month_start):
     on not-yet-anchored linked accounts, and user-confirmed transfer legs
     never move month totals.
     """
-    rows = reporting_transactions(user).filter(
+    rows = _owned_report_rows(user).filter(
         date__gte=month_start, date__lt=next_month_start
     )
     totals = rows.aggregate(**_report_aggregates())
@@ -89,12 +94,8 @@ def dashboard_trend(user, month_key):
         months.append((months[-1] - timedelta(days=1)).replace(day=1))
 
     grouped = (
-        reporting_transactions(user)
-        .filter(
-            account__user=user,
-            category__user=user,
-            date__range=(months[-1], end),
-        )
+        _owned_report_rows(user)
+        .filter(date__range=(months[-1], end))
         .values(month=TruncMonth("date"))
         .annotate(**_report_aggregates())
         .order_by()
@@ -148,16 +149,10 @@ def cash_flow_summary(user, month_key):
 
     `month_key` is a validated ``YYYY-MM`` string. Applies the shared
     reporting predicate so provider lifecycle rows, rows on not-yet-anchored
-    linked accounts, and user-confirmed transfer legs never count. The
-    category join is restricted to the
-    owner's own categories so a defensively malformed cross-user row can
-    neither move a total nor leak a foreign category name.
+    linked accounts, and user-confirmed transfer legs never count.
     """
     month_start, next_month_start = month_bounds_for_key(month_key)
-    rows = reporting_transactions(user).filter(
-        category__user=user,
-        date__gte=month_start,
-    )
+    rows = _owned_report_rows(user).filter(date__gte=month_start)
     if next_month_start is None:
         rows = rows.filter(
             date__year=month_start.year,

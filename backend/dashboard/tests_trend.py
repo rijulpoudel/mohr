@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -53,6 +54,20 @@ class DashboardTrendTests(APITestCase):
             amount=Decimal(amount),
             **kwargs,
         )
+
+    def assert_reports_agree(self, expected):
+        params = {"month": expected["month"]}
+        trend = self.client.get(self.url, params).json()["months"][-1]
+        flow = self.client.get(reverse("cash-flow-summary"), params).json()
+        today = date.fromisoformat(expected["month"] + "-01")
+        with patch("dashboard.views.reporting_date", return_value=today):
+            dashboard = self.client.get(reverse("dashboard-summary")).json()
+        self.assertEqual(trend, expected)
+        with self.subTest(report="cash flow"):
+            self.assertEqual({key: flow[key] for key in trend}, trend)
+        with self.subTest(report="dashboard"):
+            self.assertEqual(dashboard["current_month_income"], trend["income"])
+            self.assertEqual(dashboard["current_month_expenses"], trend["expenses"])
 
     def test_route_requires_authentication_before_validation(self):
         self.assertEqual(reverse("dashboard-trend"), self.url)
@@ -128,11 +143,23 @@ class DashboardTrendTests(APITestCase):
             plaid_transaction_id="test-pending",
             is_pending=True,
         )
-        params = {"month": "2026-02"}
-        last = self.client.get(self.url, params).json()["months"][-1]
-        self.assertEqual(last, month_row("2026-02", "55.00", "-9.49", 3))
-        flow = self.client.get(reverse("cash-flow-summary"), params).json()
-        self.assertEqual(last, {key: flow[key] for key in last})
+        self.assert_reports_agree(month_row("2026-02", "55.00", "-9.49", 3))
+
+    def test_archiving_owned_links_preserves_posted_bank_spending(self):
+        connection = PlaidConnection.objects.create(
+            user=self.owner, item_id="archived-trend", institution_name="Bank"
+        )
+        self.entry(
+            date(2026, 3, 2),
+            self.food,
+            "12.34",
+            source=TransactionSource.PLAID,
+            connection=connection,
+            plaid_transaction_id="test-posted",
+        )
+        Account.objects.filter(pk=self.account.pk).update(is_archived=True)
+        Category.objects.filter(pk=self.food.pk).update(is_archived=True)
+        self.assert_reports_agree(month_row("2026-03", expenses="12.34", count=1))
 
     def test_foreign_rows_and_invalid_ownership_links_do_not_count(self):
         day = date(2026, 3, 1)
@@ -149,12 +176,9 @@ class DashboardTrendTests(APITestCase):
         self.entry(day, self.food, "40.00", account=foreign)
         self.entry(day, meals, "60.00")
         self.entry(day, self.salary, "80.00", refund_category=meals)
-        params = {"month": "2026-03"}
-        last = self.client.get(self.url, params).json()["months"][-1]
-        self.assertEqual(last, month_row("2026-03"))
+        self.assert_reports_agree(month_row("2026-03"))
         self.client.force_authenticate(self.other)
-        last = self.client.get(self.url, params).json()["months"][-1]
-        self.assertEqual(last, month_row("2026-03", expenses="15.00", count=1))
+        self.assert_reports_agree(month_row("2026-03", expenses="15.00", count=1))
 
     def test_supported_date_limits_clip_only_before_year_one(self):
         self.entry(date.min, self.food, "12.00")
