@@ -38,6 +38,7 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     note: 'Groceries',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
@@ -67,7 +68,7 @@ afterEach(() => {
 })
 
 describe('fetchDashboardSummary', () => {
-  it('parses five money values and recent transactions with all fourteen fields', async () => {
+  it('parses five money values and recent transactions with all transaction fields', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {
         return jsonResponse(
@@ -118,6 +119,7 @@ describe('fetchDashboardSummary', () => {
         note: 'Paycheck',
         source: 'manual',
         provider_name: '',
+        is_planned: false,
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,
@@ -134,6 +136,7 @@ describe('fetchDashboardSummary', () => {
         note: 'Groceries',
         source: 'plaid',
         provider_name: 'Chase',
+        is_planned: false,
         is_pending: true,
         is_pending_initial_import: true,
         is_transfer: false,
@@ -162,6 +165,7 @@ describe('fetchDashboardSummary', () => {
             note: 'Groceries',
             source: 'manual',
             provider_name: '',
+            is_planned: false,
             is_pending: false,
             is_pending_initial_import: false,
             is_transfer: false,
@@ -183,6 +187,7 @@ describe('fetchDashboardSummary', () => {
       note: 'Groceries',
       source: 'manual',
       provider_name: '',
+      is_planned: false,
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
@@ -191,7 +196,7 @@ describe('fetchDashboardSummary', () => {
     })
   })
 
-  it('parses a valid fourteen-key recent transaction', async () => {
+  it('parses a valid recent transaction', async () => {
     installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {
         return jsonResponse(
@@ -308,6 +313,9 @@ describe('fetchDashboardSummary', () => {
     ['a null transaction source', summaryFixture({ recent_transactions: [transactionFixture({ source: null })] })],
     ['a numeric provider_name', summaryFixture({ recent_transactions: [transactionFixture({ provider_name: 42 })] })],
     ['an overlong provider_name', summaryFixture({ recent_transactions: [transactionFixture({ provider_name: 'x'.repeat(201) })] })],
+    ['a missing is_planned', summaryFixture({ recent_transactions: [withoutKey(transactionFixture(), 'is_planned')] })],
+    ['a planned recent transaction', summaryFixture({ recent_transactions: [transactionFixture({ is_planned: true })] })],
+    ['a string is_planned', summaryFixture({ recent_transactions: [transactionFixture({ is_planned: 'false' })] })],
     ['a numeric is_pending', summaryFixture({ recent_transactions: [transactionFixture({ is_pending: 1 })] })],
     ['a string is_pending', summaryFixture({ recent_transactions: [transactionFixture({ is_pending: 'true' })] })],
     ['a null is_pending', summaryFixture({ recent_transactions: [transactionFixture({ is_pending: null })] })],

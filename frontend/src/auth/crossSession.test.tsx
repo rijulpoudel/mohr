@@ -28,6 +28,7 @@ function summaryFixture(note: string) {
         note,
         source: 'manual',
         provider_name: '',
+        is_planned: false,
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,

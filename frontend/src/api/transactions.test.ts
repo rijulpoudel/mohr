@@ -30,6 +30,7 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     note: 'Groceries',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
@@ -83,7 +84,7 @@ afterEach(() => {
 })
 
 describe('fetchTransactions', () => {
-  it('parses the transaction list in server order with all fourteen fields', async () => {
+  it('parses the transaction list in server order with all transaction fields', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/transactions/') {
         return jsonResponse([
@@ -128,6 +129,7 @@ describe('fetchTransactions', () => {
       note: 'Groceries',
       source: 'manual',
       provider_name: '',
+      is_planned: false,
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
@@ -144,6 +146,7 @@ describe('fetchTransactions', () => {
       note: '',
       source: 'manual',
       provider_name: '',
+      is_planned: false,
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
@@ -166,6 +169,7 @@ describe('fetchTransactions', () => {
             note: 'Groceries',
             source: 'manual',
             provider_name: '',
+            is_planned: false,
             is_pending: false,
             is_pending_initial_import: false,
             is_transfer: false,
@@ -190,6 +194,7 @@ describe('fetchTransactions', () => {
         note: 'Groceries',
         source: 'manual',
         provider_name: '',
+        is_planned: false,
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,
@@ -197,6 +202,17 @@ describe('fetchTransactions', () => {
         updated_at: '2026-09-10T10:00:00Z',
       },
     ])
+  })
+
+  it('keeps a manual plan distinct from a pending import', async () => {
+    installFetchMock(() => jsonResponse([
+      transactionFixture({ is_planned: true }),
+      transactionFixture({ id: 2, source: 'plaid', is_pending: true }),
+    ]))
+
+    const [plan, pending] = await fetchTransactions()
+    expect(plan.is_planned).toBe(true)
+    expect(pending.is_planned).toBe(false)
   })
 
   it('parses is_transfer as a boolean classification flag', async () => {
@@ -246,6 +262,7 @@ describe('fetchTransactions', () => {
       note: 'Groceries',
       source: 'plaid',
       provider_name: '',
+      is_planned: false,
       is_pending: true,
       is_pending_initial_import: true,
       is_transfer: false,
@@ -307,6 +324,9 @@ describe('fetchTransactions', () => {
     ['a missing source', [withoutKey(transactionFixture(), 'source')]],
     ['a numeric provider_name', [transactionFixture({ provider_name: 42 })]],
     ['an overlong provider_name', [transactionFixture({ provider_name: 'x'.repeat(201) })]],
+    ['a missing is_planned', [withoutKey(transactionFixture(), 'is_planned')]],
+    ['a string is_planned', [transactionFixture({ is_planned: 'false' })]],
+    ['a planned bank row', [transactionFixture({ is_planned: true, source: 'plaid' })]],
     ['a numeric is_pending', [transactionFixture({ is_pending: 1 })]],
     ['a string is_pending', [transactionFixture({ is_pending: 'true' })]],
     ['a null is_pending', [transactionFixture({ is_pending: null })]],
@@ -931,6 +951,19 @@ describe('updateTransaction', () => {
     expect(transaction.note).toBe('Updated note')
   })
 
+  it('preserves an explicit false when posting a plan', async () => {
+    const mock = installFetchMock(
+      mutationHandler(() => jsonResponse(transactionFixture())),
+    )
+
+    const posted = await updateTransaction(1, { is_planned: false })
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ is_planned: false })
+    expect(posted.is_planned).toBe(false)
+  })
+
   it('PATCHes is_transfer true and false and omits it when not provided', async () => {
     const mock = installFetchMock(
       mutationHandler((url, init) => {
@@ -964,7 +997,7 @@ describe('updateTransaction', () => {
     ).toEqual({ note: 'No classification change' })
   })
 
-  it('PATCHes all seven writable fields and never server-controlled fields', async () => {
+  it('PATCHes only the requested writable transaction fields', async () => {
     const mock = installFetchMock(
       mutationHandler((url, init) => {
         if (url === '/api/transactions/11/') {

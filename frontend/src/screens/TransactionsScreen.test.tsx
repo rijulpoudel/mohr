@@ -27,6 +27,7 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     note: 'Groceries',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
@@ -7557,10 +7558,10 @@ describe('transactions CSV export', () => {
       expect(clicks[0].isConnected).toBe(false)
 
       const expected =
-        '\uFEFF"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Pending","Transaction import pending","Account import pending","Transfer"\r\n' +
-        '"2026-09-11","income","2500.00","Savings","Salary","Monthly paycheck","","manual","no","no","no","no"\r\n' +
-        '"2026-09-10","expense","12.50","Everyday Checking","Food","","","manual","no","no","no","no"\r\n' +
-        '"2026-09-09","expense","45.00","Everyday Checking","Food","Dinner","","manual","no","no","no","no"\r\n'
+        '\uFEFF"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Planned","Pending","Transaction import pending","Account import pending","Transfer"\r\n' +
+        '"2026-09-11","income","2500.00","Savings","Salary","Monthly paycheck","","manual","no","no","no","no","no"\r\n' +
+        '"2026-09-10","expense","12.50","Everyday Checking","Food","","","manual","no","no","no","no","no"\r\n' +
+        '"2026-09-09","expense","45.00","Everyday Checking","Food","Dinner","","manual","no","no","no","no","no"\r\n'
       const bytes = await download.readBytes(blob)
       expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf])
       expect(

@@ -14,6 +14,7 @@ const HEADER = [
   'Note',
   'Bank description',
   'Source',
+  'Planned',
   'Pending',
   'Transaction import pending',
   'Account import pending',
@@ -76,6 +77,7 @@ export function transactionsToCsv(
       encodeTextCell(transaction.note),
       encodeTextCell(transaction.provider_name),
       encodeCell(transaction.source),
+      encodeCell(flag(transaction.is_planned)),
       encodeCell(flag(transaction.is_pending)),
       encodeCell(flag(transaction.is_pending_initial_import)),
       // A missing account must not imply a known settled account, so its
