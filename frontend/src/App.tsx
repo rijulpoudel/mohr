@@ -1,3 +1,4 @@
+import { lazy, Suspense, type ComponentType } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { AppShell } from './AppShell'
@@ -5,14 +6,57 @@ import { GuestRoute, HomeRoute, ProtectedRoute } from './routes/guards'
 import { LoginScreen } from './screens/LoginScreen'
 import { NotFoundScreen } from './screens/NotFoundScreen'
 import { LandingScreen } from './screens/LandingScreen'
-import { AccountsScreen } from './screens/AccountsScreen'
-import { ConnectionsScreen } from './screens/ConnectionsScreen'
-import { CategoriesScreen } from './screens/CategoriesScreen'
-import { TransactionsScreen } from './screens/TransactionsScreen'
-import { BudgetsScreen } from './screens/BudgetsScreen'
 import { DashboardScreen } from './screens/DashboardScreen'
-import { CashFlowScreen } from './screens/CashFlowScreen'
 import { RegisterScreen } from './screens/RegisterScreen'
+
+function PageLoadError() {
+  return (
+    <div className="screen" role="alert">
+      <p>We couldn’t load this page. Check your connection and reload to try again.</p>
+      <button type="button" className="btn" onClick={() => window.location.reload()}>
+        Reload page
+      </button>
+    </div>
+  )
+}
+
+// Keep the shell and session guards mounted while the requested page loads.
+// Reloading also picks up new asset URLs after a deployment.
+function lazyScreen(load: () => Promise<ComponentType>) {
+  const Screen = lazy(async () => {
+    try {
+      return { default: await load() }
+    } catch {
+      return { default: PageLoadError }
+    }
+  })
+  return function LazyScreen() {
+    return (
+      <Suspense fallback={<p className="screen" role="status">Loading…</p>}>
+        <Screen />
+      </Suspense>
+    )
+  }
+}
+
+const CashFlowScreen = lazyScreen(
+  async () => (await import('./screens/CashFlowScreen')).CashFlowScreen,
+)
+const AccountsScreen = lazyScreen(
+  async () => (await import('./screens/AccountsScreen')).AccountsScreen,
+)
+const ConnectionsScreen = lazyScreen(
+  async () => (await import('./screens/ConnectionsScreen')).ConnectionsScreen,
+)
+const CategoriesScreen = lazyScreen(
+  async () => (await import('./screens/CategoriesScreen')).CategoriesScreen,
+)
+const TransactionsScreen = lazyScreen(
+  async () => (await import('./screens/TransactionsScreen')).TransactionsScreen,
+)
+const BudgetsScreen = lazyScreen(
+  async () => (await import('./screens/BudgetsScreen')).BudgetsScreen,
+)
 
 function App() {
   return (

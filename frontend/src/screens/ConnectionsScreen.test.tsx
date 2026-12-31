@@ -874,7 +874,8 @@ describe('connections error handling', () => {
     await user.click(
       within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', { name: 'Accounts' }),
     )
-    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    await screen.findByText(/No accounts yet/)
+    expect(screen.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
 
     await act(async () => {
       pending.resolve(jsonResponse({ detail: 'Authentication credentials were not provided.' }, 401))
