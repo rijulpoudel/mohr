@@ -7,12 +7,15 @@ import { reportingDate } from '../format/reporting'
 import { normalizeTransactionAmount } from '../format/transactionAmount'
 import { dueDate, frequencyLabel, isCalendarDate } from '../planning/calendar'
 import { detectRecurring, type Suggestion } from '../planning/detection'
-import type { Bill, BillInput, PlanningAccount } from '../planning/types'
+import { nextUnpaid } from '../planning/payments'
+import type { Bill, BillInput, Payment, PlanningAccount } from '../planning/types'
 import { ChargeEvidence } from './DetectedPayments'
 import styles from './BillsScreen.module.css'
 
 type BillEditorProps = {
   bill?: Bill
+  payments?: Payment[]
+  checkSchedule: (id: number) => Promise<boolean>
   suggestion?: Suggestion
   accounts: PlanningAccount[]
   today: string
@@ -38,7 +41,7 @@ async function isCurrent(suggestion: Suggestion) {
 }
 
 export function BillEditor({
-  bill, suggestion, accounts, today, busy, setBusy, handleError, onSaved, onRefresh,
+  bill, payments, checkSchedule, suggestion, accounts, today, busy, setBusy, handleError, onSaved, onRefresh,
 }: BillEditorProps) {
   const initial = bill ?? suggestion?.input
   const [kind, setKind] = useState(initial?.kind ?? 'bill')
@@ -48,7 +51,8 @@ export function BillEditor({
   const cancel = useRef<HTMLButtonElement>(null)
   const remove = useRef<HTMLButtonElement>(null)
   const restoreDeleteFocus = useRef(false)
-  const nextDue = initial ? dueDate(initial) ?? '' : today
+  const openIndex = bill && nextUnpaid(bill, payments).next_index
+  const nextDue = initial ? dueDate(initial, openIndex) ?? '' : today
   const active = accounts.filter(account => !account.is_archived)
   const account = initial ? active.find(item => item.id === initial.account) : active.length === 1 ? active[0] : null
 
@@ -63,7 +67,8 @@ export function BillEditor({
     setBusy(true)
     setError('')
     try {
-      if (suggestion && !await isCurrent(suggestion)) {
+      if ((suggestion && !await isCurrent(suggestion)) ||
+          (bill && !deleting && !await checkSchedule(bill.id))) {
         setStale(true)
         return
       }
@@ -117,6 +122,13 @@ export function BillEditor({
     if (next !== nextDue || frequency !== bill.frequency) {
       patch.start_date = next
       patch.next_index = 0
+    } else if (openIndex !== undefined && (patch.name || patch.account || patch.amount)) {
+      if (payments?.some(row => row.bill === bill.id && !row.ignored && row.index > openIndex)) {
+        return setError('A later bill is already paid. Review the earlier unpaid date or choose a new next due date first.')
+      }
+      // New terms apply from the first unpaid date. They must not turn a
+      // previously matched charge into an overdue bill at the new price.
+      if (openIndex > bill.next_index) patch.next_index = openIndex
     }
     void submit(() => updateBill(bill.id, patch), 'Schedule updated.')
   }
@@ -178,7 +190,7 @@ export function BillEditor({
             {bill ? 'Save changes' : suggestion && kind === 'subscription' ? 'Save subscription' : 'Save bill'}
           </button>
         )}
-        {bill && (
+        {bill && !stale && (
           <div className={styles.edits}>
             <button type="button" className="btn btn-secondary" disabled={busy || (bill.paused && !account)}
               onClick={() => void submit(

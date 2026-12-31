@@ -101,6 +101,37 @@ class BillReview(models.Model):
             )
 
 
+class IgnoredPayment(models.Model):
+    """Keep a user's correction for this specific charge and due date only."""
+
+    bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="+")
+    transaction = models.ForeignKey(
+        "transactions.Transaction", on_delete=models.CASCADE, related_name="+"
+    )
+    due_date = models.DateField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("bill", "transaction", "due_date"),
+                name="planning_one_payment_correction",
+            ),
+        ]
+
+    def clean(self):
+        if (
+            self.bill_id
+            and self.transaction_id
+            and (
+                self.transaction.user_id != self.bill.user_id
+                or self.transaction.account_id != self.bill.account_id
+            )
+        ):
+            raise ValidationError(
+                {"transaction": "Choose a charge on the bill's account."}
+            )
+
+
 class SpendPlan(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="spend_plan"

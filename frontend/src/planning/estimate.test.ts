@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { addDays } from './calendar'
 import { estimate, planAmount } from './estimate'
-import type { Bill, PlanningData, ReservedExpense, SpendPlan } from './types'
+import type { Bill, Payment, PlanningData, ReservedExpense, SpendPlan } from './types'
 
 const today = '2028-02-15'
 const now = Date.parse(today + 'T12:00:00Z')
@@ -14,6 +15,10 @@ const plan: SpendPlan = {
 const debit: ReservedExpense = {
   id: 11, account: 1, note: 'Lunch', date: today, amount: '5.25', status: 'pending',
 }
+const payment: Payment = {
+  bill: bill.id, transaction: 12, index: 1, date: today, due_date: today,
+  amount: bill.amount, name: bill.name, ignored: false,
+}
 function sample(): PlanningData {
   return {
     accounts: [{
@@ -25,6 +30,47 @@ function sample(): PlanningData {
 }
 
 describe('payday estimate', () => {
+  it('releases exactly the amount that left checking when a bill posts', () => {
+    const data = sample()
+    data.bills = [{ ...bill, name: 'Ridge Mobile', amount: '56.00', start_date: today, frequency: 'monthly' }]
+    const before = estimate(data, plan, today, now)
+    data.accounts[0].current_balance = '204.00'
+    data.payments = [{ ...payment, index: 0, name: 'Ridge Mobile', amount: '56.00' }]
+    const posted = estimate(data, plan, today, now)
+    expect(before.reserved).toBe(6125n)
+    expect(posted.reserved).toBe(525n)
+    expect(posted.available).toBe(3375n)
+    expect(posted.available).toBe(before.available)
+    data.payments[0].ignored = true
+    expect(estimate(data, plan, today, now).available).toBe(-2225n)
+    data.payments[0].ignored = false
+    expect(estimate(data, plan, today, now)).toEqual(posted)
+    data.payments = []
+    data.accounts[0].current_balance = '260.00'
+    expect(estimate(data, plan, today, now)).toEqual(before)
+  })
+
+  it('preserves older and future payments, pending holds and planned debits', () => {
+    const data = sample()
+    data.payments = [payment]
+    data.expenses.push({ ...debit, id: 13, status: 'planned', note: 'Snack', amount: '0.01' })
+    const result = estimate(data, plan, today, now)
+    expect(result.rows.filter(row => row.kind === 'subscription').map(row => row.date)).toEqual([
+      '2028-02-08', '2028-02-22', '2028-02-29',
+    ])
+    expect(result.reserved).toBe(5026n)
+    expect(estimate(data, plan, today, now, { 'expense-11': 'bill-1-' + today }).available).toBeNull()
+    data.accounts[0].sync_status = 'stale'
+    expect(estimate(data, plan, today, now).available).toBeNull()
+  })
+
+  it('withholds an estimate at the schedule index limit even when the last date was paid', () => {
+    const data = sample()
+    data.bills = [{ ...bill, start_date: addDays(today, -52000 * 7), next_index: 51999 }]
+    data.payments = [{ ...payment, index: 52000 }]
+    expect(estimate(data, plan, today, now).available).toBeNull()
+  })
+
   it('counts overdue, today, leap day and payday, excluding pauses, other accounts and later plans', () => {
     const data = sample()
     data.bills.push({ ...bill, id: 2, paused: true }, { ...bill, id: 3, account: 2 })

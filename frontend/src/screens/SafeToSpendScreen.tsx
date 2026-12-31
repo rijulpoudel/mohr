@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fetchPlanning } from '../api/planning'
 import { MohrSeal } from '../components/MohrSeal'
 import { demoDocument } from '../demo/mode'
-import { decimalToCents, formatMoney } from '../format/money'
+import { decimalToCents, formatMoney, sumMoney } from '../format/money'
 import { reportingDate } from '../format/reporting'
-import { formatDay } from '../planning/calendar'
+import { addDays, formatDay } from '../planning/calendar'
 import {
   centsString, estimate, matchOptions, planAmount, possibleOverlap,
   type Matches, type Reservation,
@@ -22,8 +22,9 @@ function money(value: bigint) {
 const kinds = { subscription: 'Subscription', bill: 'Bill', pending: 'Pending', planned: 'Planned' }
 const reviewLifetime = 15 * 60_000
 
-function Commitments({ rows, matches, onMatch, today }: {
+function Commitments({ rows, matches, onMatch, today, paid }: {
   rows: Reservation[]
+  paid: string[]
   matches: Matches
   onMatch: (next: Matches) => void
   today: string
@@ -34,6 +35,15 @@ function Commitments({ rows, matches, onMatch, today }: {
         <h3 id="reserved-title">Bills and upcoming charges</h3>
         <Link to="/bills">Manage bills →</Link>
       </div>
+      {!!paid.length && (
+        <div className={styles.paid}>
+          <span>
+            <strong>{formatMoney(sumMoney(paid))} paid</strong>
+            {' · '}{paid.length} {paid.length === 1 ? 'match' : 'matches'} in the last 30 days, already in your posted balance.
+          </span>
+          <Link to="/bills#matched-payments">Review matched payments</Link>
+        </div>
+      )}
       {rows.length === 0 ? (
         <p>No scheduled bills, pending debits or planned expenses for this account through payday.</p>
       ) : (
@@ -161,9 +171,15 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
   const account = data.accounts.find(row => row.id === plan.account)
   const today = reportingDate()
   const result = estimate(data, plan, today, now, matches)
+  const bills = new Set(data.bills.filter(bill => bill.account === plan.account).map(bill => bill.id))
+  const since = addDays(today, -29)
+  const paid = (data.payments ?? []).filter(row =>
+    !row.ignored && bills.has(row.bill) && row.date >= since && row.due_date <= plan.payday)
+    .map(row => row.amount)
   const { available, projected, reserved, problem } = result
   const reviewed = demoDocument || (review !== null && review.date === today &&
     now >= review.time && now - review.time < reviewLifetime)
+  const refreshOnReturn = useEffectEvent(reload)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
@@ -172,7 +188,10 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
         request.current?.abort()
         setChecking(false)
         setReview(null)
-      } else setNow(Date.now())
+      } else {
+        setNow(Date.now())
+        refreshOnReturn()
+      }
     }
     document.addEventListener('visibilitychange', expire)
     return () => {
@@ -253,7 +272,7 @@ function SpendReview({ data, plan, onEdit, reload, handleError }: {
       <Breakdown plan={plan} balance={account?.sync_status === 'importing' ? undefined : account?.current_balance}
         projected={reviewed ? projected : null} reserved={reserved} onEdit={onEdit} />
       {(!problem || result.rows.length > 0) && (
-        <Commitments rows={result.rows} today={today} matches={matches} onMatch={next => {
+        <Commitments rows={result.rows} paid={paid} today={today} matches={matches} onMatch={next => {
           request.current?.abort()
           setChecking(false)
           setMatches(next)

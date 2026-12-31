@@ -129,6 +129,21 @@
 .subtotal :is(dt,dd) { font-weight: 675; color: var(--color-text); }
 .breakdown p { padding-top: .25rem; }
 .commitments { grid-column: 1 / -1; }
+.paid {
+  margin-block: .65rem;
+  padding: .4rem .85rem;
+  display: flex;
+  align-items: center;
+  gap: .125rem .875rem;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: .875rem;
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  background: var(--color-wash);
+}
+.paid strong { color: var(--color-positive); }
+.paid a { display: inline-flex; min-height: 44px; align-items: center; font-weight: 650; }
 .commitments ul { list-style: none; padding: 0; margin: .35rem 0 0; }
 .commitments li { padding: .85rem 0; border-block-start: 1px solid var(--color-hairline); }
 .charge { display: grid; grid-template-columns: 9rem 1fr auto; align-items: center; gap: .5rem; }

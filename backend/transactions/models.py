@@ -75,6 +75,9 @@ class Transaction(models.Model):
         related_name="transactions",
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Set only when an existing plan or pending hold posts in place.
+    # For charges entered as posted, created_at already records that event.
+    posted_at = models.DateTimeField(null=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     @property

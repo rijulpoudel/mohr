@@ -5,7 +5,7 @@ import {
 } from '../test/testUtils'
 import {
   createBill, deleteBill, deleteSpendPlan, fetchChargeHistory, fetchPlanning,
-  saveSpendPlan, setDismissed, updateBill,
+  saveSpendPlan, setDismissed, setPaymentIgnored, updateBill,
 } from './planning'
 
 const account: PlanningAccount = {
@@ -23,7 +23,64 @@ const plan: SpendPlan = {
 const expense: ReservedExpense = {
   id: 3, account: 7, amount: '10.00', date: '2028-02-27', note: '', status: 'pending',
 }
-const snapshot = { accounts: [account], bills: [bill], plan, expenses: [expense] }
+const snapshot = { accounts: [account], bills: [bill], plan, expenses: [expense], payments: [] }
+
+describe('posted bill payments', () => {
+  const payment = {
+    bill: 18, transaction: 77, index: 1, date: '2024-03-01', due_date: '2024-02-29',
+    name: 'Bus pass', amount: '29.99', ignored: false,
+  }
+  const paid = {
+    ...snapshot, bills: [{ ...bill, start_date: '2024-01-31' }], payments: [payment],
+  }
+  it('requests posted matches in the balance snapshot for the current reporting day', async () => {
+    const mock = installFetchMock(() => jsonResponse(paid))
+    await expect(fetchPlanning()).resolves.toEqual(paid)
+    const headers = new Headers(mock.mock.calls[0][1]?.headers)
+    expect(headers.get('X-Mohr-Payments')).toBe('1')
+    expect(headers.get('X-Mohr-Time-Zone')).toBeTruthy()
+    expect(requestLog(mock)).toEqual(['GET /api/planning/'])
+  })
+
+  it.each([
+    { payments: undefined }, { payments: [null] }, { payments: [payment, { ...payment, transaction: 78 }] },
+    { payments: [payment, { ...payment, index: 2, date: '2024-03-31', due_date: '2024-03-31' }] },
+    { accounts: [{ ...account, is_archived: true }] },
+    { bills: [{ ...paid.bills[0], paused: true }] },
+    { bills: [{ ...paid.bills[0], next_index: 2 }] },
+    { bills: [{ ...paid.bills[0], start_date: '9999-01-31' }],
+      payments: [{ ...payment, due_date: '9999-02-28', date: '9999-02-28' }] },
+    ...[
+      { transaction: 0 }, { transaction: expense.id }, { bill: 13 }, { name: '' }, { ignored: 0 },
+      { amount: '9.99' }, { due_date: '2024-02-28' }, { index: 1.2 }, { index: -1 },
+      { date: '2024-02-26' }, { date: '2024-03-03' }, { date: '2024-02-30' }, { extra: 1 },
+    ].map(change => ({ payments: [{ ...payment, ...change }] })),
+  ])('rejects inconsistent payment evidence before it can reduce reserves %#', async patch => {
+    installFetchMock(() => jsonResponse({ ...paid, ...patch }))
+    await expect(fetchPlanning()).rejects.toThrow('Unexpected server response.')
+  })
+
+  it('sends only the expected due date and correction, with CSRF protection', async () => {
+    setCsrfCookie()
+    const mock = installFetchMock(path => path === '/api/auth/csrf/' ? jsonResponse({}) : emptyResponse())
+    for (const ignored of [true, false]) {
+      await setPaymentIgnored(payment, ignored)
+      const [path, init] = mock.mock.calls.at(-1)!
+      expect(path).toBe('/api/planning/bills/18/payments/77/')
+      expect(init?.method).toBe('PUT')
+      expect(new Headers(init?.headers).get('X-CSRFToken')).toBe(CSRF_TOKEN)
+      expect(JSON.parse(String(init?.body))).toEqual({ ignored, due_date: payment.due_date })
+    }
+  })
+
+  it('rejects invalid correction identifiers before any request', async () => {
+    const mock = installFetchMock(() => emptyResponse())
+    for (const patch of [{ bill: 0 }, { transaction: 0 }, { transaction: 1.1 }, { due_date: '2024-02-30' }]) {
+      await expect(setPaymentIgnored({ ...payment, ...patch }, true)).rejects.toThrow()
+    }
+    expect(mock).not.toHaveBeenCalled()
+  })
+})
 
 describe('recurring payment review', () => {
   const charge = { id: 1, name: 'Bus pass', date: '2028-01-31', account: 7, amount: '29.99', review: null }

@@ -1,16 +1,18 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { updateBill } from '../api/planning'
+import { fetchPlanning, updateBill } from '../api/planning'
 import { ApiError, userMessage } from '../api/types'
 import { EntrySheet } from '../components/EntrySheet'
 import { clampedPercent, decimalToCents, formatMoney, sumMoney } from '../format/money'
 import { reportingDate } from '../format/reporting'
-import { addDays, datesThrough, dueDate, formatDay, frequencyLabel } from '../planning/calendar'
+import { addDays, dueDate, formatDay, frequencyLabel } from '../planning/calendar'
 import type { Suggestion } from '../planning/detection'
-import type { Bill, BillInput } from '../planning/types'
+import { nextUnpaid, unpaidDatesThrough } from '../planning/payments'
+import type { Bill, BillInput, Payment, PlanningData } from '../planning/types'
 import { usePlanning } from '../planning/usePlanning'
 import { BillEditor } from './BillEditor'
 import { DetectedPayments } from './DetectedPayments'
+import { MatchedPayments } from './MatchedPayments'
 import styles from './BillsScreen.module.css'
 
 const headingId = 'bill-editor-heading'
@@ -22,6 +24,13 @@ type Change = { id: number, patch: Partial<BillInput> }
 type Editor = { id: number, revision: number, suggestion?: Suggestion }
 type Notice = { message: string, undo?: Change, focus?: 'add' | number }
 
+function scheduleState(data: PlanningData, id: number) {
+  return JSON.stringify([
+    data.bills.find(row => row.id === id),
+    data.payments?.filter(row => row.bill === id) ?? [],
+  ])
+}
+
 function dayRange(start: string, end: string) {
   const last = start.slice(0, 7) === end.slice(0, 7)
     ? Number(end.slice(8))
@@ -29,11 +38,11 @@ function dayRange(start: string, end: string) {
   return `${shortDate.format(new Date(start))}–${last}`
 }
 
-function Outlook({ bills, today }: { bills: Bill[], today: string }) {
+function Outlook({ bills, today, payments }: { bills: Bill[], today: string, payments?: Payment[] }) {
   const end = addDays(today, 29)
   const charges = bills.flatMap(bill => {
-    const dates = datesThrough(bill, end)
-    if (!bill.paused && (!dueDate(bill) || dates.length === 400)) return [null]
+    const dates = unpaidDatesThrough(bill, end, payments)
+    if (!bill.paused && (!dueDate(nextUnpaid(bill, payments)) || dates.length === 400)) return [null]
     return dates.filter(date => date >= today).map(date => ({ date, bill }))
   })
   if (charges.includes(null)) {
@@ -104,13 +113,17 @@ export function BillsScreen() {
   const today = reportingDate()
   const busy = saving || loading
   const bills = data?.bills ?? []
+  const payments = data?.payments
   const accounts = new Map(data?.accounts.map(account => [account.id, account]))
   const editorBill = bills.find(bill => bill.id === editor.id)
   const editorTitle = editorBill ? 'Edit bill' : editor.suggestion ? 'Review payment' : 'Add bill'
   const canAdd = data?.accounts.some(account => !account.is_archived)
   const visible = bills
     .filter(bill => filter === 'All' || (filter === 'Subscriptions' ? bill.kind === 'subscription' : bill.paused))
-    .map(bill => ({ bill, date: dueDate(bill) }))
+    .map(schedule => {
+      const bill = nextUnpaid(schedule, payments)
+      return { bill, date: dueDate(bill), originalIndex: schedule.next_index }
+    })
     .sort((a, b) => Number(a.bill.paused) - Number(b.bill.paused)
       || (a.date ?? '').localeCompare(b.date ?? '') || a.bill.name.localeCompare(b.bill.name))
 
@@ -126,6 +139,24 @@ export function BillsScreen() {
     }
   }, [loading, notice])
 
+  useEffect(() => {
+    function refreshOnReturn() {
+      if (document.hidden || busy || document.querySelector('dialog[open]')) return
+      setNotice(null)
+      setFailure('')
+      setComplete(previous => previous + 1)
+      reload()
+    }
+    document.addEventListener('visibilitychange', refreshOnReturn)
+    return () => document.removeEventListener('visibilitychange', refreshOnReturn)
+  }, [busy, reload])
+
+  // A charge can clear or reverse while the user is viewing this schedule.
+  // Check the exact occurrence before persisting a manual advance or edit.
+  async function checkSchedule(id: number) {
+    return !!data && scheduleState(data, id) === scheduleState(await fetchPlanning(), id)
+  }
+
   function openEditor(id: number, suggestion?: Suggestion) {
     if (busy) return
     setEditor(previous => ({ id, revision: previous.revision + 1, suggestion }))
@@ -137,6 +168,11 @@ export function BillsScreen() {
     setSaving(true)
     setFailure('')
     try {
+      if (patch.next_index !== undefined && !await checkSchedule(id)) {
+        setNotice({ message: 'Your payments changed. Review the latest schedule before trying again.', focus: id })
+        reload()
+        return
+      }
       await updateBill(id, patch)
       if (patch.paused === false && filter === 'Paused') setFilter('All')
       setNotice({ message, undo, focus: id })
@@ -179,7 +215,15 @@ export function BillsScreen() {
               <Link className="btn" to="/accounts#account-create-heading">Add account</Link>
             </div>
           )}
-          {!!bills.length && <Outlook bills={bills} today={today} />}
+          {!!bills.length && <Outlook bills={bills} today={today} payments={payments} />}
+          {!!payments?.length && (
+            <MatchedPayments payments={payments} bills={bills} accounts={data.accounts} busy={busy}
+              setBusy={setSaving} handleError={handleError} reload={() => {
+                setNotice(null)
+                setFailure('')
+                reload()
+              }} />
+          )}
           {canAdd && (
             <DetectedPayments key={complete} accounts={data.accounts} bills={bills} today={today}
               busy={busy} setBusy={setSaving} handleError={handleError} headingId={headingId}
@@ -203,7 +247,7 @@ export function BillsScreen() {
                   </div>
                 </header>
                 <p className={styles.instructions}>
-                  Choose a bill to edit. The check mark advances the due date without paying the bill.
+                  Mohr matches posted charges automatically. Use the check mark to skip a date or handle a payment yourself.
                 </p>
                 {notice && (
                   <div className={styles.notice} role="status">
@@ -218,9 +262,9 @@ export function BillsScreen() {
                 {failure && <p role="alert" className={styles.error}>{failure}</p>}
                 {visible.length === 0 && <p className={styles.empty}>No {filter === 'Paused' ? 'paused schedules' : 'subscriptions'}.</p>}
                 <ul className={styles.list}>
-                  {visible.map(({ bill, date }) => {
+                  {visible.map(({ bill, date, originalIndex }) => {
                     const account = accounts.get(bill.account)
-                    const next = dueDate(bill, bill.next_index + 1)
+                    const next = dueDate(nextUnpaid({ ...bill, next_index: bill.next_index + 1 }, payments))
                     const status = bill.paused ? 'Paused' : !date ? 'Change date'
                       : date < today ? 'Overdue' : date === today ? 'Today' : ''
                     return (
@@ -256,12 +300,12 @@ export function BillsScreen() {
                           </button>
                         ) : (
                           <button type="button" className={styles.advance} aria-label={`Mark ${bill.name} handled`}
-                            aria-disabled={busy} disabled={!next} title="Mark handled"
+                            aria-disabled={busy} disabled={!date || !next} title="Mark handled"
                             onClick={() => {
                               if (next) void change(
                                 { id: bill.id, patch: { next_index: bill.next_index + 1 } },
                                 `${bill.name} is next due ${formatDay(next)}.`,
-                                { id: bill.id, patch: { next_index: bill.next_index } },
+                                { id: bill.id, patch: { next_index: originalIndex } },
                               )
                             }}>
                             <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>
@@ -278,6 +322,7 @@ export function BillsScreen() {
             <section>
               <h3 id={headingId}>{editorTitle}</h3>
               <BillEditor key={editor.revision} bill={editorBill} suggestion={editor.suggestion}
+                payments={payments} checkSchedule={checkSchedule}
                 accounts={data.accounts} today={today}
                 onRefresh={() => {
                   setComplete(previous => previous + 1)

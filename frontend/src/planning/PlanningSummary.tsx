@@ -5,6 +5,7 @@ import { formatMoney } from '../format/money'
 import { reportingDate } from '../format/reporting'
 import { dueDate, formatDay } from './calendar'
 import { centsString, estimate } from './estimate'
+import { nextUnpaid } from './payments'
 import { usePlanning } from './usePlanning'
 import styles from './PlanningSummary.module.css'
 
@@ -16,7 +17,7 @@ export function PlanningSummary() {
   const next = data?.bills
     .filter(bill => !bill.paused)
     .flatMap(bill => {
-      const date = dueDate(bill)
+      const date = dueDate(nextUnpaid(bill, data.payments))
       return date ? [{ bill, date }] : []
     }).sort((a, b) => a.date.localeCompare(b.date))[0]
   const plan = data?.plan
