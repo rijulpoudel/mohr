@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import {
@@ -75,13 +75,14 @@ describe('first transaction setup', () => {
     })
     renderApp('/transactions#transaction-create-heading')
     const balance = await screen.findByLabelText('Opening balance')
-    expect(screen.getByRole('heading', { name: 'Add transaction' })).toHaveFocus()
+    const heading = screen.getByRole('heading', { name: 'Add transaction' })
+    await waitFor(() => expect(heading).toHaveFocus())
     await user.type(screen.getByLabelText('Note'), 'Lunch')
     await user.type(screen.getByLabelText('Amount'), '5')
     await user.type(balance, '200')
     await user.keyboard('{Enter}')
     const name = await screen.findByLabelText('Expense category name')
-    expect(name).toHaveFocus()
+    await waitFor(() => expect(name).toHaveFocus())
     const accountWrite = calls(mock, '/api/accounts/', 'POST')
     expect(accountWrite).toHaveLength(1)
     expect(JSON.parse(String(accountWrite[0][1]?.body))).toEqual({
@@ -99,7 +100,7 @@ describe('first transaction setup', () => {
       name: 'Food', category_type: 'expense',
     })
     expect(new Headers(categoryWrite[0][1]?.headers).get('X-CSRFToken')).toBe(CSRF_TOKEN)
-    expect(screen.getByLabelText('Amount')).toHaveFocus()
+    await waitFor(() => expect(screen.getByLabelText('Amount')).toHaveFocus())
     expect(screen.getByLabelText('Note')).toHaveValue('Lunch')
     expect(screen.getByLabelText('New transaction category')).toHaveValue('12')
     expect(screen.getByLabelText('Amount')).toHaveValue('5')
@@ -205,7 +206,7 @@ describe('first transaction setup', () => {
     })
     expect(calls(mock, '/api/categories/', 'POST')).toHaveLength(0)
     expect(screen.getByLabelText('New transaction category')).toHaveValue('12')
-    expect(screen.getByLabelText('Amount')).toHaveFocus()
+    await waitFor(() => expect(screen.getByLabelText('Amount')).toHaveFocus())
   })
 
   it('blocks duplicate submissions and type changes while saving, then clears expired sessions', async () => {

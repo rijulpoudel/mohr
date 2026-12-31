@@ -71,6 +71,14 @@ const TRANSFER_LOCKED_HINT = 'Wait for posting or history import before marking.
 const SUMMARY_CAPTION =
   'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Refunds count as money in here. Dashboard, Cash Flow, and budgets exclude transfers and subtract refunds from spending.'
 const UNCATEGORIZED_LABEL = 'Uncategorized'
+const graphemes = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : null
+
+function categoryInitial(name: string | undefined): string {
+  if (!name) return '?'
+  return graphemes?.segment(name).containing(0)?.segment ?? Array.from(name)[0]
+}
 
 function monthSubtotal(
   rows: readonly LedgerRow[],
@@ -402,7 +410,7 @@ function TransactionItem({
   const accountName = accountById.get(transaction.account)?.name
   const categoryName = categoryById.get(reportingCategory(transaction))?.name
   const context = transactionContext(transaction, categoryName, accountName)
-  const mark = (categoryName ?? '?').slice(0, 1) || '?'
+  const mark = categoryInitial(categoryName)
   const hasNote = transaction.note.trim() !== ''
   const title = hasNote ? transaction.note : categoryName ?? UNCATEGORIZED_LABEL
   // Keep the sign of the bank movement, even when it offsets spending.
