@@ -2,7 +2,6 @@ from datetime import date
 from decimal import Decimal
 
 from django.db.models import Count, DecimalField, Q, Sum
-from django.utils import timezone
 
 from accounts.selectors import owned_accounts_with_balances
 from budgets.selectors import budgets_with_spending
@@ -94,9 +93,9 @@ def recent_transactions(user):
     return list(counting_transactions(user)[:5])
 
 
-def dashboard_summary(user):
+def dashboard_summary(user, *, today: date):
     """Aggregate dashboard values for the authenticated user."""
-    month_start, next_month_start = month_bounds(timezone.localdate())
+    month_start, next_month_start = month_bounds(today)
     income_total, expense_total = current_month_totals(
         user,
         month_start,
