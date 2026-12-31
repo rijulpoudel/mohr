@@ -1814,19 +1814,40 @@ a {
 }
 
 .connection-list {
+  display: grid;
+  gap: var(--space-4);
   list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--color-border);
+}
+
+.connections-empty,
+.connection-item {
+  background: var(--color-surface);
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+}
+
+.connections-empty {
+  padding-block: clamp(2.5rem, 8vw, 5rem);
+  text-align: center;
+}
+
+.connections-empty h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 1.0625rem;
+  letter-spacing: -.025em;
+}
+
+.connections-empty p {
+  color: var(--color-muted);
+  font-size: .875rem;
+  margin: 0;
 }
 
 .connect-bank {
   margin-block-end: var(--space-6);
-}
-
-.connection-item {
-  padding-block: var(--space-3);
-  border-bottom: 1px solid var(--color-border);
 }
 
 .connection-main {

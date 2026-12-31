@@ -282,6 +282,18 @@ export function ConnectBankButton({
         />
       )}
       <div className={styles.panel}>
+        <svg
+          className={styles.bank}
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="m2 8 10-5 10 5v1H2zM5 12v5m5-5v5m4-5v5m5-5v5M2 20h20" />
+        </svg>
         <div className={styles.details}>
           {production && configuration.item_limit !== null ? (
             <>
@@ -301,9 +313,8 @@ export function ConnectBankButton({
           {!configuration.can_connect && !inFlight && (
             <p>
               {configuration.item_limit === null
-                ? 'Bank linking is off.'
-                : 'New connections are unavailable for this account right now.'}{' '}
-              <Link to="/accounts">Add an account manually</Link>
+                ? 'Bank linking is off. You can still track balances and record transactions manually.'
+                : 'New connections are unavailable for this account right now.'}
             </p>
           )}
           {production && configuration.can_connect && !inFlight && (
@@ -317,6 +328,11 @@ export function ConnectBankButton({
             </label>
           )}
         </div>
+        {!configuration.can_connect && !inFlight && (
+          <Link className="btn btn-secondary" to="/accounts#account-create-heading">
+            Add an account manually
+          </Link>
+        )}
         {configuration.can_connect && (
           <button
             type="button"
