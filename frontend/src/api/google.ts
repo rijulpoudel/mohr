@@ -7,6 +7,7 @@ export type GoogleIntent = 'sign-in' | 'link'
 export interface GoogleConfig {
   enabled: boolean
   linked: boolean
+  private_pilot?: true
 }
 
 const MALFORMED_RESPONSE_MESSAGE = 'Unexpected server response.'
@@ -35,11 +36,17 @@ export function parseGoogleConfig(
 ): GoogleConfig {
   const malformed = () =>
     new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
-  if (status !== 200) throw malformed()
-  if (!isRecord(payload) || !hasExactKeys(payload, GOOGLE_CONFIG_KEYS)) {
-    throw malformed()
+  if (status !== 200 || !isRecord(payload)) throw malformed()
+  if (
+    payload.private_pilot === true &&
+    payload.enabled === false &&
+    payload.linked === false &&
+    hasExactKeys(payload, [...GOOGLE_CONFIG_KEYS, 'private_pilot'])
+  ) {
+    return { enabled: false, linked: false, private_pilot: true }
   }
   if (
+    !hasExactKeys(payload, GOOGLE_CONFIG_KEYS) ||
     typeof payload.enabled !== 'boolean' ||
     typeof payload.linked !== 'boolean'
   ) {

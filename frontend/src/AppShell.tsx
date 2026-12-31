@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
+import { privatePilot } from './auth/privatePilot'
 import { MohrMark } from './components/MohrMark'
 import { ThemeToggle } from './components/ThemeToggle'
 import { DemoBar } from './demo/DemoBar'
@@ -133,7 +134,7 @@ export function AppShell() {
   const authenticated = status === 'authenticated'
   // Marketing chrome belongs only on the signed-out landing; every private
   // route, auth form, and not-found screen keeps the standard shell.
-  const publicLanding = status === 'unauthenticated' && pathname === '/'
+  const publicLanding = !privatePilot && status === 'unauthenticated' && pathname === '/'
   const [menuOpen, setMenuOpen] = useState(false)
   const [previousAuthenticated, setPreviousAuthenticated] = useState(
     authenticated,
@@ -232,7 +233,10 @@ export function AppShell() {
         <header className="site-header">
           <div className="site-header-inner">
             <h1 className="brand">
-              <Link to="/" onClick={() => setMenuOpen(false)}>
+              <Link
+                to={privatePilot && !authenticated ? '/login' : '/'}
+                onClick={() => setMenuOpen(false)}
+              >
                 <MohrMark size={36} />
                 <span>Mohr</span>
               </Link>
