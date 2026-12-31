@@ -79,7 +79,12 @@
   cursor: pointer;
 }
 
-.close:hover {
+.close:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.close:enabled:hover {
   background: var(--color-wash);
   color: var(--color-text);
 }

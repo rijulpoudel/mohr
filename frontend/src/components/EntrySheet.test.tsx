@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { EntrySheet } from './EntrySheet'
 
-function Fixture({ revision = 0 }: { revision?: number }) {
+function Fixture({ revision = 0, busy, error }: { revision?: number; busy?: boolean; error?: string }) {
   return (
     <StrictMode>
       <a href="#account-create-heading" data-entry-trigger="account-create-heading">
@@ -12,9 +12,10 @@ function Fixture({ revision = 0 }: { revision?: number }) {
       </a>
       <button type="button" data-entry-trigger="account-create-heading">Start here</button>
       <button type="button" data-entry-trigger="other">Other</button>
-      <EntrySheet headingId="account-create-heading" label="Add account" completeKey={revision}>
+      <EntrySheet headingId="account-create-heading" label="Add account" completeKey={revision} busy={busy}>
         <section>
           <h3 id="account-create-heading" tabIndex={-1}>Add account</h3>
+          {error && <p role="alert">{error}</p>}
           <label>Name<input /></label>
         </section>
       </EntrySheet>
@@ -106,6 +107,55 @@ describe('EntrySheet', () => {
     await user.click(screen.getByRole('link'))
     expect(screen.getByRole('dialog')).toBeVisible()
     view.unmount()
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('keeps the draft visible during a save and allows dismissal after an error', async () => {
+    const user = userEvent.setup()
+    const view = render(<Fixture />)
+    await user.click(screen.getByRole('link'))
+    const field = screen.getByRole('textbox')
+    await user.type(field, 'Checking')
+    view.rerender(<Fixture busy />)
+    const dialog = screen.getByRole('dialog')
+    const close = screen.getByRole('button', { name: /close/i })
+    expect(close).toBeDisabled()
+    await user.keyboard('{Escape}')
+    expect(field).toHaveFocus()
+    const cancel = new Event('cancel', { cancelable: true })
+    fireEvent(dialog, cancel)
+    expect(cancel.defaultPrevented).toBe(true)
+    await user.click(dialog)
+    expect(field).toHaveFocus()
+    await user.click(close)
+    expect(dialog).toBeVisible()
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // A tap can start while saving and finish after the server returns an error.
+    fireEvent.pointerDown(dialog)
+    view.rerender(<Fixture error="That name is already in use." />)
+    fireEvent.click(dialog, { detail: 1 })
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(field).toHaveValue('Checking')
+    expect(close).toBeEnabled()
+    await user.click(close)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('link')).toHaveFocus()
+  })
+
+  it('allows completion and history navigation even while busy', () => {
+    const view = render(<Fixture busy />)
+    fireEvent.click(screen.getByRole('link'))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    view.rerender(<Fixture busy revision={1} />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('link')).toHaveFocus()
+    fireEvent.click(screen.getByRole('link'))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    window.history.replaceState(null, '', '/accounts#summary')
+    fireEvent(window, new PopStateEvent('popstate'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(window.location.hash).toBe('#summary')
     expect(document.body.style.overflow).toBe('')
   })
 

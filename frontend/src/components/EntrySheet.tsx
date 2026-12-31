@@ -6,16 +6,17 @@ type EntrySheetProps = {
   label: string
   children: ReactNode
   completeKey?: number | string
+  busy?: boolean
 }
 
 const nativeModal =
   typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function'
 
-export function EntrySheet({ headingId, label, children, completeKey }: EntrySheetProps) {
+export function EntrySheet({ headingId, label, children, completeKey, busy = false }: EntrySheetProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
-  const draggingFromForm = useRef(false)
+  const backdropPress = useRef(false)
   const fragment = '#' + headingId
   const [open, setOpen] = useState(() => window.location.hash === fragment)
   const [lastComplete, setLastComplete] = useState(completeKey)
@@ -23,6 +24,10 @@ export function EntrySheet({ headingId, label, children, completeKey }: EntryShe
   if (!Object.is(lastComplete, completeKey)) {
     setLastComplete(completeKey)
     setOpen(false)
+  }
+
+  function dismiss() {
+    if (!busy) setOpen(false)
   }
 
   useLayoutEffect(() => {
@@ -100,18 +105,20 @@ export function EntrySheet({ headingId, label, children, completeKey }: EntryShe
       open={nativeModal ? undefined : open}
       onCancel={(event) => {
         event.preventDefault()
-        setOpen(false)
+        dismiss()
       }}
       onKeyDown={(event) => {
         if (nativeModal || event.defaultPrevented || event.nativeEvent.isComposing) return
-        if (event.key === 'Escape') setOpen(false)
+        if (event.key === 'Escape') dismiss()
       }}
       onPointerDown={(event) => {
-        draggingFromForm.current = event.target !== event.currentTarget
+        const onBackdrop = event.target === event.currentTarget
+        backdropPress.current = onBackdrop && !busy
+        if (onBackdrop && busy) event.preventDefault()
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && (!event.detail || !draggingFromForm.current)) {
-          setOpen(false)
+        if (event.target === event.currentTarget && (!event.detail || backdropPress.current)) {
+          dismiss()
         }
       }}
     >
@@ -119,7 +126,8 @@ export function EntrySheet({ headingId, label, children, completeKey }: EntryShe
         type="button"
         className={styles.close}
         aria-label={'Close ' + label}
-        onClick={() => setOpen(false)}
+        disabled={busy}
+        onClick={dismiss}
       >
         <svg
           aria-hidden="true"
