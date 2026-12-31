@@ -19,6 +19,7 @@ import SegmentedControl from '../components/arc/SegmentedControl'
 import { FuturePlanHint, PlanBadge, PlanPosting } from '../components/PlanPosting'
 import {
   groupByMonth,
+  isSettledRow,
   summarizeTransactions,
   type LedgerRow,
 } from '../format/ledger'
@@ -26,6 +27,7 @@ import { decimalToCents, formatMoney, formatSignedMoney } from '../format/money'
 import { formatMonthLabel } from '../format/month'
 import { normalizeTransactionAmount } from '../format/transactionAmount'
 import { transactionsToCsv } from '../format/transactionsCsv'
+import RefundCategoryField from './RefundCategoryField'
 import { TransactionSetup } from './TransactionSetup'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
@@ -66,7 +68,7 @@ const TRANSFER_LOCKED_HINT = 'Wait for posting or history import before marking.
 // transfer changes reporting only, never account direction, so a marked row
 // still appears in these direction totals.
 const SUMMARY_CAPTION =
-  'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Transfers are excluded from Dashboard, Cash Flow, and budgets.'
+  'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Refunds count as money in here. Dashboard, Cash Flow, and budgets exclude transfers and subtract refunds from spending.'
 const UNCATEGORIZED_LABEL = 'Uncategorized'
 
 function monthSubtotal(
@@ -126,9 +128,8 @@ const KNOWN_CREATE_FIELDS = [
   'note',
 ] as const
 
-// Only the edit form can send `is_transfer`, so the create form must not
-// surface a backend error for a field it never submits.
-const KNOWN_EDIT_FIELDS = [...KNOWN_CREATE_FIELDS, 'is_transfer'] as const
+// The create form does not submit reporting classifications.
+const KNOWN_EDIT_FIELDS = [...KNOWN_CREATE_FIELDS, 'is_transfer', 'refund_category'] as const
 
 type TransactionsState =
   | { status: 'loading' }
@@ -311,6 +312,7 @@ function buildEditPatch(
   date: string,
   note: string,
   isTransfer: boolean,
+  refundCategory: number | null,
 ): TransactionPatch {
   const patch: TransactionPatch = {}
   if (account !== String(original.account)) {
@@ -334,7 +336,14 @@ function buildEditPatch(
   if (isTransfer !== original.is_transfer) {
     patch.is_transfer = isTransfer
   }
+  if (refundCategory !== original.refund_category) {
+    patch.refund_category = refundCategory
+  }
   return patch
+}
+
+function reportingCategory(transaction: Transaction): number {
+  return transaction.refund_category ?? transaction.category
 }
 
 function transactionMatchesFilters(
@@ -344,7 +353,7 @@ function transactionMatchesFilters(
   if (filters.account !== undefined && transaction.account !== filters.account) {
     return false
   }
-  if (filters.category !== undefined && transaction.category !== filters.category) {
+  if (filters.category !== undefined && reportingCategory(transaction) !== filters.category) {
     return false
   }
   if (
@@ -375,6 +384,7 @@ function transactionContext(
     formatSignedMoney(transaction.amount, transaction.transaction_type),
     transaction.date,
   ]
+  if (transaction.refund_category !== null) parts.unshift('Refund')
   if (accountName !== undefined) parts.push(accountName)
   return parts.join(', ')
 }
@@ -397,18 +407,24 @@ function TransactionItem({
   onDelete: () => void
 }) {
   const accountName = accountById.get(transaction.account)?.name
-  const categoryName = categoryById.get(transaction.category)?.name
+  const categoryName = categoryById.get(reportingCategory(transaction))?.name
   const context = transactionContext(transaction, categoryName, accountName)
   const mark = (categoryName ?? '?').slice(0, 1) || '?'
   const hasNote = transaction.note.trim() !== ''
   const title = hasNote ? transaction.note : categoryName ?? UNCATEGORIZED_LABEL
-  // Keep plans and transfers neutral so neither looks like settled income
-  // or spending. The amount retains the direction entered by the user.
-  const tone = transaction.is_planned
-    ? 'planned'
+  // Keep the sign of the bank movement, even when it offsets spending.
+  const classification = transaction.refund_category !== null
+    ? 'refund'
     : transaction.is_transfer
       ? 'transfer'
       : transaction.transaction_type
+  const tone = transaction.is_planned ? 'planned' : classification
+  const label = {
+    transfer: 'Transfer',
+    refund: 'Refund',
+    income: 'Income',
+    expense: 'Expense',
+  }[classification]
   const editLabel = transaction.is_planned ? 'Edit plan' : 'Edit transaction'
   const deleteLabel = transaction.is_planned ? 'Delete plan' : 'Delete transaction'
   return (
@@ -423,11 +439,7 @@ function TransactionItem({
         <div className="transactions-identity">
           <span className="transactions-title">{title}</span>
           <span className={`transaction-type transaction-type-${tone}`}>
-            {transaction.is_transfer
-              ? 'Transfer'
-              : transaction.transaction_type === 'income'
-                ? 'Income'
-                : 'Expense'}
+            {label}
           </span>
         </div>
         <span className={`transaction-amount transaction-amount-${tone}`}>
@@ -579,6 +591,7 @@ function DeleteTransactionConfirm({
             {formatSignedMoney(transaction.amount, transaction.transaction_type)}
           </span>
           {accountName !== undefined && <span>{accountName}</span>}
+          {transaction.refund_category !== null && <span>Refund</span>}
           {categoryName !== undefined && <span>{categoryName}</span>}
           {transaction.is_planned && <PlanBadge />}
         </div>
@@ -612,6 +625,7 @@ function EditTransactionForm({
   transaction,
   accounts,
   categories,
+  syncPendingAccountIds,
   onCancel,
   onUpdated,
   onPendingChange,
@@ -619,6 +633,7 @@ function EditTransactionForm({
   transaction: Transaction
   accounts: Account[]
   categories: Category[]
+  syncPendingAccountIds: ReadonlySet<number>
   onCancel: () => void
   onUpdated: (updated: Transaction, wasPlanned: boolean) => void
   onPendingChange: (pending: boolean) => void
@@ -635,6 +650,7 @@ function EditTransactionForm({
   const [postPlan, setPostPlan] = useState(false)
   const [note, setNote] = useState(transaction.note)
   const [isTransfer, setIsTransfer] = useState(transaction.is_transfer)
+  const [refundCategory, setRefundCategory] = useState(transaction.refund_category)
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -675,6 +691,11 @@ function EditTransactionForm({
   // remain markable even if their account is importing bank history.
   const transferLocked =
     transaction.is_pending || transaction.is_pending_initial_import
+  const today = getLocalToday()
+  const futureDate = !bankSynced && isStrictDate(date) && date > today
+  const refundSettled =
+    isSettledRow(transaction, syncPendingAccountIds) &&
+    !syncPendingAccountIds.has(Number(account))
   const originalCategory = categories.find(
     (item) => item.id === transaction.category,
   )
@@ -691,7 +712,7 @@ function EditTransactionForm({
   }
 
   function handleTypeChange(value: string): void {
-    if (bankSynced) return
+    if (bankSynced || refundCategory !== null) return
     if (value !== initialTypeRef.current) {
       categoryDirtyRef.current = true
     }
@@ -713,6 +734,7 @@ function EditTransactionForm({
     }
     setAccount(value)
     clearEditFieldError('account')
+    clearEditFieldError('refund_category')
   }
 
   function handleCategoryChange(value: string): void {
@@ -744,6 +766,24 @@ function EditTransactionForm({
       accountDirtyRef.current,
       categoryDirtyRef.current,
     )
+    // A bank may return a previously posted refund to pending status.
+    // A note-only edit must leave that classification untouched.
+    const refundChanged =
+      refundCategory !== transaction.refund_category ||
+      account !== String(transaction.account) ||
+      date !== transaction.date
+    if (
+      refundCategory !== null &&
+      (isTransfer ||
+        transactionType !== 'income' ||
+        (refundChanged && (!refundSettled || futureDate)))
+    ) {
+      clientErrors.refund_category = [
+        futureDate
+          ? 'A plan cannot be a refund.'
+          : 'Choose a settled inflow to record a refund.',
+      ]
+    }
     if (normalizedAmount === null || Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors)
       return
@@ -759,6 +799,7 @@ function EditTransactionForm({
       date,
       note,
       isTransfer,
+      refundCategory,
     )
     if (transaction.is_planned && postPlan) {
       if (date > getLocalToday()) {
@@ -827,18 +868,19 @@ function EditTransactionForm({
     amountError !== null ||
     dateError !== null ||
     noteError !== null ||
-    isTransferError !== null
+    isTransferError !== null ||
+    firstCreateError(fieldErrors, 'refund_category') !== null
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
   const base = `edit-transaction-${transaction.id}`
   const bankDetailsHint = bankSynced ? `${base}-bank-details-hint` : undefined
-  const today = getLocalToday()
   const showPlanHint =
-    transaction.source === 'manual' &&
+    futureDate &&
     !transaction.is_planned &&
+    refundCategory === null &&
     date !== transaction.date &&
-    dateError === null &&
-    isStrictDate(date) &&
-    date > today
+    dateError === null
+  const futureRefund = futureDate && refundCategory !== null
+  const dateHint = futureRefund ? `${base}-refund-category-hint` : bankDetailsHint
   const isTransferDescriptionId = `${base}-is-transfer-hint`
   const isTransferDescribedBy =
     isTransferError !== null
@@ -877,7 +919,11 @@ function EditTransactionForm({
             }
           >
             {accountOptions.map((item) => (
-              <option key={item.id} value={item.id}>
+              <option
+                key={item.id}
+                value={item.id}
+                disabled={refundCategory !== null && item.sync_pending}
+              >
                 {item.is_archived ? `${item.name} (archived, current)` : item.name}
               </option>
             ))}
@@ -898,7 +944,7 @@ function EditTransactionForm({
             name="transaction_type"
             value={transactionType}
             onChange={(event) => handleTypeChange(event.target.value)}
-            disabled={pending || bankSynced}
+            disabled={pending || bankSynced || refundCategory !== null}
             required={!bankSynced}
             aria-invalid={typeError !== null}
             aria-describedby={
@@ -998,17 +1044,18 @@ function EditTransactionForm({
               setDate(event.target.value)
               setPostPlan(false)
               clearEditFieldError('date')
+              clearEditFieldError('refund_category')
             }}
             disabled={pending}
             readOnly={bankSynced}
             required={!bankSynced}
-            aria-invalid={dateError !== null}
+            aria-invalid={dateError !== null || futureRefund}
             aria-describedby={
               dateError !== null
                 ? `${base}-date-error`
                 : showPlanHint
                   ? `${base}-plan-hint`
-                  : bankDetailsHint
+                  : dateHint
             }
           />
           {showPlanHint && <FuturePlanHint id={`${base}-plan-hint`} />}
@@ -1056,6 +1103,22 @@ function EditTransactionForm({
             </ul>
           )}
         </div>
+        {transaction.transaction_type === 'income' && transactionType === 'income' && (
+          <RefundCategoryField
+            id={`${base}-refund-category`}
+            categories={categories}
+            value={refundCategory}
+            onChange={(value) => {
+              setRefundCategory(value)
+              clearEditFieldError('refund_category')
+            }}
+            settled={refundSettled}
+            futureDate={futureDate}
+            pending={pending}
+            transfer={isTransfer}
+            errors={fieldErrors?.refund_category}
+          />
+        )}
         <div className="form-field">
           <label htmlFor={`${base}-is-transfer`}>
             <input
@@ -1067,14 +1130,18 @@ function EditTransactionForm({
                 setIsTransfer(event.target.checked)
                 clearEditFieldError('is_transfer')
               }}
-              disabled={pending || transferLocked}
+              disabled={pending || transferLocked || refundCategory !== null}
               aria-invalid={isTransferError !== null}
               aria-describedby={isTransferDescribedBy}
             />{' '}
             {TRANSFER_LABEL}
           </label>
           <p id={isTransferDescriptionId} className="field-hint">
-            {transferLocked ? TRANSFER_LOCKED_HINT : TRANSFER_HINT}
+            {transferLocked
+              ? TRANSFER_LOCKED_HINT
+              : refundCategory !== null
+                ? 'Choose “No refund” to mark a transfer.'
+                : TRANSFER_HINT}
           </p>
           {isTransferError !== null && (
             <ul id={`${base}-is-transfer-error`} className="field-errors">
@@ -1971,7 +2038,8 @@ export function TransactionsScreen() {
         className="field-hint transactions-export-hint"
       >
         {unappliedSearch && 'Apply your search before exporting. '}
-        Exports only shown results, with planned, pending, import, and transfer flags.
+        Exports the results shown, including plan, pending, import and transfer flags
+        and the refund category.
         This file contains private financial data. Store it securely.
       </p>
       {exportError !== null && (
@@ -2203,6 +2271,7 @@ export function TransactionsScreen() {
                             transaction={transaction}
                             accounts={accounts}
                             categories={categories}
+                            syncPendingAccountIds={syncPendingAccountIds}
                             onCancel={() => handleEditCancel(transaction.id)}
                             onUpdated={handleEditUpdated}
                             onPendingChange={handleEditPendingChange}
@@ -2212,7 +2281,7 @@ export function TransactionsScreen() {
                             key={transaction.id}
                             transaction={transaction}
                             accountName={accountById.get(transaction.account)?.name}
-                            categoryName={categoryById.get(transaction.category)?.name}
+                            categoryName={categoryById.get(reportingCategory(transaction))?.name}
                             onCancel={() => handleDeleteCancel(transaction.id)}
                             onDeleted={handleDeleteDeleted}
                             onPendingChange={handleDeletePendingChange}

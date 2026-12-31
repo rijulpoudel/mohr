@@ -1167,9 +1167,8 @@ a {
   font-weight: 700;
 }
 
-/* Direction tone is semantic: actual income green, actual expense red, and a
-   marked transfer neutral so a card payment is never read as either. The
-   +/− sign and the Income/Expense/Transfer label stay the accessible key. */
+/* Plans, transfers and refunds use a neutral tone. Each row names the classification
+   and retains the sign of the bank movement. */
 .transactions-list .transaction-mark-income {
   background: var(--color-surface-muted);
   color: var(--color-positive);
@@ -1181,6 +1180,7 @@ a {
 }
 
 .transactions-list .transaction-mark-planned,
+.transactions-list .transaction-mark-refund,
 .transactions-list .transaction-mark-transfer {
   background: var(--color-surface-muted);
   color: var(--color-muted);
@@ -1212,6 +1212,7 @@ a {
 }
 
 .transactions-list .transaction-type-planned,
+.transactions-list .transaction-type-refund,
 .transactions-list .transaction-type-transfer {
   color: var(--color-muted);
   font-weight: 600;
@@ -1233,6 +1234,7 @@ a {
 }
 
 .transactions-list .transaction-amount-planned,
+.transactions-list .transaction-amount-refund,
 .transactions-list .transaction-amount-transfer {
   color: var(--color-muted);
 }
