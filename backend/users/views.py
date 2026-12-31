@@ -17,7 +17,7 @@ from rest_framework.throttling import SimpleRateThrottle
 
 from users import google
 from users.authentication import get_client_ip
-from users.export import build_export
+from users.export import EXPORT_SCHEMA_VERSION, build_export
 from users.serializers import LoginSerializer, RegistrationSerializer, UserSerializer
 
 
@@ -218,6 +218,8 @@ def google_callback(request):
 def export_data(request):
     """Download the signed-in user's records as a versioned JSON attachment."""
     response = Response(build_export(request.user))
-    response["Content-Disposition"] = 'attachment; filename="mohr-export-v1.json"'
+    response["Content-Disposition"] = (
+        f'attachment; filename="mohr-export-v{EXPORT_SCHEMA_VERSION}.json"'
+    )
     response["Cache-Control"] = "no-store"
     return response

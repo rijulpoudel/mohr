@@ -58,6 +58,12 @@ const TransactionsScreen = lazyScreen(
 const BudgetsScreen = lazyScreen(
   async () => (await import('./screens/BudgetsScreen')).BudgetsScreen,
 )
+const BillsScreen = lazyScreen(
+  async () => (await import('./screens/BillsScreen')).BillsScreen,
+)
+const SafeToSpendScreen = lazyScreen(
+  async () => (await import('./screens/SafeToSpendScreen')).SafeToSpendScreen,
+)
 
 function App() {
   return (
@@ -138,6 +144,8 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            <Route path="/bills" element={<ProtectedRoute><BillsScreen /></ProtectedRoute>} />
+            <Route path="/safe-to-spend" element={<ProtectedRoute><SafeToSpendScreen /></ProtectedRoute>} />
             <Route path="*" element={<NotFoundScreen />} />
           </Route>
         </Routes>

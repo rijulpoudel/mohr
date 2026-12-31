@@ -15,6 +15,8 @@ const PRIVATE_PATHS = new Set([
   '/categories',
   '/transactions',
   '/budgets',
+  '/bills',
+  '/safe-to-spend',
 ])
 
 // eslint-disable-next-line react-refresh/only-export-components

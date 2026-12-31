@@ -1,9 +1,10 @@
 # Mohr
 
-Mohr helps you answer two questions about your money.
+Mohr helps you answer three questions about your money.
 
 1. Where did my money go this month?
 2. How much of each category budget is left?
+3. What might be left in checking after expenses through payday?
 
 ## Project status
 
@@ -18,16 +19,18 @@ or copy entries into a real account.
 To try the manual ledger with your own data, create an account, record a
 purchase and compare spending with a monthly budget.
 
-A budget only describes the categories you included. It cannot tell you
-whether you have enough cash to cover upcoming bills. The
-[before-payday study](docs/research/README.md) keeps that question separate
-from the dashboard until we have evidence from people using Mohr.
+A monthly budget covers the categories you chose. The separate
+[Safe to spend estimate](docs/planning.md) starts with one checking balance
+and the payments you expect through payday. Review the dates and amounts
+before relying on it. Mohr cannot see obligations you leave out.
 
 ## What to try
 
 - Create checking and a category while entering your first purchase.
 - Search notes and bank descriptions, combine filters and export the displayed rows.
 - Save future entries as plans. Post them when the money actually moves.
+- Open [Bills](https://mohr-mnws.onrender.com/demo/bills) to add or pause a subscription.
+- Open [Safe to spend](https://mohr-mnws.onrender.com/demo/safe-to-spend) to try a purchase without recording it.
 - Mark transfers and refunds so the dashboard, budgets and cash flow agree.
 - [Download your data](docs/data-export.md) as JSON.
 

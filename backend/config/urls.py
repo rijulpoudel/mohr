@@ -28,6 +28,7 @@ urlpatterns = [
     path("api/", include("categories.urls")),
     path("api/", include("transactions.urls")),
     path("api/", include("budgets.urls")),
+    path("api/planning/", include("planning.urls")),
     path("api/", include("dashboard.urls")),
     path("api/plaid/", include("plaid_integration.urls")),
     # SPA fallback: anything that is not API, admin, or static serves the

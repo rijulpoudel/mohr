@@ -324,6 +324,7 @@ INSTALLED_APPS = [
     "categories.apps.CategoriesConfig",
     "transactions.apps.TransactionsConfig",
     "budgets.apps.BudgetsConfig",
+    "planning.apps.PlanningConfig",
     "dashboard.apps.DashboardConfig",
     "plaid_integration.apps.PlaidIntegrationConfig",
 ]

@@ -1406,6 +1406,11 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
 
         if fresh:
             conn.sync_cursor = page.next_cursor
+        # Complete history can span multiple pages. Persist the outstanding
+        # work with the cursor even on a manual refresh without a webhook.
+        # Only a successful, drained run may clear the flag.
+        if page.has_more:
+            conn.sync_due = True
         conn.transactions_update_status = _PROVIDER_UPDATE_STATUS_TO_MODEL[
             page.transactions_update_status
         ]
@@ -1413,6 +1418,7 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
         conn.save(
             update_fields=[
                 "sync_cursor",
+                "sync_due",
                 "transactions_update_status",
                 "last_synced_at",
                 "last_sync_error",
@@ -1520,10 +1526,9 @@ def _restore_successful_sync_state(connection, *, clear_sync_due):
     Called only when a pagination attempt completed without blocking. Sets
     ``status`` to ``active`` if and only if it is currently ``error`` (the
     single transient provider-outage symptom). ``sync_due`` is cleared only
-    when provider pagination was fully drained; a run stopped at the page cap
-    keeps the flag set so pending pages are not forgotten. Every other field
-    is untouched. The row is briefly locked so these lifecycle updates are
-    atomic and never bypass the page commit block.
+    when provider pagination was fully drained, under the final page's
+    row lock. A run stopped at the page cap keeps the flag set so pending
+    pages are not forgotten.
     """
     with transaction.atomic():
         conn = PlaidConnection.objects.select_for_update().get(pk=connection.pk)
@@ -1713,13 +1718,15 @@ def _run_pagination_attempt(
                     request_cursor=request_cursor,
                     replaying=replaying,
                 )
-                if (
-                    page_result.applied
-                    and page.transactions_update_status
-                    == PROVIDER_HISTORICAL_UPDATE_COMPLETE
-                    and not page.has_more
-                ):
-                    state.anchors_applied += _apply_anchors(connection)
+                if page_result.applied and not page.has_more:
+                    if (
+                        page.transactions_update_status
+                        == PROVIDER_HISTORICAL_UPDATE_COMPLETE
+                    ):
+                        state.anchors_applied += _apply_anchors(connection)
+                    # Clear only the work this page drained. A webhook that
+                    # acquires the row lock after commit must remain due.
+                    _restore_successful_sync_state(connection, clear_sync_due=True)
         except _AnchorFailClosed:
             _record_anchor_error(connection)
             return _blocked_run(state)
@@ -1820,7 +1827,8 @@ def perform_sync(
             )
             if result is not None:
                 return result
-            _restore_successful_sync_state(conn, clear_sync_due=state.drained)
+            if not state.drained:
+                _restore_successful_sync_state(conn, clear_sync_due=False)
             return SyncRunResult(
                 blocked=False,
                 pages_applied=state.pages_applied,

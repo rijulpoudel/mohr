@@ -1,0 +1,297 @@
+.page {
+  container-type: inline-size;
+}
+
+.page svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.outlook {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(1.25rem, 4cqi, 3.25rem);
+  align-items: center;
+  margin-bottom: var(--gutter);
+  padding: var(--panel-pad);
+}
+
+.figure strong {
+  display: block;
+  margin-block: .55rem .38rem;
+  font: 550 clamp(1.9rem, 4.1cqi, 2.75rem)/1.18 var(--font-serif);
+  letter-spacing: -.045em;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.figure p, .hint, .instructions, .empty p, .confirm p {
+  font-size: .875rem;
+  color: var(--color-muted);
+}
+
+.figure a {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 44px;
+  margin: .75rem 0 -.6rem;
+  font-size: .875rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.figure a:hover { text-decoration: underline; }
+
+.periods {
+  display: grid;
+  grid-template-columns: auto minmax(1rem, 1fr) auto;
+  align-items: center;
+  margin: 0;
+  padding-left: clamp(1.25rem, 4cqi, 3.25rem);
+  border-left: 1px solid var(--color-border);
+  gap: .7rem 1rem;
+  font-size: .875rem;
+}
+
+.periods > div, .periods dd { display: contents; }
+.periods dt { color: var(--color-muted); }
+.periods dd { text-align: right; font-weight: 600; }
+.periods dd > span:last-child { overflow-wrap: anywhere; }
+
+.track, .track span {
+  display: block;
+  height: .45rem;
+  border-radius: 1rem;
+  background: var(--color-surface-muted);
+}
+
+.track span { background: var(--color-brand); }
+
+.schedule { padding: var(--panel-pad); }
+
+.toolbar, .filters, .notice, .edits {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.filters {
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  padding: .2rem;
+  gap: .125rem;
+}
+
+.filters button, .notice button, .edit, .advance {
+  min-height: 44px;
+  min-width: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.filters button, .notice button {
+  border-radius: .5rem;
+  padding: .375rem .85rem;
+  color: var(--color-muted);
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.filters button[aria-pressed="true"] {
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--panel-shadow);
+}
+
+.filters button:hover { color: var(--color-text); }
+.instructions { margin-block: .75rem 1rem; }
+
+.notice {
+  min-height: 44px;
+  padding: .3rem .8rem;
+  margin-bottom: .75rem;
+  border-radius: var(--radius-md);
+  background: var(--color-wash);
+  font-size: .875rem;
+}
+
+.notice button { color: var(--color-accent); }
+.notice button:hover { text-decoration: underline; }
+
+.list {
+  margin: 0 0 -.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-top: 1px solid var(--color-hairline);
+  gap: .25rem;
+}
+
+.edit {
+  display: grid;
+  grid-template-columns: 2.8rem minmax(0, 1fr) minmax(0, 20%) minmax(0, 21%) 1.5rem;
+  grid-template-areas: "date name frequency amount pencil";
+  align-items: center;
+  gap: .25rem 1rem;
+  text-align: left;
+  padding: 1rem .25rem 1rem 0;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.edit:enabled:hover, .advance:enabled:hover { background: var(--color-wash); }
+.page [aria-disabled="true"], .advance:disabled { cursor: default; opacity: .6; }
+.edit strong { font-size: 1rem; font-weight: 650; }
+
+.calendar {
+  grid-area: date;
+  display: grid;
+  justify-items: center;
+  gap: .15rem;
+  padding: .35rem .25rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  line-height: 1.1;
+}
+
+.calendar span {
+  color: var(--color-copper);
+  font-size: .6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .035em;
+}
+
+.calendar b { font-size: 1.075rem; font-weight: 650; }
+.name { grid-area: name; }
+
+.name small, .frequency small {
+  display: block;
+  font-size: .8125rem;
+  color: var(--color-muted);
+}
+
+.status {
+  display: inline-block;
+  margin-left: .5rem;
+  color: var(--color-accent);
+  font-size: .75rem;
+  font-weight: 650;
+}
+
+.status[data-overdue="true"] { color: var(--color-error); }
+.frequency { grid-area: frequency; font-size: .875rem; }
+.amount { grid-area: amount; text-align: right; }
+.pencil { grid-area: pencil; justify-self: end; color: var(--color-muted); }
+.edit:enabled:hover .pencil { color: var(--color-accent); }
+.advance { display: grid; place-items: center; color: var(--color-positive); }
+.advance svg { width: 1.25rem; height: 1.25rem; }
+
+.empty, .confirm {
+  display: grid;
+  gap: .75rem;
+}
+
+.empty {
+  padding: 2rem var(--panel-pad);
+  justify-items: center;
+  text-align: center;
+  margin-bottom: var(--gutter);
+}
+
+.form { container-type: inline-size; }
+.form[hidden] { display: none; }
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.confirm h4 { margin: 0; font: 650 1.125rem/1.35 var(--font-sans); }
+.page .error { color: var(--color-error); font-size: .875rem; }
+.edits button { flex: 1; }
+
+@container (max-width: 43rem) {
+  .outlook { grid-template-columns: minmax(0, 1fr); gap: .85rem; }
+  .figure {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    margin-top: -.5rem;
+  }
+  .figure strong, .figure p { grid-column: 1 / -1; }
+  .figure strong { margin-top: .125rem; }
+  .figure a { grid-area: 1 / 2; margin: 0; }
+  .periods {
+    padding: 1rem 0 0;
+    border: 0;
+    border-top: 1px solid var(--color-hairline);
+    gap: .5rem .6rem;
+    font-size: .8125rem;
+  }
+  .edit {
+    grid-template-columns: 2.625rem minmax(0, 1fr) auto;
+    grid-template-areas: "date name amount" "date frequency frequency";
+    gap: .15rem .65rem;
+  }
+  .frequency { color: var(--color-muted); font-size: .8125rem; }
+  .frequency small { display: inline; }
+  .frequency small::before { content: " · "; }
+  .pencil { display: none; }
+  .amount { max-width: 9rem; }
+}
+
+@container (max-width: 32rem) {
+  .heading h2 { font-size: clamp(1.4rem, 6.6cqi, 1.7rem); }
+  .filters { width: 100%; }
+  .filters button { flex: 1 0 auto; padding: .375rem .45rem; font-size: .8125rem; }
+  .schedule { padding-inline: .875rem; }
+  .instructions { font-size: .8125rem; }
+  .edit { padding-right: 0; }
+  .edit strong { font-size: .9375rem; }
+  .amount { max-width: 7.5rem; }
+}
+
+@container (max-width: 24rem) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .figure strong { font-size: clamp(1.4rem, 9cqi, 1.9rem); }
+}
+
+@container (max-width: 21rem) {
+  .heading button { padding: 0; }
+  .heading button span { display: none; }
+  .edit {
+    grid-template-columns: 2.4rem minmax(0, 1fr);
+    grid-template-areas: "date name" "date frequency" "date amount";
+  }
+  .calendar { align-self: start; }
+  .amount { max-width: none; text-align: left; }
+}
+
+@container (max-width: 17rem) {
+  .figure { display: block; margin-top: 0; }
+  .periods { grid-template-columns: minmax(0, 1fr); }
+  .periods > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: .25rem;
+  }
+  .track { grid-column: 1 / -1; grid-row: 2; }
+  .periods dd > span:last-child { grid-area: 1 / 2; }
+}

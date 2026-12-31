@@ -21,7 +21,9 @@ from decimal import Decimal
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.db import transaction
+from django.db.models.signals import post_save
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from rest_framework import status as http_status
 from rest_framework.test import APITestCase
@@ -34,6 +36,7 @@ from plaid_integration.models import (
     PlaidAccountLink,
     PlaidConnection,
     PlaidConnectionStatus,
+    PlaidWebhookEvent,
     TransactionsUpdateStatus,
 )
 from plaid_integration.services import (
@@ -44,6 +47,7 @@ from plaid_integration.services import (
     TOKEN_UNAVAILABLE_DETAIL,
     SyncRunResult,
     perform_sync,
+    persist_verified_webhook,
 )
 from plaid_integration.tests_account_import import FakeProviderAccount
 from plaid_integration.tests_sync_page import added_tx, removed_tx
@@ -52,6 +56,7 @@ from plaid_integration.transaction_sync import (
     NormalizedSyncPage,
     PlaidSyncMutationError,
 )
+from plaid_integration.webhook_verification import VerifiedWebhookClaims
 from transactions.models import Transaction, TransactionType
 
 SYNTHETIC_ACCESS_TOKEN = "access-sandbox-sync-run-00000000000000"
@@ -320,6 +325,40 @@ class SyncRunPaginationTests(TestCase):
             TransactionsUpdateStatus.INITIAL_UPDATE_COMPLETE,
         )
         self.assertTrue(self.connection.sync_due)
+
+    def test_anchored_manual_refresh_stays_due_until_its_last_page(self):
+        # A later refresh can start without a webhook and report complete
+        # history on every page, even while more transactions are coming.
+        complete = "HISTORICAL_UPDATE_COMPLETE"
+        gateway = FakeSyncGateway(
+            [
+                make_page(account_outcomes=(checking_outcome(),), status=complete),
+                make_page(next_cursor=CURSOR_B, status=complete, has_more=True),
+                make_page(next_cursor=CURSOR_C, status=complete),
+            ]
+        )
+        first = perform_sync(self.connection, gateway=gateway)
+        self.assertEqual(first.anchors_applied, 1)
+        self.connection.refresh_from_db()
+        self.assertFalse(self.connection.sync_due)
+
+        capped = perform_sync(self.connection, gateway=gateway, page_cap=1)
+        self.assertFalse(capped.blocked)
+        self.assertFalse(capped.history_complete)
+        self.connection.refresh_from_db()
+        self.assertEqual(self.connection.sync_cursor, CURSOR_B)
+        self.assertEqual(
+            self.connection.transactions_update_status,
+            TransactionsUpdateStatus.HISTORICAL_UPDATE_COMPLETE,
+        )
+        self.assertTrue(self.connection.sync_due)
+
+        drained = perform_sync(self.connection, gateway=gateway, page_cap=1)
+        self.assertTrue(drained.history_complete)
+        self.assertEqual(drained.anchors_applied, 0)
+        self.connection.refresh_from_db()
+        self.assertEqual(self.connection.sync_cursor, CURSOR_C)
+        self.assertFalse(self.connection.sync_due)
 
     def test_resumed_run_continues_from_committed_cursor_without_duplicates(self):
         first = perform_sync(
@@ -614,6 +653,51 @@ class SyncRunPaginationTests(TestCase):
             self.connection.last_sync_error,
             f"{SYNC_ERROR_TAG} {BLOCKED_CURSOR_DETAIL}",
         )
+
+
+@override_settings(**PLAID_API_SETTINGS)
+class SyncRunWebhookTests(TransactionTestCase):
+    def test_webhook_after_final_page_commit_remains_due(self):
+        connection = PlaidConnection.objects.create(
+            user=get_user_model().objects.create_user(email="updates@example.com"),
+            item_id="item-updates",
+            institution_name="Updates Bank",
+            access_token_encrypted=_encrypt(SYNTHETIC_ACCESS_TOKEN),
+            encryption_key_id="key-a",
+            sync_due=True,
+        )
+
+        def notify():
+            persist_verified_webhook(
+                connection,
+                VerifiedWebhookClaims(kid="test", iat=1, idempotency_key="a" * 64),
+                webhook_type="TRANSACTIONS",
+                webhook_code="SYNC_UPDATES_AVAILABLE",
+                initial_update_complete=True,
+                historical_update_complete=True,
+            )
+
+        # Deliver the next update as soon as the cursor and anchor commit.
+        # An on_commit hook makes this ordering deterministic without threads.
+        def on_cursor_saved(sender, update_fields, **kwargs):
+            if update_fields and "sync_cursor" in update_fields:
+                transaction.on_commit(notify)
+
+        post_save.connect(on_cursor_saved, sender=PlaidConnection)
+        self.addCleanup(post_save.disconnect, on_cursor_saved, sender=PlaidConnection)
+        page = make_page(
+            account_outcomes=(checking_outcome(),),
+            status="HISTORICAL_UPDATE_COMPLETE",
+        )
+        result = perform_sync(connection, gateway=FakeSyncGateway([page]))
+
+        self.assertTrue(result.history_complete)
+        self.assertEqual(result.anchors_applied, 1)
+        self.assertTrue(
+            PlaidWebhookEvent.objects.filter(connection=connection).exists()
+        )
+        connection.refresh_from_db()
+        self.assertTrue(connection.sync_due)
 
 
 @override_settings(**PLAID_API_SETTINGS)

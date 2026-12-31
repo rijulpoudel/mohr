@@ -1,0 +1,191 @@
+.workspace {
+  container: plan / inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace a:not(:global(.btn)),
+.heading button,
+.remove {
+  color: var(--color-accent);
+  font-size: .875rem;
+  font-weight: 650;
+  line-height: 1.4;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.heading button, .remove {
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+.workspace a:not(:global(.btn)):hover,
+.heading button:hover, .remove:hover {
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
+
+.layout, .setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(21rem, 1fr);
+  gap: var(--gutter);
+  align-items: stretch;
+}
+
+.layout > *, .setup > *, .layout dl, .layout dd { margin: 0; min-width: 0; }
+
+.heading, .breakdown dl > div, .preview, .confirm, .buttons, .match {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem .9rem;
+  flex-wrap: wrap;
+}
+
+.heading { margin-top: -.5rem; }
+
+.card { display: flex; flex-direction: column; overflow: hidden; }
+.hero, .intro {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #16483f;
+  color: #fff9e9;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex: 1;
+  padding: clamp(1.25rem, 3cqi, 2.25rem);
+}
+:global([data-theme='dark']) .hero,
+:global([data-theme='dark']) .intro { background: #133f37; }
+.card .hero.deficit { background: #642329; }
+.seal {
+  position: absolute;
+  z-index: -1;
+  width: 63%;
+  height: auto;
+  inset: 56% -18% auto auto;
+  opacity: .14;
+  transform: translateY(-50%) rotate(-14deg);
+  pointer-events: none;
+}
+
+.eyebrow { font-size: .9375rem; font-weight: 600; line-height: 1.35; }
+.hero small { font-size: .8125rem; font-weight: 500; color: #d4e8dc; }
+.hero h3, .intro h3 {
+  font: 500 clamp(1.6rem, 3.1cqi, 2.25rem)/1.12 var(--font-serif);
+  letter-spacing: -.04em;
+}
+.hero h3 + p { margin-top: .7rem; max-width: 35ch; }
+.hero p, .intro p { line-height: 1.55; }
+.figure {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  color: inherit;
+  font: 510 clamp(2.125rem, 5.8cqi, 4rem)/1.17 var(--font-serif);
+  letter-spacing: -.055em;
+  margin-bottom: .3rem;
+}
+.figure + p { font-size: .975rem; }
+.confirm, .preview {
+  padding: 1.15rem var(--panel-pad);
+  min-height: 6.25rem;
+  gap: .85rem;
+}
+.preview > :first-child { min-width: min(100%, 11rem); flex: 1; }
+.preview p, .breakdown p, .commitments p, .amountField p, .form > p {
+  color: var(--color-muted);
+  font-size: .875rem;
+  line-height: 1.45;
+}
+.preview p { margin-top: .2rem; }
+.moneyField {
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: min(100%, 8.5rem);
+  color: var(--color-muted);
+}
+.moneyField span { position: absolute; inset-inline-start: .85rem; pointer-events: none; }
+.moneyField input { min-width: 0; width: 100%; padding-inline: 1.9rem .85rem; }
+.notice { padding: 0 0 1rem; color: var(--color-muted); }
+.workspace .warning { color: var(--color-error); }
+
+.breakdown, .commitments, .form { padding: var(--panel-pad); }
+.breakdown { display: flex; flex-direction: column; gap: .9rem; }
+.breakdown dl { display: grid; gap: .85rem; margin-block: auto; }
+.breakdown dt { color: var(--color-muted); }
+.breakdown dd { font-weight: 600; text-align: right; }
+.breakdown .subtotal { padding-top: .875rem; border-top: 1px solid var(--color-border); }
+.subtotal :is(dt,dd) { font-weight: 675; color: var(--color-text); }
+.breakdown p { padding-top: .25rem; }
+.commitments { grid-column: 1 / -1; }
+.commitments ul { list-style: none; padding: 0; margin: .35rem 0 0; }
+.commitments li { padding: .85rem 0; border-block-start: 1px solid var(--color-hairline); }
+.charge { display: grid; grid-template-columns: 9rem 1fr auto; align-items: center; gap: .5rem; }
+.charge > * { min-width: 0; }
+.charge > strong { text-align: right; }
+.charge strong { font-size: .9375rem; font-weight: 620; }
+.charge time { font-size: .875rem; color: var(--color-muted); }
+.charge small { display: block; margin-top: .125rem; font-size: .8125rem; color: var(--color-muted); }
+.match {
+  justify-content: flex-start;
+  margin-top: .6rem;
+  margin-left: 9.5rem;
+  font-size: .875rem;
+  color: var(--color-muted);
+}
+.match select { width: min(100%, 18rem); font-size: .875rem; }
+.commitments p { margin-top: .85rem; }
+
+.setup { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: start; }
+.intro { border-radius: var(--panel-radius); }
+.intro p { max-width: 39ch; font-size: 1rem; color: #f3f1de; }
+.setup .intro a:not(:global(.btn)) { color: inherit; align-self: flex-start; }
+.form { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.form > :global(.form-field) { min-width: 0; margin: 0; }
+.form select, .form input { min-width: 0; width: 100%; }
+.form .amountField {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 32%);
+  gap: .2rem 1rem;
+  align-items: center;
+}
+.amountField label { margin: 0; }
+.amountField p { grid-row: 2; }
+.amountField .moneyField { width: 100%; grid-area: 1 / 2 / 3 / 3; }
+.buttons { padding-top: .8rem; border-top: 1px solid var(--color-hairline); justify-content: flex-start; }
+.remove { margin-left: auto; color: var(--color-error); }
+
+@container plan (max-width: 48rem) {
+  .layout, .setup { grid-template-columns: minmax(0, 1fr); }
+  .preview, .confirm { min-height: unset; }
+  .match { margin-left: 0; }
+  .charge { grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: .125rem .75rem; }
+  .charge time { grid-column: 1; font-size: .8125rem; }
+  .charge > div { grid-row: 1; }
+  .charge > strong { grid-area: 1 / 2 / 3 / 3; }
+  .charge small { display: inline-block; margin-left: .45rem; }
+  .figure { font-size: clamp(2rem, 9cqi, 3.25rem); }
+  .intro { gap: .65rem; }
+  .intro p { max-width: none; font-size: .9375rem; }
+}
+
+@container plan (max-width: 28rem) {
+  .preview .moneyField, .match select { width: 100%; font-size: 1rem; }
+  .charge small { display: block; margin-left: 0; }
+  .form .amountField { grid-template-columns: minmax(0,1fr) minmax(6rem, 40%); gap: .375rem .6rem; }
+  .amountField .moneyField { grid-row: 1; }
+  .amountField p { grid-column: 1 / -1; }
+  .form :global(.btn) { flex-grow: 1; }
+  .confirm button { width: 100%; }
+}
