@@ -785,6 +785,11 @@ class PlaidProductionPilotSettingsTests(TestCase):
             "https://127.0.0.1/connections",
             "https://other.mohr.example/connections",
             "https://pilot.mohr.example:444/connections",
+            " https://pilot.mohr.example/connections",
+            "https://pilot.mohr.example:/connections",
+            "https://pilot.mohr.example/connections?",
+            "https://pilot.mohr.example/connections#",
+            "https://pilot.mohr.example/connec\ntions",
         ]
         for value in unsafe:
             with self.subTest(value=value):

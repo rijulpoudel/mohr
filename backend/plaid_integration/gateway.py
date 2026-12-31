@@ -19,6 +19,7 @@ import logging
 from dataclasses import dataclass, field
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from plaid import ApiClient, ApiException, Configuration, Environment
 from plaid.api.plaid_api import PlaidApi
 from plaid.model.country_code import CountryCode
@@ -36,6 +37,8 @@ from plaid.model.webhook_verification_key_get_request import (
     WebhookVerificationKeyGetRequest,
 )
 from urllib3.exceptions import HTTPError
+
+from plaid_integration.redirect import validate_redirect_uri
 
 logger = logging.getLogger(__name__)
 
@@ -194,59 +197,12 @@ def normalize_webhook_verification_key(key, *, expected_kid):
     )
 
 
-_PLAID_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
-
-
-def _is_loopback_host(host):
-    host = (host or "").lower()
-    if host in _PLAID_LOOPBACK_HOSTS or host.startswith("127."):
-        return True
-    return host.endswith(".localhost")
-
-
 def _pilot_redirect_uri_is_safe(value):
-    """Independently re-validate the runtime Production redirect override.
-
-    Startup validation in ``config.settings`` is not the only boundary: a
-    runtime ``override_settings`` or an injected deployment could change the
-    value after startup. Production is selected only when the redirect is one
-    exact public HTTPS ``/connections`` URL on an exact allowed host with no
-    query, fragment, userinfo, wildcard, loopback host, or non-443 port. The
-    value is never logged or included in an error.
-    """
-    if not isinstance(value, str) or not value.strip():
-        return False
-    value = value.strip()
-    if "*" in value:
-        return False
     try:
-        from urllib.parse import urlsplit
-
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
+        validate_redirect_uri(value, settings.ALLOWED_HOSTS, require_public_https=True)
+    except ImproperlyConfigured:
         return False
-    host = (parts.hostname or "").lower()
-    if (
-        parts.scheme != "https"
-        or parts.username is not None
-        or parts.password is not None
-        or parts.query
-        or parts.fragment
-        or parts.path != "/connections"
-        or port not in (None, 443)
-        or not host
-        or _is_loopback_host(host)
-    ):
-        return False
-    allowed = {
-        entry.split(":")[0].strip().lower()
-        for entry in (
-            getattr(settings, "DJANGO_ALLOWED_HOSTS", None) or settings.ALLOWED_HOSTS
-        )
-        if entry
-    }
-    return host in allowed
+    return True
 
 
 def _resolve_environment():

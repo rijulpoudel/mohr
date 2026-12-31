@@ -13,11 +13,12 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 from datetime import timedelta
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlparse
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
+from plaid_integration.redirect import validate_redirect_uri
 from plaid_integration.token_encryption import TokenKeyRing
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -190,76 +191,6 @@ PLAID_ENVIRONMENT_SANDBOX = "sandbox"
 PLAID_ENVIRONMENT_PRODUCTION = "production"
 _PLAID_ENVIRONMENTS = (PLAID_ENVIRONMENT_SANDBOX, PLAID_ENVIRONMENT_PRODUCTION)
 
-_PLAID_REDIRECT_URI_DETAIL = (
-    "PLAID_REDIRECT_URI must be an exact public HTTPS URL ending in "
-    "'/connections' with an allowed host and no query, fragment, userinfo, "
-    "wildcard, or loopback host when PLAID_ENV is 'production'."
-)
-
-_PLAID_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
-
-
-def _is_loopback_plaid_host(host):
-    host = (host or "").lower()
-    if host in _PLAID_LOOPBACK_HOSTS:
-        return True
-    if host.endswith(".localhost"):
-        return True
-    if host.startswith("127."):
-        return True
-    return False
-
-
-def _validate_plaid_redirect_uri(raw, allowed_hosts, *, require_public_https):
-    """Return the exact configured redirect URI or fail closed.
-
-    Production requires one public HTTPS ``/connections`` callback whose
-    hostname is an exact ``DJANGO_ALLOWED_HOSTS`` entry; loopback, wildcard,
-    userinfo, query, and fragment forms are rejected. The value itself is
-    never echoed in the error so a misconfigured secret-free value cannot
-    leak through a traceback.
-    """
-    value = (raw or "").strip()
-    if not value:
-        raise ImproperlyConfigured(
-            "PLAID_REDIRECT_URI must be configured when PLAID_ENV is 'production'."
-        )
-    try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
-        raise ImproperlyConfigured(_PLAID_REDIRECT_URI_DETAIL) from None
-    host = (parts.hostname or "").lower()
-    malformed = (
-        parts.username is not None
-        or parts.password is not None
-        or parts.query
-        or parts.fragment
-        or parts.path != "/connections"
-        or not host
-        or "*" in host
-    )
-    if require_public_https:
-        allowed = {
-            entry.split(":")[0].strip().lower() for entry in allowed_hosts if entry
-        }
-        malformed = (
-            malformed
-            or parts.scheme != "https"
-            or port not in (None, 443)
-            or _is_loopback_plaid_host(host)
-            or host not in allowed
-        )
-    else:
-        malformed = (
-            malformed
-            or parts.scheme not in ("http", "https")
-            or not _is_loopback_plaid_host(host)
-        )
-    if malformed:
-        raise ImproperlyConfigured(_PLAID_REDIRECT_URI_DETAIL)
-    return value
-
 
 def _parse_plaid_pilot_user_id(raw):
     text = (raw or "").strip()
@@ -337,7 +268,7 @@ if PLAID_ENABLED:
                 "PLAID_PILOT_USER_ID must be a positive integer when PLAID_ENV "
                 "is 'production'."
             )
-        PLAID_REDIRECT_URI = _validate_plaid_redirect_uri(
+        PLAID_REDIRECT_URI = validate_redirect_uri(
             env("PLAID_REDIRECT_URI"),
             ALLOWED_HOSTS,
             require_public_https=True,
@@ -345,7 +276,7 @@ if PLAID_ENABLED:
     else:
         raw_redirect = env("PLAID_REDIRECT_URI")
         if raw_redirect and raw_redirect.strip():
-            PLAID_REDIRECT_URI = _validate_plaid_redirect_uri(
+            PLAID_REDIRECT_URI = validate_redirect_uri(
                 raw_redirect,
                 ALLOWED_HOSTS,
                 require_public_https=False,

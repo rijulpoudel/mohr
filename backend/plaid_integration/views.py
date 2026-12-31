@@ -446,7 +446,9 @@ def _request_origin_matches_redirect(request, redirect_uri):
     from urllib.parse import urlsplit
 
     parts = urlsplit(redirect_uri)
-    return request.get_host().lower() == parts.netloc.lower()
+    return request.scheme == parts.scheme and request.get_host().lower().removesuffix(
+        ":443"
+    ) == parts.netloc.lower().removesuffix(":443")
 
 
 def _webhook_url_from_redirect(redirect_uri):
@@ -548,6 +550,11 @@ def link_token(request):
     if environment == ENV_PRODUCTION:
         return _production_link_token(request)
 
+    if not environment_data_consistent(environment):
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
     webhook_url = request.build_absolute_uri(reverse("plaid-webhook-transactions"))
     try:
         gateway = PlaidGateway.from_settings()
@@ -611,9 +618,10 @@ def exchange(request):
     # A Production exchange minted before foreign-environment rows appeared
     # must refuse with the fixed 503 before claiming the handle or doing any
     # provider work, so an already-mixed deployment never calls Plaid.
-    if environment == ENV_PRODUCTION and not production_exchange_allowed(
-        request.user.pk
-    ):
+    if (
+        environment == ENV_PRODUCTION
+        and not production_exchange_allowed(request.user.pk)
+    ) or (environment == ENV_SANDBOX and not environment_data_consistent(environment)):
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -666,7 +674,7 @@ def exchange(request):
             {"detail": EXCHANGE_INVALID_DETAIL},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    except PlaidPilotRefused:
+    except (PlaidPilotRefused, PlaidEnvironmentMismatch):
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -713,7 +721,9 @@ def plaid_configuration(request):
     if settings.PLAID_ENABLED:
         try:
             if environment == ENV_PRODUCTION:
-                can_connect = production_pilot_link_allowed(request.user)
+                can_connect = production_pilot_link_allowed(
+                    request.user
+                ) and not has_open_exchange_handle(request.user, ENV_PRODUCTION)
             else:
                 can_connect = environment_data_consistent(ENV_SANDBOX)
         except PlaidEnvironmentMismatch:
@@ -732,6 +742,16 @@ def plaid_configuration(request):
     )
 
 
+def _owned_connections(user):
+    """Filter all list and detail routes before returning data or mutating a row."""
+    environment = active_environment()
+    if environment is None or (
+        environment == ENV_PRODUCTION and user.pk != settings.PLAID_PILOT_USER_ID
+    ):
+        return PlaidConnection.objects.none()
+    return PlaidConnection.objects.filter(user=user, environment=environment)
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def connection_list(request):
@@ -743,7 +763,7 @@ def connection_list(request):
     Plaid and never writes anything, per the Render Free single-process
     constraint: it only reports persisted state.
     """
-    connections = PlaidConnection.objects.filter(user=request.user).prefetch_related(
+    connections = _owned_connections(request.user).prefetch_related(
         "account_links__account"
     )
     serializer = ConnectionSerializer(connections, many=True)
@@ -772,16 +792,24 @@ def connection_link_token(request, pk):
     the token changes no database row: status, cursor, links, history, and
     user overrides stay intact.
     """
-    if not settings.PLAID_ENABLED:
+    if not settings.PLAID_ENABLED or active_environment() is None:
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
     connection = get_object_or_404(
-        PlaidConnection.objects.filter(user=request.user),
+        _owned_connections(request.user),
         pk=pk,
     )
+    if (
+        connection.environment == ENV_PRODUCTION
+        and not _request_origin_matches_redirect(request, settings.PLAID_REDIRECT_URI)
+    ):
+        return Response(
+            {"detail": PLAID_UNAVAILABLE_DETAIL},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
     access_token = decrypt_connection_access_token(connection)
     if access_token is None:
         return Response(
@@ -844,7 +872,7 @@ def connection_update_complete(request, pk):
         )
 
     connection = get_object_or_404(
-        PlaidConnection.objects.filter(user=request.user),
+        _owned_connections(request.user),
         pk=pk,
     )
     result = complete_connection_update(connection)
@@ -879,7 +907,7 @@ def connection_disconnect(request, pk):
     returns 200 because the user is locally disconnected.
     """
     connection = get_object_or_404(
-        PlaidConnection.objects.filter(user=request.user),
+        _owned_connections(request.user),
         pk=pk,
     )
     result = disconnect_connection(connection)
@@ -915,7 +943,7 @@ def connection_sync(request, pk):
         )
 
     connection = get_object_or_404(
-        PlaidConnection.objects.filter(user=request.user),
+        _owned_connections(request.user),
         pk=pk,
     )
     result = perform_sync(connection)

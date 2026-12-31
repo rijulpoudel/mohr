@@ -61,7 +61,11 @@ from django.utils import timezone
 from accounts.models import AccountType
 from categories.models import Category, CategoryType
 from plaid_integration.account_import import import_normalized_provider_accounts
-from plaid_integration.gateway import PlaidGateway, PlaidGatewayError
+from plaid_integration.gateway import (
+    PlaidGateway,
+    PlaidGatewayError,
+    active_environment_name,
+)
 from plaid_integration.models import (
     PlaidAccountLink,
     PlaidConnection,
@@ -161,31 +165,11 @@ class PlaidPilotRefused(Exception):
 
 
 def _validated_environment():
-    """Return the live validated environment name or fail closed.
-
-    Sandbox always validates. Production validates only when every pilot
-    setting is live at call time: ``PLAID_ENABLED`` and the default-off
-    ``PLAID_PRODUCTION_ENABLED``, ``PRODUCTION`` true, ``DEBUG`` false, one
-    positive pilot user id, and one configured redirect URI. Any other state
-    raises :class:`PlaidEnvironmentMismatch` so no caller can act on a stale
-    or unsafe environment.
-    """
-    name = settings.PLAID_ENV
-    if name == ENV_SANDBOX:
-        return ENV_SANDBOX
-    if name == ENV_PRODUCTION:
-        pilot_user_id = settings.PLAID_PILOT_USER_ID
-        if (
-            settings.PLAID_ENABLED
-            and settings.PLAID_PRODUCTION_ENABLED
-            and settings.PRODUCTION
-            and not settings.DEBUG
-            and isinstance(pilot_user_id, int)
-            and pilot_user_id > 0
-            and settings.PLAID_REDIRECT_URI
-        ):
-            return ENV_PRODUCTION
-    raise PlaidEnvironmentMismatch()
+    """Use the same policy for stored data and the outbound gateway."""
+    name = active_environment_name()
+    if name is None:
+        raise PlaidEnvironmentMismatch()
+    return name
 
 
 def active_environment():

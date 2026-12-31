@@ -120,6 +120,13 @@ class ProductionEnvironmentGateTests(TestCase):
             with self.assertRaises(PlaidGatewayError):
                 PlaidGateway.from_settings()
 
+    def test_invalid_runtime_callback_closes_gateway_and_token_guards(self):
+        with override_settings(
+            **production_pilot_settings(1, PLAID_REDIRECT_URI=REDIRECT_URI + "?")
+        ):
+            self.assertIsNone(active_environment())
+            self.assertIsNone(active_environment_name())
+
     def test_unknown_environment_fails_closed(self):
         with override_settings(PLAID_ENV="development"):
             self.assertIsNone(active_environment())
@@ -481,7 +488,7 @@ class ProductionPilotAPITests(APITestCase):
         self.client.force_login(self.pilot)
         with override_settings(**production_pilot_settings(self.pilot.pk)):
             response = self.client.post(
-                reverse("plaid-link-token"), HTTP_HOST="pilot.mohr.example"
+                reverse("plaid-link-token"), HTTP_HOST="pilot.mohr.example", secure=True
             )
 
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -496,17 +503,19 @@ class ProductionPilotAPITests(APITestCase):
             issue_exchange_handle(
                 self.pilot, timezone.now() + timedelta(hours=1), ENV_PRODUCTION
             )
+            config = self.client.get(reverse("plaid-configuration"))
             response = self.client.post(
-                reverse("plaid-link-token"), HTTP_HOST="pilot.mohr.example"
+                reverse("plaid-link-token"), HTTP_HOST="pilot.mohr.example", secure=True
             )
 
+        self.assertIs(config.json()["can_connect"], False)
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
 
     def test_request_origin_must_match_the_configured_redirect(self):
         self.client.force_login(self.pilot)
         with override_settings(**production_pilot_settings(self.pilot.pk)):
             response = self.client.post(
-                reverse("plaid-link-token"), HTTP_HOST="testserver"
+                reverse("plaid-link-token"), HTTP_HOST="testserver", secure=True
             )
 
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -522,7 +531,7 @@ class ProductionPilotAPITests(APITestCase):
             ),
         ):
             response = self.client.post(
-                reverse("plaid-link-token"), HTTP_HOST="pilot.mohr.example"
+                reverse("plaid-link-token"), HTTP_HOST="pilot.mohr.example", secure=True
             )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -536,6 +545,81 @@ class ProductionPilotAPITests(APITestCase):
         )
         handle = PlaidExchangeHandle.objects.get(user=self.pilot)
         self.assertEqual(handle.environment, ENV_PRODUCTION)
+
+    def test_initial_and_update_refuse_wrong_origin_before_gateway_or_decryption(self):
+        self.client.force_login(self.pilot)
+        conn = make_connection(
+            self.pilot, item_id="pilot-update", environment=ENV_PRODUCTION
+        )
+        with (
+            override_settings(
+                **production_pilot_settings(self.pilot.pk, PLAID_PILOT_ITEM_LIMIT=2)
+            ),
+            patch(
+                "plaid_integration.views.PlaidGateway.from_settings",
+                return_value=_FakePilotGateway(),
+            ) as gateway,
+            patch(
+                "plaid_integration.views.decrypt_connection_access_token",
+                return_value=None,
+            ) as decrypt,
+        ):
+            for route in (
+                reverse("plaid-link-token"),
+                reverse("plaid-connection-link-token", args=[conn.pk]),
+            ):
+                for host, secure in (
+                    ("testserver", True),
+                    ("pilot.mohr.example", False),
+                ):
+                    with self.subTest(route=route, host=host, secure=secure):
+                        response = self.client.post(
+                            route, HTTP_HOST=host, secure=secure
+                        )
+                        self.assertEqual(response.status_code, 503)
+        gateway.assert_not_called()
+        decrypt.assert_not_called()
+
+    def test_wrong_environment_connection_is_hidden_and_cannot_be_disconnected(self):
+        self.client.force_login(self.pilot)
+        other = make_connection(self.pilot, item_id="sandbox")
+        with override_settings(**production_pilot_settings(self.pilot.pk)):
+            listing = self.client.get(reverse("plaid-connections"))
+            result = self.client.post(
+                reverse("plaid-connection-disconnect", args=[other.pk])
+            )
+        self.assertEqual(listing.json(), [])
+        self.assertEqual(result.status_code, 404)
+        other.refresh_from_db()
+        self.assertEqual(other.status, PlaidConnectionStatus.ACTIVE)
+        self.assertFalse(PlaidItemRemovalRequest.objects.exists())
+
+    def test_nonpilot_does_not_see_or_disconnect_an_old_production_connection(self):
+        self.client.force_login(self.other)
+        conn = make_connection(
+            self.other, item_id="old-owner", environment=ENV_PRODUCTION
+        )
+        with override_settings(**production_pilot_settings(self.pilot.pk)):
+            response = self.client.post(
+                reverse("plaid-connection-disconnect", args=[conn.pk])
+            )
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(self.client.get(reverse("plaid-connections")).json(), [])
+        self.assertFalse(PlaidItemRemovalRequest.objects.exists())
+
+    def test_sandbox_link_refuses_production_history_before_provider_call(self):
+        self.client.force_login(self.pilot)
+        make_connection(self.pilot, item_id="old-pilot", environment=ENV_PRODUCTION)
+        with (
+            override_settings(PLAID_ENABLED=True, PLAID_ENV="sandbox"),
+            patch(
+                "plaid_integration.views.PlaidGateway.from_settings",
+                return_value=_FakePilotGateway(),
+            ) as gateway,
+        ):
+            response = self.client.post(reverse("plaid-link-token"))
+        self.assertEqual(response.status_code, 503)
+        gateway.assert_not_called()
 
     def test_exchange_refuses_mixed_data_before_claim_or_provider_work(self):
         self.client.force_login(self.pilot)
