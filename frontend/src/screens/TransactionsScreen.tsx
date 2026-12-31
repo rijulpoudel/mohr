@@ -1604,14 +1604,7 @@ export function TransactionsScreen() {
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
-    if (
-      editPending ||
-      editingId !== null ||
-      deletePending ||
-      deletingId !== null
-    ) {
-      return
-    }
+    if (searchDisabled) return
     const trimmed = searchDraft.trim()
     if (trimmed !== '') {
       const validation = validateTransactionSearch(trimmed)
@@ -1783,17 +1776,17 @@ export function TransactionsScreen() {
     refreshing ||
     editingId !== null ||
     deletingId !== null
-  // A draft that is not a strict date, or a reversed range, can leave earlier
-  // rows visible even though they no longer match the typed dates, so export
-  // must not present them as the current selection.
+  // Invalid dates keep the last valid filters active, even when the user
+  // changes accounts. Wait for a valid range before searching or exporting.
   const draftDateInvalid =
+    dateError !== null ||
     (draft.start !== '' && !isStrictDate(draft.start)) ||
     (draft.end !== '' && !isStrictDate(draft.end))
+  const searchDisabled = filtersLocked || draftDateInvalid
   const unappliedSearch = searchDraft.trim() !== (filters.search ?? '')
   const exportDisabled =
     rowLocked ||
     unappliedSearch ||
-    dateError !== null ||
     draftDateInvalid ||
     state.status !== 'ready' ||
     state.transactions.length === 0
@@ -2007,7 +2000,7 @@ export function TransactionsScreen() {
               <button
                 type="submit"
                 className="btn transactions-search-submit"
-                disabled={filtersLocked}
+                disabled={searchDisabled}
               >
                 Search
               </button>

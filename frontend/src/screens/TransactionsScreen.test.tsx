@@ -1501,6 +1501,38 @@ describe('transactions search', () => {
     expect(screen.queryByText('Weekly groceries run')).not.toBeInTheDocument()
   })
 
+  it('keeps the search draft until the displayed date range and account can be applied together', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+    const user = userEvent.setup()
+    const search = screen.getByLabelText('Search')
+    const submit = screen.getByRole('button', { name: 'Search' })
+    const end = screen.getByLabelText('End date')
+    fireEvent.change(screen.getByLabelText('Start date'), {
+      target: { value: '2026-09-09' },
+    })
+    await waitFor(() => expect(screen.queryByText(/Corner Coffee Roasters/)).toBeNull())
+    fireEvent.change(end, { target: { value: '2026-09-08' } })
+    await user.selectOptions(screen.getByLabelText('Account'), '2')
+    await user.type(search, 'shared')
+    const before = transactionRequests(mock)
+    fireEvent.submit(search.closest('form')!)
+    expect(transactionRequests(mock)).toBe(before)
+    expect(submit).toBeDisabled()
+    expect(screen.getByText('Weekly groceries run')).toBeVisible()
+
+    fireEvent.change(end, { target: { value: '2026-09-30' } })
+    await waitFor(() => expect(screen.queryByText('Weekly groceries run')).toBeNull())
+    expect(search).toHaveValue('shared')
+    expect(submit).toBeEnabled()
+    await user.click(submit)
+    const expected =
+      '/api/transactions/?account=2&start_date=2026-09-09&end_date=2026-09-30&search=shared'
+    expect(calls(mock, expected)).toHaveLength(1)
+    expect(screen.getByText('shared token income')).toBeVisible()
+  })
+
   it('clears only the applied search on a blank submit while preserving other filters', async () => {
     const mock = installFetchMock(searchAwareHandler(searchableRows()))
     renderApp('/transactions')
