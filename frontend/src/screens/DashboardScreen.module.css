@@ -568,3 +568,22 @@
     padding-block-start: var(--space-2);
   }
 }
+
+@container (max-width: 13rem) {
+  .balance {
+    padding-inline: 1rem;
+  }
+
+  .balanceHeading {
+    gap: var(--space-1);
+    flex-wrap: wrap;
+  }
+
+  .balanceHeading > * {
+    white-space: nowrap;
+  }
+
+  .balance .total dd {
+    font-size: 1.75rem;
+  }
+}
