@@ -3248,14 +3248,15 @@ describe('transaction creation session expiry', () => {
     )
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(1)
 
-    await closeAddTransaction(user)
+    expect(screen.getByRole('button', { name: 'Close Add transaction' })).toBeDisabled()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: 'Add transaction' })).toBeVisible()
 
-    const nav = await screen.findByRole('navigation', { name: 'Primary' })
-    await user.click(within(nav).getByRole('link', { name: 'Accounts' }))
-    expect(
-      await screen.findByRole('heading', { name: 'Accounts' }),
-    ).toBeInTheDocument()
+    // Leaving through browser history can still unmount a busy modal.
+    window.history.pushState(null, '', '/accounts')
+    fireEvent(window, new PopStateEvent('popstate'))
     expect(await screen.findAllByText('Everyday Checking')).not.toHaveLength(0)
+    expect(screen.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/accounts')
     expect(calls(mock, '/api/transactions/')).toHaveLength(1)
     expect(calls(mock, '/api/accounts/')).toHaveLength(2)

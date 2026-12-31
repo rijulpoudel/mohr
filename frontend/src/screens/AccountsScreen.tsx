@@ -749,12 +749,15 @@ function AccountItem({
   )
 }
 
-function CreateAccountForm({ onCreated }: { onCreated: (account: Account) => void }) {
+function CreateAccountForm({ pending, setPending, onCreated }: {
+  pending: boolean
+  setPending: (saving: boolean) => void
+  onCreated: (account: Account) => void
+}) {
   const { clearSession } = useAuth()
   const [name, setName] = useState('')
   const [accountType, setAccountType] = useState<AccountType>('checking')
   const [opening, setOpening] = useState('0.00')
-  const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -1047,6 +1050,7 @@ function AccountList({
 }
 
 export function AccountsScreen() {
+  const [createPending, setCreatePending] = useState(false)
   const { clearSession } = useAuth()
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<AccountsState>({ status: 'loading' })
@@ -1287,9 +1291,14 @@ export function AccountsScreen() {
       <EntrySheet
         headingId="account-create-heading"
         label="Add account"
+        busy={createPending}
         completeKey={accounts.length}
       >
-        <CreateAccountForm onCreated={handleCreated} />
+        <CreateAccountForm
+          pending={createPending}
+          setPending={setCreatePending}
+          onCreated={handleCreated}
+        />
       </EntrySheet>
     </div>
   )

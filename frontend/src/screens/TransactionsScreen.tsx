@@ -125,7 +125,10 @@ function ResultSummary({
     ? '1 transaction shown'
     : `${summary.shown} transactions shown`
   return (
-    <div className="transactions-summary">
+    <div
+      className="transactions-summary"
+      data-wide={formatMoney(summary.moneyIn).length > 10 || formatMoney(summary.moneyOut).length > 10}
+    >
       <div className="transactions-figure">
         <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M15 5 5 15m0-9v9h9" /></svg>
         <p className={incoming > 0n ? 'transactions-summary-money-in' : undefined}>
@@ -156,7 +159,7 @@ function ResultSummary({
         </button>
         {total > 0n && (
           <div className="transactions-ratio" aria-hidden="true">
-            <span style={{ width: `${inShare}%` }} />
+            {incoming > 0n && <span style={{ width: `${inShare}%` }} />}
           </div>
         )}
       </div>
@@ -969,6 +972,7 @@ function EditTransactionForm({
 
   return (
     <li className="transaction-item transaction-edit">
+      <h4 className="edit-label">Edit transaction</h4>
       {pending && (
         <p role="status" className="notice">
           Updating transaction…
@@ -981,7 +985,10 @@ function EditTransactionForm({
       )}
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
-          <label htmlFor={`${base}-account`}>Edit transaction account</label>
+          <label htmlFor={`${base}-account`}>
+            <span className="field-context">Edit transaction </span>
+            <span className="field-name">account</span>
+          </label>
           <select
             id={`${base}-account`}
             ref={bankSynced ? undefined : firstFieldRef}
@@ -1017,7 +1024,10 @@ function EditTransactionForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor={`${base}-type`}>Edit transaction type</label>
+          <label htmlFor={`${base}-type`}>
+            <span className="field-context">Edit transaction </span>
+            <span className="field-name">type</span>
+          </label>
           <select
             id={`${base}-type`}
             className="select"
@@ -1043,7 +1053,10 @@ function EditTransactionForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor={`${base}-category`}>Edit transaction category</label>
+          <label htmlFor={`${base}-category`}>
+            <span className="field-context">Edit transaction </span>
+            <span className="field-name">category</span>
+          </label>
           <select
             id={`${base}-category`}
             ref={bankSynced ? firstFieldRef : undefined}
@@ -1076,7 +1089,10 @@ function EditTransactionForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor={`${base}-amount`}>Edit transaction amount</label>
+          <label htmlFor={`${base}-amount`}>
+            <span className="field-context">Edit transaction </span>
+            <span className="field-name">amount</span>
+          </label>
           <input
             id={`${base}-amount`}
             className="input"
@@ -1112,7 +1128,10 @@ function EditTransactionForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor={`${base}-date`}>Edit transaction date</label>
+          <label htmlFor={`${base}-date`}>
+            <span className="field-context">Edit transaction </span>
+            <span className="field-name">date</span>
+          </label>
           <input
             id={`${base}-date`}
             className="input"
@@ -1157,7 +1176,10 @@ function EditTransactionForm({
           />
         )}
         <div className="form-field">
-          <label htmlFor={`${base}-note`}>Edit transaction note</label>
+          <label htmlFor={`${base}-note`}>
+            <span className="field-context">Edit transaction </span>
+            <span className="field-name">note</span>
+          </label>
           <input
             id={`${base}-note`}
             className="input"
@@ -1256,6 +1278,8 @@ function EditTransactionForm({
 function CreateTransactionForm({
   accounts,
   categories,
+  pending,
+  setPending,
   setupLoaded,
   setupPending,
   setupRefreshing,
@@ -1266,6 +1290,8 @@ function CreateTransactionForm({
 }: {
   accounts: Account[]
   categories: Category[]
+  pending: boolean
+  setPending: (saving: boolean) => void
   setupLoaded: boolean
   setupPending: boolean
   setupRefreshing: boolean
@@ -1282,7 +1308,6 @@ function CreateTransactionForm({
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(() => getLocalToday())
   const [note, setNote] = useState('')
-  const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const initialJump = useRef(window.location.hash === '#transaction-create-heading')
@@ -1495,7 +1520,7 @@ function CreateTransactionForm({
         <div className="form-field">
           <label htmlFor="create-transaction-account">
             <span className="transactions-visually-hidden">New transaction</span>{' '}
-            <span className="transactions-field-name">account</span>
+            <span className="field-name">account</span>
           </label>
           <select
             id="create-transaction-account"
@@ -1533,7 +1558,7 @@ function CreateTransactionForm({
         <div className="form-field">
           <label htmlFor="create-transaction-type">
             <span className="transactions-visually-hidden">New transaction</span>{' '}
-            <span className="transactions-field-name">type</span>
+            <span className="field-name">type</span>
           </label>
           <select
             id="create-transaction-type"
@@ -1562,7 +1587,7 @@ function CreateTransactionForm({
         <div className="form-field">
           <label htmlFor="create-transaction-category">
             <span className="transactions-visually-hidden">New transaction</span>{' '}
-            <span className="transactions-field-name">category</span>
+            <span className="field-name">category</span>
           </label>
           <select
             id="create-transaction-category"
@@ -1696,6 +1721,7 @@ function CreateTransactionForm({
 }
 
 export function TransactionsScreen() {
+  const [createPending, setCreatePending] = useState(false)
   const { clearSession } = useAuth()
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<TransactionsState>({ status: 'loading' })
@@ -2271,7 +2297,7 @@ export function TransactionsScreen() {
                 <circle cx="6.5" cy="5" r="1.5" />
                 <circle cx="9.5" cy="11" r="1.5" />
               </svg>
-              Filters
+              <span className="filter-label">Filters</span>
               {filterCount > 0 && (
                 <span className="transactions-filter-count">{filterCount}</span>
               )}
@@ -2465,9 +2491,16 @@ export function TransactionsScreen() {
               ))}
             </div>
           ))}
-        </section>
-      <EntrySheet headingId="transaction-create-heading" label="Add transaction" completeKey={createdCount}>
+      </section>
+      <EntrySheet
+        headingId="transaction-create-heading"
+        label="Add transaction"
+        busy={createPending || setupPending}
+        completeKey={createdCount}
+      >
         <CreateTransactionForm
+          pending={createPending}
+          setPending={setCreatePending}
           accounts={accounts}
           categories={categories}
           setupLoaded={state.status === 'ready'}

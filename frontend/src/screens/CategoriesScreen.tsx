@@ -63,11 +63,14 @@ function firstError(fieldErrors: FieldErrors | null, field: string): string | nu
   return messages !== undefined && messages.length > 0 ? messages[0] : null
 }
 
-function CreateCategoryForm({ onCreated }: { onCreated: (category: Category) => void }) {
+function CreateCategoryForm({ pending, setPending, onCreated }: {
+  pending: boolean
+  setPending: (saving: boolean) => void
+  onCreated: (category: Category) => void
+}) {
   const { clearSession } = useAuth()
   const [name, setName] = useState('')
   const [categoryType, setCategoryType] = useState<CategoryType>('expense')
-  const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -514,6 +517,7 @@ function CategoryItem({
 }
 
 export function CategoriesScreen() {
+  const [createPending, setCreatePending] = useState(false)
   const { clearSession } = useAuth()
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<CategoriesState>({ status: 'loading' })
@@ -735,8 +739,17 @@ export function CategoriesScreen() {
           })}
         </div>
       )}
-      <EntrySheet headingId="add-category-heading" label="Add category" completeKey={createdCount}>
-        <CreateCategoryForm onCreated={handleCreated} />
+      <EntrySheet
+        headingId="add-category-heading"
+        label="Add category"
+        busy={createPending}
+        completeKey={createdCount}
+      >
+        <CreateCategoryForm
+          pending={createPending}
+          setPending={setCreatePending}
+          onCreated={handleCreated}
+        />
       </EntrySheet>
     </div>
   )

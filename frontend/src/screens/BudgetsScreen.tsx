@@ -291,10 +291,9 @@ function BudgetItem({
           <dd>{formatMoney(budget.spent)}</dd>
         </div>
         <div>
-          <dt>
-            {overspent ? 'Overspent' : 'Remaining'}
-          </dt>
+          <dt>Remaining</dt>
           <dd>{formatMoney(budget.remaining)}</dd>
+          {overspent && <dd className={styles.over}>Overspent</dd>}
         </div>
       </dl>
       <div className={styles.actions}>
@@ -584,6 +583,7 @@ function EditBudgetForm({
 
   return (
     <li className={styles.change}>
+      <h4 className="edit-label">Edit budget</h4>
       {pending && (
         <p role="status" className="notice">
           Updating budget…
@@ -596,7 +596,10 @@ function EditBudgetForm({
       )}
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
-          <label htmlFor={`${base}-category`}>Edit budget category</label>
+          <label htmlFor={`${base}-category`}>
+            <span className="field-context">Edit budget </span>
+            <span className="field-name">category</span>
+          </label>
           <select
             id={`${base}-category`}
             ref={firstFieldRef}
@@ -631,7 +634,10 @@ function EditBudgetForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor={`${base}-month`}>Edit budget month</label>
+          <label htmlFor={`${base}-month`}>
+            <span className="field-context">Edit budget </span>
+            <span className="field-name">month</span>
+          </label>
           <input
             id={`${base}-month`}
             className="input"
@@ -659,7 +665,10 @@ function EditBudgetForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor={`${base}-budgeted`}>Edit budget amount</label>
+          <label htmlFor={`${base}-budgeted`}>
+            <span className="field-context">Edit budget </span>
+            <span className="field-name">amount</span>
+          </label>
           <input
             id={`${base}-budgeted`}
             className="input"
@@ -872,7 +881,10 @@ function CreateBudgetForm({
       )}
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
-          <label htmlFor="create-budget-category">New budget category</label>
+          <label htmlFor="create-budget-category">
+            <span className="field-context">New budget </span>
+            <span className="field-name">category</span>
+          </label>
           <select
             id="create-budget-category"
             className="select"
@@ -1388,7 +1400,12 @@ export function BudgetsScreen() {
           </section>
         ))}
       </section>
-      <EntrySheet headingId="budget-create-heading" label="Add budget" completeKey={createCount}>
+      <EntrySheet
+        headingId="budget-create-heading"
+        label="Add budget"
+        busy={createPending}
+        completeKey={createCount}
+      >
         <CreateBudgetForm
           categories={categories}
           selectedMonth={selectedMonth}

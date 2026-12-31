@@ -58,6 +58,13 @@
   border-bottom: 1px solid var(--color-hairline, var(--color-border));
 }
 
+/* The heading receives focus on open. Use its own rule as the indicator. */
+.sheet .body > section > h3:focus-visible {
+  outline: 0;
+  border-bottom-color: var(--color-accent);
+  box-shadow: 0 1px var(--color-accent);
+}
+
 .sheet .body > section > h3::after {
   display: none;
 }

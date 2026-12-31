@@ -515,6 +515,26 @@ a {
   font-size: 0.875rem;
 }
 
+.field-context {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.field-name {
+  display: inline-block;
+  text-transform: capitalize;
+}
+
+.edit-label {
+  margin: 0 0 1rem;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
 .field-errors {
   margin: var(--space-1) 0 0;
   padding-inline-start: var(--space-4);
