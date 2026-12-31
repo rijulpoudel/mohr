@@ -53,7 +53,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import DecimalField, F, Q, Sum, Value
+from django.db.models import Count, DecimalField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce, Lower, Trim
 from django.utils import timezone
 
@@ -927,35 +927,62 @@ def _apply_added(connection, tx, categories, account_map, counters):
     return row
 
 
-def _supersede_pending(connection, posted_row, counters):
-    """Mark the pending row superseded by its posted replacement, once.
+def _supersede_pending(connection, replacements, counters):
+    """Carry edits to newly inserted postings with one explicit pending match.
 
-    An ``added`` posted row carrying ``pending_transaction_id`` supersedes
-    the matching pending row in the same atomic block, so spend counts
-    exactly once. Idempotent when replayed: an already-superseded row is
-    never re-annotated and an existing annotation is never cleared. A pending
-    row Plaid separately reports in ``removed`` keeps both flags (either
-    event order converges).
-
-    The pending row is scoped to this connection, so a same-user row owned by
-    another Item can never be superseded by this Item's posted replacement.
+    Apply after inserting the page so two postings that claim the same
+    pending row cannot inherit its edits based on their delivery order.
+    Replays never pass an existing posting, preserving later user edits.
     """
-    if posted_row.is_pending:
+    if not replacements:
         return
-    pending_id = posted_row.plaid_pending_transaction_id
-    if not pending_id:
-        return
-    pending = Transaction.objects.filter(
-        user=connection.user,
-        connection=connection,
-        plaid_transaction_id=pending_id,
-    ).first()
-    if pending is None or pending.pk == posted_row.pk or pending.is_superseded:
-        return
-    pending.is_superseded = True
-    pending.superseded_by = posted_row
-    pending.save(update_fields=["is_superseded", "superseded_by"])
-    counters.superseded += 1
+    rows = Transaction.objects.filter(user=connection.user, connection=connection)
+    pending_ids = {row.plaid_pending_transaction_id for row in replacements}
+    by_account = {
+        (row.account_id, row.plaid_pending_transaction_id): row for row in replacements
+    }
+    ambiguous = (
+        rows.filter(is_pending=False, plaid_pending_transaction_id__in=pending_ids)
+        .values("account_id", "plaid_pending_transaction_id")
+        .annotate(posting_count=Count("pk"))
+        .filter(posting_count__gt=1)
+        .values_list("account_id", "plaid_pending_transaction_id")
+    )
+    for key in ambiguous:
+        by_account.pop(key, None)
+
+    # A pending removal may precede or follow the posting. In either case
+    # retain the original row and its edits for the audit history.
+    pending_rows = (
+        rows.filter(
+            is_pending=True, is_superseded=False, plaid_transaction_id__in=pending_ids
+        )
+        .select_related("category")
+        .select_for_update(of=("self",))
+    )
+    for pending in pending_rows:
+        posted = by_account.get((pending.account_id, pending.plaid_transaction_id))
+        if posted is None:
+            continue
+        fields = []
+        if (
+            pending.category_customized
+            and pending.category.user_id == posted.user_id
+            and pending.category.category_type == posted.transaction_type
+        ):
+            posted.category = pending.category
+            posted.category_customized = True
+            fields.extend(["category", "category_customized"])
+        if pending.note_customized:
+            posted.note = pending.note
+            posted.note_customized = True
+            fields.extend(["note", "note_customized"])
+        if fields:
+            posted.save(update_fields=fields)
+        pending.is_superseded = True
+        pending.superseded_by = posted
+        pending.save(update_fields=["is_superseded", "superseded_by"])
+        counters.superseded += 1
 
 
 def _apply_modified(connection, tx, categories, account_map, counters):
@@ -1128,10 +1155,16 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
 
         account_map = _linked_account_map(conn)
         counters = _PageCounters()
+        replacements = []
         for added in page.added:
             row = _apply_added(conn, added, categories, account_map, counters)
-            if row is not None:
-                _supersede_pending(conn, row, counters)
+            if (
+                row is not None
+                and not row.is_pending
+                and row.plaid_pending_transaction_id
+            ):
+                replacements.append(row)
+        _supersede_pending(conn, replacements, counters)
         for modified in page.modified:
             _apply_modified(conn, modified, categories, account_map, counters)
         for removed in page.removed:

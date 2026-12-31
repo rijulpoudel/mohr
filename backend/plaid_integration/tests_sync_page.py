@@ -706,6 +706,208 @@ class SyncPageApplicationTests(TestCase):
         self.assertTrue(pending.is_superseded)
         self.assertEqual(pending.superseded_by, posted)
 
+    def test_pending_edits_follow_replacements_once_in_both_removal_orders(self):
+        PlaidAccountLink.objects.filter(account=self.account).update(
+            anchor_applied_at=timezone.now()
+        )
+        self.client.force_login(self.user)
+        food = Category.objects.create(
+            user=self.user, name="Food", category_type=CategoryType.EXPENSE
+        )
+        self.apply(
+            make_page(
+                added=(
+                    added_tx(transaction_id="early", is_pending=True),
+                    added_tx(transaction_id="late", is_pending=True),
+                )
+            )
+        )
+
+        def edit(provider_id, **fields):
+            row = Transaction.objects.get(plaid_transaction_id=provider_id)
+            response = self.client.patch(
+                reverse("transaction-detail", args=[row.pk]),
+                fields,
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200, response.json())
+
+        edit("early", category=food.pk, note="Lunch")
+        edit("late", category=food.pk, note="Remove me")
+        edit("late", note="")
+        self.apply(
+            make_page(removed=(removed_tx("early"),), next_cursor=CURSOR_B),
+            request_cursor=CURSOR_A,
+        )
+        replacements = make_page(
+            added=(
+                added_tx(
+                    transaction_id="meal",
+                    pending_transaction_id="early",
+                    amount="18.00",
+                ),
+                added_tx(
+                    transaction_id="drink", pending_transaction_id="late", amount="4.50"
+                ),
+            ),
+            next_cursor=CURSOR_C,
+        )
+        self.apply(replacements, request_cursor=CURSOR_B)
+        meal = Transaction.objects.get(plaid_transaction_id="meal")
+        self.assertEqual(meal.category, food)
+        self.assertTrue(meal.category_customized)
+        self.assertEqual(meal.note, "Lunch")
+        self.assertTrue(meal.note_customized)
+        flow = self.client.get(
+            reverse("cash-flow-summary"), {"month": "2024-01"}
+        ).json()
+        self.assertEqual(
+            flow["expense_categories"],
+            [
+                {
+                    "category_id": food.pk,
+                    "category_name": "Food",
+                    "amount": "22.50",
+                    "transaction_count": 2,
+                }
+            ],
+        )
+
+        travel = Category.objects.create(
+            user=self.user, name="Travel", category_type=CategoryType.EXPENSE
+        )
+        edit("meal", category=travel.pk, note="Travel day")
+        replay = self.apply(replacements, request_cursor=CURSOR_B)
+        self.assertEqual((replay.added, replay.superseded), (0, 0))
+        self.apply(
+            make_page(
+                modified=(
+                    modified_tx(transaction_id="meal", amount="20.00"),
+                    modified_tx(transaction_id="drink", amount="5.00"),
+                ),
+                removed=(removed_tx("late"),),
+                next_cursor="cursor-opaque-d",
+            ),
+            request_cursor=CURSOR_C,
+        )
+        meal.refresh_from_db()
+        self.assertEqual((meal.category, meal.note), (travel, "Travel day"))
+        self.assertEqual(meal.amount, Decimal("20.00"))
+        drink = Transaction.objects.get(plaid_transaction_id="drink")
+        self.assertEqual((drink.category, drink.note), (food, ""))
+        self.assertTrue(drink.note_customized)
+        self.assertTrue(drink.category_customized)
+        self.assertEqual(self.ledger_count(), 2)
+        self.assertEqual(self.account.current_balance, Decimal("-25.00"))
+        for posted, original_note in ((meal, "Lunch"), (drink, "")):
+            pending = Transaction.objects.get(superseded_by=posted)
+            self.assertTrue(pending.is_provider_removed)
+            self.assertEqual((pending.category, pending.note), (food, original_note))
+
+    def test_replacement_keeps_note_but_rejects_mismatched_or_foreign_category(self):
+        self.apply(
+            make_page(
+                added=(
+                    added_tx(transaction_id="reversed", is_pending=True),
+                    added_tx(transaction_id="invalid", is_pending=True),
+                )
+            )
+        )
+        for provider_id, owner in (
+            ("reversed", self.user),
+            ("invalid", self.other_user),
+        ):
+            category = Category.objects.create(
+                user=owner, name="Food", category_type=CategoryType.EXPENSE
+            )
+            Transaction.objects.filter(plaid_transaction_id=provider_id).update(
+                category=category,
+                category_customized=True,
+                note="Keep this",
+                note_customized=True,
+            )
+        self.apply(
+            make_page(
+                added=(
+                    added_tx(
+                        transaction_id="credit",
+                        pending_transaction_id="reversed",
+                        transaction_type="income",
+                    ),
+                    added_tx(
+                        transaction_id="expense", pending_transaction_id="invalid"
+                    ),
+                ),
+                next_cursor=CURSOR_B,
+            ),
+            request_cursor=CURSOR_A,
+        )
+        for provider_id in ("credit", "expense"):
+            posted = Transaction.objects.get(plaid_transaction_id=provider_id)
+            self.assertEqual(posted.note, "Keep this")
+            self.assertTrue(posted.note_customized)
+            self.assertFalse(posted.category_customized)
+            self.assertEqual(posted.category.user, self.user)
+            self.assertEqual(posted.category.name, "Uncategorized")
+            self.assertEqual(posted.category.category_type, posted.transaction_type)
+
+    def test_ambiguous_cross_account_and_unrelated_rows_never_inherit_edits(self):
+        account = Account.objects.create(
+            user=self.user,
+            name="Second",
+            account_type=AccountType.CHECKING,
+            opening_balance=Decimal("0.00"),
+        )
+        PlaidAccountLink.objects.create(
+            connection=self.connection,
+            user=self.user,
+            account=account,
+            plaid_account_id="second",
+            plaid_type="depository",
+            plaid_subtype="checking",
+        )
+        self.apply(
+            make_page(
+                added=(
+                    added_tx(transaction_id="pending", is_pending=True),
+                    added_tx(transaction_id="ambiguous", is_pending=True),
+                    added_tx(transaction_id="already-posted"),
+                )
+            )
+        )
+        Transaction.objects.filter(user=self.user).update(
+            note="Private", note_customized=True
+        )
+        result = self.apply(
+            make_page(
+                added=(
+                    added_tx(
+                        transaction_id="wrong-account",
+                        account_id="second",
+                        pending_transaction_id="pending",
+                    ),
+                    added_tx(transaction_id="same-details"),
+                    added_tx(
+                        transaction_id="first", pending_transaction_id="ambiguous"
+                    ),
+                    added_tx(
+                        transaction_id="second", pending_transaction_id="ambiguous"
+                    ),
+                    added_tx(
+                        transaction_id="bad-link",
+                        pending_transaction_id="already-posted",
+                    ),
+                ),
+                next_cursor=CURSOR_B,
+            ),
+            request_cursor=CURSOR_A,
+        )
+        self.assertEqual(result.superseded, 0)
+        self.assertFalse(Transaction.objects.filter(is_superseded=True).exists())
+        self.assertEqual(
+            Transaction.objects.filter(note="", note_customized=False).count(), 5
+        )
+
     def test_removed_then_superseded_converges(self):
         self.apply(
             make_page(
@@ -1059,19 +1261,34 @@ class SyncPageApplicationTests(TestCase):
         self.assertEqual(existing.amount, Decimal("9.99"))
         self.assertNotEqual(existing.connection, self.connection)
 
-    def test_posted_row_does_not_supersede_same_user_pending_row_on_other_connection(
-        self,
-    ):
+    def test_posted_rows_never_inherit_edits_from_other_owners_or_connections(self):
         self.apply(make_page(next_cursor=CURSOR_A))
         second_connection, _ = self.store_row_on_second_connection(
             transaction_id="pend-second"
         )
         Transaction.objects.filter(plaid_transaction_id="pend-second").update(
-            is_pending=True
+            is_pending=True, note="Bank two", note_customized=True
         )
         pending = Transaction.objects.get(plaid_transaction_id="pend-second")
         self.assertTrue(pending.is_pending)
         self.assertFalse(pending.is_superseded)
+        apply_sync_page(
+            self.other_connection,
+            make_page(
+                added=(
+                    added_tx(
+                        transaction_id="other-owner",
+                        account_id="plaid-account-other-0001",
+                        is_pending=True,
+                    ),
+                )
+            ),
+        )
+        foreign = Transaction.objects.get(user=self.other_user)
+        foreign.note = "Private"
+        foreign.note_customized = True
+        foreign.category_customized = True
+        foreign.save()
 
         result = self.apply(
             make_page(
@@ -1080,14 +1297,26 @@ class SyncPageApplicationTests(TestCase):
                         transaction_id="tx-posted-first",
                         pending_transaction_id="pend-second",
                     ),
+                    added_tx(
+                        transaction_id="tx-posted-next",
+                        pending_transaction_id="other-owner",
+                    ),
                 ),
                 next_cursor=CURSOR_B,
             ),
             request_cursor=CURSOR_A,
         )
 
-        self.assertEqual(result.added, 1)
+        self.assertEqual(result.added, 2)
         self.assertEqual(result.superseded, 0)
+        postings = Transaction.objects.filter(connection=self.connection)
+        for row in postings:
+            self.assertFalse(row.note_customized)
+            self.assertFalse(row.category_customized)
+            self.assertEqual(row.note, "")
+            self.assertEqual(row.category.user, self.user)
+        foreign.refresh_from_db()
+        self.assertFalse(foreign.is_superseded)
         pending.refresh_from_db()
         self.assertFalse(pending.is_superseded)
         self.assertIsNone(pending.superseded_by)
