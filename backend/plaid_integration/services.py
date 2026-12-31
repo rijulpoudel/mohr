@@ -707,12 +707,19 @@ def persist_verified_webhook(
                     processed_at=received_at,
                 )
                 conn.sync_due = True
+                conn.sync_signal_at = received_at
                 conn.transactions_update_status = _advance_transactions_update_status(
                     conn.transactions_update_status,
                     initial_complete=initial_update_complete,
                     historical_complete=historical_update_complete,
                 )
-                conn.save(update_fields=["sync_due", "transactions_update_status"])
+                conn.save(
+                    update_fields=[
+                        "sync_due",
+                        "sync_signal_at",
+                        "transactions_update_status",
+                    ]
+                )
                 if not _enforce_webhook_inbox_cap(event.pk):
                     raise _InboxCapExceeded()
         except _InboxCapExceeded:
@@ -882,9 +889,10 @@ def persist_verified_item_webhook(
                 if new_status != conn.status:
                     conn.status = new_status
                     update_fields.append("status")
-                if set_sync_due and not conn.sync_due:
+                if set_sync_due:
                     conn.sync_due = True
-                    update_fields.append("sync_due")
+                    conn.sync_signal_at = now
+                    update_fields.extend(["sync_due", "sync_signal_at"])
                 if update_fields:
                     conn.save(update_fields=update_fields)
                 if not _enforce_webhook_inbox_cap(event.pk):
@@ -953,6 +961,7 @@ class SyncRunResult:
     quarantined: int = 0
     history_complete: bool = False
     anchors_applied: int = 0
+    busy: bool = False
 
 
 class _AnchorFailClosed(Exception):
@@ -1479,6 +1488,37 @@ def decrypt_connection_access_token(connection):
     return _decrypt_access_token(connection)
 
 
+def _syncable_connections():
+    return PlaidConnection.objects.filter(
+        user__is_active=True,
+        status__in=(PlaidConnectionStatus.ACTIVE, PlaidConnectionStatus.ERROR),
+    )
+
+
+def _lock_current_run(snapshot):
+    """Discard late responses after revocation, token replacement or takeover."""
+    current = (
+        _syncable_connections()
+        .select_for_update(of=("self",))
+        .filter(
+            pk=snapshot.pk,
+            sync_started_at=snapshot.sync_started_at,
+            user_id=snapshot.user_id,
+            environment=snapshot.environment,
+        )
+        .first()
+    )
+    if (
+        current is None
+        or current.item_id != snapshot.item_id
+        or current.access_token_encrypted != snapshot.access_token_encrypted
+        or current.encryption_key_id != snapshot.encryption_key_id
+        or not connection_environment_allowed(current)
+    ):
+        return None
+    return current
+
+
 def _record_owned_error(connection, message):
     """Record ``message`` through the owned-error convention, nothing else.
 
@@ -1487,7 +1527,9 @@ def _record_owned_error(connection, message):
     and write. Never touches the cursor or status.
     """
     with transaction.atomic():
-        conn = PlaidConnection.objects.select_for_update().get(pk=connection.pk)
+        conn = _lock_current_run(connection)
+        if conn is None:
+            return
         _replace_owned_error(conn, message)
         conn.save(update_fields=["last_sync_error"])
 
@@ -1500,7 +1542,9 @@ def _record_outage_error(connection, detail):
     9). A previously recorded error tag that is not ours is preserved.
     """
     with transaction.atomic():
-        conn = PlaidConnection.objects.select_for_update().get(pk=connection.pk)
+        conn = _lock_current_run(connection)
+        if conn is None:
+            return
         _replace_owned_error(conn, _owned_error(detail))
         conn.status = PlaidConnectionStatus.ERROR
         conn.save(update_fields=["last_sync_error", "status"])
@@ -1517,7 +1561,9 @@ def _record_anchor_error(connection):
     touched, and the window is re-requested later.
     """
     with transaction.atomic():
-        conn = PlaidConnection.objects.select_for_update().get(pk=connection.pk)
+        conn = _lock_current_run(connection)
+        if conn is None:
+            return
         conn.last_sync_error = _owned_error(ANCHOR_MISSING_BALANCE_DETAIL)
         conn.save(update_fields=["last_sync_error"])
 
@@ -1533,12 +1579,18 @@ def _restore_successful_sync_state(connection, *, clear_sync_due):
     pages are not forgotten.
     """
     with transaction.atomic():
-        conn = PlaidConnection.objects.select_for_update().get(pk=connection.pk)
+        conn = _lock_current_run(connection)
+        if conn is None:
+            return
         update_fields = []
         if conn.status == PlaidConnectionStatus.ERROR:
             conn.status = PlaidConnectionStatus.ACTIVE
             update_fields.append("status")
-        if clear_sync_due and conn.sync_due:
+        if (
+            clear_sync_due
+            and conn.sync_due
+            and conn.sync_signal_at == connection.sync_signal_at
+        ):
             conn.sync_due = False
             update_fields.append("sync_due")
         if update_fields:
@@ -1711,9 +1763,16 @@ def _run_pagination_attempt(
     request_cursor = start_cursor
     while state.pages_applied < page_cap:
         page = gateway.sync_transactions(access_token, cursor=request_cursor)
-        _import_page_accounts(connection, page)
+        # Preserve the separate account import commit on anchor failures.
+        # No lock spans a provider request. Check both write boundaries.
+        with transaction.atomic():
+            if _lock_current_run(connection) is None:
+                return _blocked_run(state)
+            _import_page_accounts(connection, page)
         try:
             with transaction.atomic():
+                if _lock_current_run(connection) is None:
+                    return _blocked_run(state)
                 page_result, cursor_advanced = _apply_sync_page(
                     connection,
                     page,
@@ -1758,6 +1817,30 @@ def perform_sync(
     page_cap=PAGE_CAP,
     max_mutation_restarts=MAX_MUTATION_RESTARTS,
 ):
+    """Share a short, recoverable database claim across manual and scheduled runs."""
+    with transaction.atomic():
+        conn = (
+            _syncable_connections()
+            .select_for_update(of=("self",))
+            .filter(pk=connection.pk)
+            .first()
+        )
+        if conn is None or not connection_environment_allowed(conn):
+            return SyncRunResult(blocked=True)
+        now = timezone.now()
+        if conn.sync_started_at and conn.sync_started_at > now - timedelta(minutes=15):
+            return SyncRunResult(blocked=True, busy=True)
+        conn.sync_started_at = now
+        conn.save(update_fields=["sync_started_at"])
+    try:
+        return _perform_claimed_sync(conn, gateway, page_cap, max_mutation_restarts)
+    finally:
+        PlaidConnection.objects.filter(pk=conn.pk, sync_started_at=now).update(
+            sync_started_at=None
+        )
+
+
+def _perform_claimed_sync(conn, gateway, page_cap, max_mutation_restarts):
     """Drive one bounded sync of ONE PlaidConnection (issue #38 slice E).
 
     ``gateway`` is injectable so tests never touch the network; when it is
@@ -1793,19 +1876,6 @@ def perform_sync(
     """
     if gateway is None:
         gateway = PlaidGateway.from_settings()
-
-    conn = PlaidConnection.objects.get(pk=connection.pk)
-    # Freshly reloaded snapshot: refuse a foreign environment or a
-    # non-pilot Production owner with zero lifecycle, cursor, account, or
-    # transaction writes before any decrypt or provider work.
-    if not connection_environment_allowed(conn):
-        return SyncRunResult(blocked=True)
-    if conn.status in (
-        PlaidConnectionStatus.DISCONNECTED,
-        PlaidConnectionStatus.REVOKED,
-        PlaidConnectionStatus.UPDATING,
-    ):
-        return SyncRunResult(blocked=True)
 
     access_token = _decrypt_access_token(conn)
     if access_token is None:
@@ -1921,9 +1991,9 @@ def complete_connection_update(connection, *, gateway=None):
         if conn.status != PlaidConnectionStatus.ACTIVE:
             conn.status = PlaidConnectionStatus.ACTIVE
             update_fields.append("status")
-        if not conn.sync_due:
-            conn.sync_due = True
-            update_fields.append("sync_due")
+        conn.sync_due = True
+        conn.sync_signal_at = timezone.now()
+        update_fields.extend(["sync_due", "sync_signal_at"])
         if conn.last_sync_error:
             conn.last_sync_error = ""
             update_fields.append("last_sync_error")

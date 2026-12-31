@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user
 from django.contrib.auth import login as django_login
 from django.contrib.auth import logout as django_logout
@@ -89,6 +90,8 @@ def logout_view(request):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def google_config(request):
+    if settings.MOHR_PRIVATE_PILOT:
+        return Response({"enabled": False, "linked": False, "private_pilot": True})
     if not google.is_enabled():
         return Response({"enabled": False, "linked": False})
     linked = request.user.is_authenticated and bool(request.user.google_sub)

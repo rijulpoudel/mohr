@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { AuthFrame, PasswordInput } from '../components/AuthFrame'
 import { useAuth } from '../auth/AuthContext'
+import { privatePilot } from '../auth/privatePilot'
 import { GoogleSignInButton } from '../components/GoogleSignInButton'
 import { privateDestination } from '../routes/guards'
 
@@ -20,14 +21,14 @@ export function LoginScreen() {
   const [searchParams] = useSearchParams()
   const state = (location.state ?? {}) as LoginScreenState
   const next = privateDestination(state)
-  const googleParam = searchParams.get('google')
+  const googleParam = privatePilot ? null : searchParams.get('google')
   const googleNotice =
     googleParam === 'link-required'
       ? 'An account with this email already exists. Sign in with your password, then link Google from your dashboard.'
       : googleParam === 'failed'
         ? 'Google sign-in could not be completed. Please try again.'
         : null
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(privatePilot ? 'owner@mohr.invalid' : '')
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -62,8 +63,8 @@ export function LoginScreen() {
 
   return (
     <AuthFrame>
-      <h2>Sign in</h2>
-      {state.notice !== undefined && (
+      <h2>{privatePilot ? 'Owner sign-in' : 'Sign in'}</h2>
+      {!privatePilot && state.notice !== undefined && (
         <p className="notice" role="status">
           {state.notice}
         </p>
@@ -89,10 +90,11 @@ export function LoginScreen() {
             className="input"
             type="email"
             name="email"
-            autoComplete="email"
+            autoComplete={privatePilot ? 'username' : 'email'}
+            readOnly={privatePilot}
             required
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={privatePilot ? undefined : (event) => setEmail(event.target.value)}
             aria-invalid={fieldErrors?.email !== undefined}
             aria-describedby={
               fieldErrors?.email !== undefined ? 'login-email-error' : undefined
@@ -107,7 +109,7 @@ export function LoginScreen() {
           )}
         </div>
         <div className="form-field">
-          <label htmlFor="login-password">Password</label>
+          <label htmlFor="login-password">{privatePilot ? 'Mohr password' : 'Password'}</label>
           <PasswordInput
             id="login-password"
             className="input"
@@ -135,13 +137,17 @@ export function LoginScreen() {
           {pending ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-      <GoogleSignInButton intent="sign-in" next={next} />
-      <p className="screen-alt">
-        New to Mohr?{' '}
-        <Link to="/register" state={{ from: { pathname: next } }}>
-          Create an account
-        </Link>
-      </p>
+      {!privatePilot && (
+        <>
+          <GoogleSignInButton intent="sign-in" next={next} />
+          <p className="screen-alt">
+            New to Mohr?{' '}
+            <Link to="/register" state={{ from: { pathname: next } }}>
+              Create an account
+            </Link>
+          </p>
+        </>
+      )}
     </AuthFrame>
   )
 }

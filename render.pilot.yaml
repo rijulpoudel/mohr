@@ -1,0 +1,43 @@
+# Create this as its own Blueprint with a fresh, empty Neon database.
+# Link and sync stay disabled until the owner approves the exact return URL.
+services:
+  - type: web
+    name: mohr-private
+    runtime: docker
+    plan: free
+    region: ohio
+    branch: main
+    autoDeployTrigger: checksPass
+    healthCheckPath: /api/health/
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    previews:
+      generation: "off"
+    envVars:
+      - key: DJANGO_PRODUCTION
+        value: "True"
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_ALLOWED_HOSTS
+        fromService:
+          name: mohr-private
+          type: web
+          envVarKey: RENDER_EXTERNAL_HOSTNAME
+      - key: DATABASE_URL
+        sync: false
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: MOHR_PRIVATE_PILOT
+        value: "True"
+      - key: MOHR_PILOT_PASSWORD
+        generateValue: true
+      - key: MOHR_PILOT_TOKEN_SEED
+        generateValue: true
+      - key: PLAID_ENV
+        value: production
+      - key: PLAID_PILOT_USER_ID
+        value: "1"
+      - key: PLAID_PILOT_ITEM_LIMIT
+        value: "1"
+      - key: WEB_CONCURRENCY
+        value: "1"

@@ -129,11 +129,31 @@ class WebhookEndpointBase(APITestCase):
 
 
 class WebhookEndpointSuccessTests(WebhookEndpointBase):
+    def test_later_signed_transaction_alert_can_repeat_the_same_body(self):
+        body = webhook_body(
+            initial_update_complete=True, historical_update_complete=True
+        )
+        issued_at = int(time.time()) - 30
+        first = signed_header(body, iat=issued_at)
+        later = signed_header(body, iat=issued_at + 20)
+        with patched_gateway():
+            self.assertEqual(self.post_webhook(body, header=first).status_code, 200)
+            # Simulate draining the cursor before the next identical update.
+            PlaidConnection.objects.filter(pk=self.connection.pk).update(sync_due=False)
+            self.assertEqual(self.post_webhook(body, header=first).status_code, 200)
+            self.connection.refresh_from_db()
+            self.assertFalse(self.connection.sync_due)
+            self.assertEqual(self.post_webhook(body, header=later).status_code, 200)
+        self.connection.refresh_from_db()
+        self.assertTrue(self.connection.sync_due)
+        self.assertEqual(PlaidWebhookEvent.objects.count(), 2)
+
     def test_supported_sync_updates_available_persists_event_and_flips_sync_due(
         self,
     ):
         body = webhook_body()
-        header = signed_header(body)
+        issued_at = int(time.time())
+        header = signed_header(body, iat=issued_at)
 
         with patched_gateway():
             response = self.post_webhook(body, header=header)
@@ -146,7 +166,11 @@ class WebhookEndpointSuccessTests(WebhookEndpointBase):
         self.assertEqual(event.item_id, self.connection.item_id)
         self.assertEqual(event.webhook_type, "TRANSACTIONS")
         self.assertEqual(event.webhook_code, "SYNC_UPDATES_AVAILABLE")
-        self.assertEqual(event.idempotency_key, hashlib.sha256(body).hexdigest())
+        digest = hashlib.sha256(body).hexdigest()
+        expected_key = hashlib.sha256(
+            f"transactions:{issued_at}:{digest}".encode()
+        ).hexdigest()
+        self.assertEqual(event.idempotency_key, expected_key)
         self.assertIsNotNone(event.received_at)
         self.assertEqual(event.processed_at, event.received_at)
         self.assertFalse(event.initial_update_complete)
@@ -293,7 +317,7 @@ class WebhookEndpointSuccessTests(WebhookEndpointBase):
         self.assertEqual(event.item_id, self.connection.item_id)
         self.assertFalse(hasattr(event, "raw_body"))
         self.assertFalse(hasattr(event, "body"))
-        self.assertEqual(event.idempotency_key, hashlib.sha256(body).hexdigest())
+        self.assertRegex(event.idempotency_key, "^[a-f0-9]{64}$")
         self.assertNotEqual(event.idempotency_key, body.decode())
 
 
@@ -416,8 +440,11 @@ class WebhookEndpointDuplicateTests(WebhookEndpointBase):
 
     def test_duplicate_does_not_apply_incoming_flags_to_connection(self):
         body = webhook_body(historical_update_complete=True)
-        header = signed_header(body)
-        supported_event(self.connection, hashlib.sha256(body).hexdigest())
+        issued_at = int(time.time())
+        header = signed_header(body, iat=issued_at)
+        digest = hashlib.sha256(body).hexdigest()
+        key = hashlib.sha256(f"transactions:{issued_at}:{digest}".encode()).hexdigest()
+        supported_event(self.connection, key)
 
         with patched_gateway():
             response = self.post_webhook(body, header=header)

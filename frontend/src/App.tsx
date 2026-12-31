@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType } from 'react'
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
+import { privatePilot } from './auth/privatePilot'
 import { AppShell } from './AppShell'
 import { demoDocument } from './demo/mode'
 import { GuestRoute, HomeRoute, ProtectedRoute } from './routes/guards'
@@ -79,19 +80,21 @@ function App() {
                 </GuestRoute>
               }
             />
-            <Route
-              path="/register"
-              element={
-                <GuestRoute>
-                  <RegisterScreen />
-                </GuestRoute>
-              }
-            />
+            {!privatePilot && (
+              <Route
+                path="/register"
+                element={
+                  <GuestRoute>
+                    <RegisterScreen />
+                  </GuestRoute>
+                }
+              />
+            )}
             <Route
               path="/"
               element={
                 <HomeRoute
-                  guest={<LandingScreen />}
+                  guest={privatePilot ? <Navigate to="/login" replace /> : <LandingScreen />}
                   authenticated={<DashboardScreen />}
                 />
               }

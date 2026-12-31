@@ -69,6 +69,10 @@ class PlaidConnection(models.Model):
         blank=True,
     )
     sync_due = models.BooleanField(default=False)
+    sync_signal_at = models.DateTimeField(null=True, blank=True)
+    sync_started_at = models.DateTimeField(null=True, blank=True)
+    auto_sync_after = models.DateTimeField(null=True, blank=True)
+    auto_sync_failures = models.PositiveSmallIntegerField(null=True, blank=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
     last_sync_error = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)

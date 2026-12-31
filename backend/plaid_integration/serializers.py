@@ -16,11 +16,13 @@ is later added to the model without touching this file.
 import re
 from collections.abc import Mapping
 
+from django.conf import settings
 from rest_framework import serializers
 
 from plaid_integration.models import (
     PlaidAccountLink,
     PlaidConnection,
+    PlaidConnectionStatus,
     TransactionsUpdateStatus,
 )
 
@@ -103,14 +105,10 @@ class LinkedAccountSerializer(serializers.ModelSerializer):
 class ConnectionSerializer(serializers.ModelSerializer):
     """Read-only connection shape for the authenticated connections list.
 
-    Connection-level ``sync_pending`` derives from the frozen
-    ``docs/plaid.md`` section 3 rule: true when a verified webhook awaits the
-    explicit bounded sync path (``sync_due``) or when
-    ``transactions_update_status != HISTORICAL_UPDATE_COMPLETE`` (a null
-    status is still pending). The raw ``sync_due`` flag is never exposed as
-    its own field. Explicit fields only, never ``__all__``: the connection
-    row also stores the encrypted access token, the key id, and the opaque
-    cursor, all of which must never reach a response.
+    A connection is pending while updates are due or history is incomplete.
+    With automatic sync, an active connection also stays pending after a
+    failed import. Only the boolean reaches the client, keeping the error
+    detail, retry count, token and cursor private.
     """
 
     sync_pending = serializers.SerializerMethodField()
@@ -133,6 +131,12 @@ class ConnectionSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_sync_pending(self, connection):
+        if (
+            settings.PLAID_AUTO_SYNC_ENABLED
+            and connection.status == PlaidConnectionStatus.ACTIVE
+            and (connection.last_sync_error or connection.auto_sync_failures)
+        ):
+            return True
         return connection.sync_due or (
             connection.transactions_update_status
             != TransactionsUpdateStatus.HISTORICAL_UPDATE_COMPLETE

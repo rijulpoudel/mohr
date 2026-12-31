@@ -25,9 +25,10 @@ exempt only here because signature verification replaces browser CSRF
 protection; the exemption never weakens the authenticated Plaid routes.
 """
 
+import hashlib
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -351,10 +352,14 @@ def webhook_transactions(request):
         connection = connection_for_webhook_item(payload.item_id)
         if connection is None:
             return Response(WEBHOOK_RECEIVED_RESPONSE)
+        # Plaid can send the same body for every update after history loads.
+        # Scope deduplication to the verified issuance time and exact body.
+        delivery = f"transactions:{claims.iat}:{claims.idempotency_key}"
+        delivery_key = hashlib.sha256(delivery.encode("ascii")).hexdigest()
         try:
             persist_verified_webhook(
                 connection,
-                claims,
+                replace(claims, idempotency_key=delivery_key),
                 webhook_type=payload.webhook_type,
                 webhook_code=payload.webhook_code,
                 initial_update_complete=payload.initial_update_complete,
@@ -709,7 +714,8 @@ def exchange(request):
 def plaid_configuration(request):
     """Read-only safe Plaid configuration for the authenticated browser.
 
-    Returns exactly ``{environment, can_connect, item_limit}`` with no
+    Returns the environment, Link eligibility, Item cap and optional
+    automatic sync indicator with no
     credentials, provider identifiers, user identifiers, or remaining-billing
     claims. ``environment`` is the configured sandbox/production name hint,
     ``can_connect`` is False for a non-pilot or otherwise ineligible user, and
@@ -743,13 +749,22 @@ def plaid_configuration(request):
         if environment == ENV_PRODUCTION and can_link_here
         else None
     )
-    return Response(
-        {
-            "environment": environment,
-            "can_connect": can_connect,
-            "item_limit": item_limit,
-        }
-    )
+    payload = {
+        "environment": environment,
+        "can_connect": can_connect,
+        "item_limit": item_limit,
+    }
+    if (
+        settings.PLAID_AUTO_SYNC_ENABLED
+        and can_link_here
+        and (
+            environment == ENV_SANDBOX
+            or request.user.pk == settings.PLAID_PILOT_USER_ID
+        )
+        and environment_data_consistent(environment)
+    ):
+        payload["auto_sync_enabled"] = True
+    return Response(payload)
 
 
 def _owned_connections(user):
@@ -957,7 +972,7 @@ def connection_sync(request, pk):
         pk=pk,
     )
     result = perform_sync(connection)
-    if result.blocked:
+    if result.blocked and not result.busy:
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,

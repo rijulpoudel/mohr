@@ -151,6 +151,7 @@ function updateCompleteFixture(overrides: Record<string, unknown> = {}) {
 
 function lifecycleHandler(
   overrides: Partial<{
+    configuration: () => Response
     connections: (url: string, init?: RequestInit) => Response | Promise<Response>
     linkToken: (url: string, init?: RequestInit) => Response | Promise<Response>
     connectLinkToken: (
@@ -165,6 +166,7 @@ function lifecycleHandler(
 ) {
   return (url: string, init?: RequestInit) => {
     if (url === '/api/plaid/configuration/') {
+      if (overrides.configuration) return overrides.configuration()
       return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
     }
     if (url === '/api/auth/me/') {
@@ -962,6 +964,198 @@ describe('connections accessibility', () => {
       screen.getByRole('list', { name: 'Accounts linked to First Plaid Bank' }),
     ).toBeInTheDocument()
     expect(screen.queryByText('5')).not.toBeInTheDocument()
+  })
+})
+
+describe('automatic bank sync', () => {
+  const listUrl = '/api/plaid/connections/'
+  const syncUrl = '/api/plaid/connections/5/sync/'
+  const configuration = () => jsonResponse({
+    environment: 'production', can_connect: false, item_limit: 1, auto_sync_enabled: true,
+  })
+  const pending = () => jsonResponse([connectionFixture({ sync_pending: true })])
+  const latest = () => jsonResponse([connectionFixture({ last_synced_at: new Date().toISOString() })])
+
+  async function focusWindow() {
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+  }
+
+  beforeEach(() => {
+    setCsrfCookie()
+    plaidLink.reset()
+  })
+
+  it('explains timing at the connection limit and refreshes the stored status without starting a sync', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      const connections = vi.fn().mockImplementationOnce(pending).mockImplementation(latest)
+      const mock = installFetchMock(lifecycleHandler({ configuration, connections }))
+      renderApp('/connections')
+      expect(await screen.findByText('Queued for automatic sync')).toBeVisible()
+      expect(screen.getByText('Automatic sync is on.')).toBeVisible()
+      expect(screen.getByText(/every 5 minutes/)).toHaveTextContent(/every 6 hours/)
+      expect(screen.getByText(/every 5 minutes/)).toHaveTextContent(/resume/i)
+      expect(screen.getByRole('button', { name: 'Sync now for First Plaid Bank' })).toBeEnabled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(screen.getByText('Up to date')).toBeVisible()
+      expect(screen.getByRole('time')).toHaveAttribute('datetime', new Date().toISOString())
+      await act(async () => { await vi.advanceTimersByTimeAsync(600_000) })
+      expect(calls(mock, listUrl)).toHaveLength(2)
+      expect(calls(mock, syncUrl, 'POST')).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops checking a stalled import until the user returns', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      const connections = vi.fn(pending)
+      installFetchMock(lifecycleHandler({ configuration, connections }))
+      renderApp('/connections')
+      await screen.findByText('Queued for automatic sync')
+      await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000) })
+      expect(connections).toHaveBeenCalledTimes(11)
+      await focusWindow()
+      expect(connections).toHaveBeenCalledTimes(12)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('treats a concurrent sync as in progress until a new sync timestamp arrives', async () => {
+    const refetch = deferred<Response>()
+    const connections = vi.fn()
+      .mockImplementationOnce(() => jsonResponse([connectionFixture()]))
+      .mockImplementationOnce(() => refetch.promise)
+      .mockImplementation(latest)
+    const mock = installFetchMock(lifecycleHandler({
+      configuration, connections,
+      sync: () => jsonResponse({ connection_id: 5, status: 'processing' }, 202),
+    }))
+    renderApp('/connections')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Sync now for First Plaid Bank' }))
+    expect(await screen.findByText('Sync in progress')).toBeVisible()
+    expect(screen.queryByText(/Still importing/)).not.toBeInTheDocument()
+    await act(async () => { refetch.resolve(jsonResponse([connectionFixture()])) })
+    expect(screen.getByText('Sync in progress')).toBeVisible()
+    await focusWindow()
+    expect(screen.getByText('Up to date')).toBeVisible()
+    expect(screen.queryByText('Sync in progress')).not.toBeInTheDocument()
+    expect(calls(mock, syncUrl, 'POST')).toHaveLength(1)
+  })
+
+  it('keeps the last status during an outage and shows the next action when access changes', async () => {
+    const connections = vi.fn().mockImplementationOnce(pending)
+      .mockImplementationOnce(() => jsonResponse({}, 503))
+      .mockImplementationOnce(() => jsonResponse([connectionFixture({ status: 'updating' })]))
+    installFetchMock(lifecycleHandler({ configuration, connections }))
+    renderApp('/connections')
+    await screen.findByText('First Plaid Bank')
+    await focusWindow()
+    expect(screen.getByText('Queued for automatic sync')).toBeVisible()
+    expect(screen.getByText(/Couldn’t refresh bank status/)).toBeVisible()
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(screen.getByText('Reconnect to resume automatic sync.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Reconnect First Plaid Bank' })).toBeEnabled()
+    expect(screen.queryByText(/Couldn’t refresh bank status/)).not.toBeInTheDocument()
+  })
+
+  it('follows a temporary bank error through automatic recovery, skipping hidden tabs', async () => {
+    const connections = vi.fn()
+      .mockImplementationOnce(() => jsonResponse([connectionFixture({ status: 'error' })]))
+      .mockImplementation(latest)
+    installFetchMock(lifecycleHandler({ configuration, connections }))
+    renderApp('/connections')
+    expect(await screen.findByText('Mohr will retry automatically.')).toBeVisible()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    try {
+      await focusWindow()
+      expect(connections).toHaveBeenCalledTimes(1)
+    } finally {
+      hidden.mockRestore()
+    }
+    await focusWindow()
+    expect(screen.getByText('Up to date')).toBeVisible()
+  })
+
+  it('leaves a disconnect confirmation alone and signs out on the next unauthorized refresh', async () => {
+    const connections = vi.fn().mockImplementationOnce(pending)
+      .mockImplementationOnce(() => jsonResponse({}, 401))
+    installFetchMock(lifecycleHandler({ configuration, connections }))
+    renderApp('/connections')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Disconnect First Plaid Bank' }))
+    await focusWindow()
+    expect(connections).toHaveBeenCalledTimes(1)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(cancel).toHaveFocus()
+    await user.click(cancel)
+    await focusWindow()
+    expect(await screen.findByLabelText('Email')).toBeVisible()
+  })
+
+  it('isolates a late status response from a manual sync and keeps its result visible', async () => {
+    const late = deferred<Response>()
+    const sync = deferred<Response>()
+    const connections = vi.fn().mockImplementationOnce(pending)
+      .mockImplementationOnce(() => late.promise)
+      .mockImplementation(latest)
+    const mock = installFetchMock(lifecycleHandler({ configuration, connections, sync: () => sync.promise }))
+    renderApp('/connections')
+    const user = userEvent.setup()
+    await screen.findByText('First Plaid Bank')
+    await focusWindow()
+    await focusWindow()
+    expect(connections).toHaveBeenCalledTimes(2)
+    await user.click(screen.getByRole('button', { name: 'Sync now for First Plaid Bank' }))
+    await focusWindow()
+    expect(connections).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      sync.resolve(jsonResponse({ connection_id: 5, status: 'active', added: 1, modified: 0, removed: 0 }))
+    })
+    expect(screen.getByText('Up to date')).toBeVisible()
+    await act(async () => { late.resolve(pending()) })
+    expect(screen.getByText('Up to date')).toBeVisible()
+    await focusWindow()
+    expect(connections).toHaveBeenCalledTimes(4)
+    expect(screen.getByText('1 added.')).toBeVisible()
+    expect(calls(mock, syncUrl, 'POST')).toHaveLength(1)
+  })
+
+  it('does not refresh while opening a bank connection', async () => {
+    const token = deferred<Response>()
+    const connections = vi.fn(pending)
+    installFetchMock(lifecycleHandler({
+      configuration: () => jsonResponse({
+        environment: 'production', can_connect: true, item_limit: 2, auto_sync_enabled: true,
+      }),
+      connections, connectLinkToken: () => token.promise,
+    }))
+    const page = renderApp('/connections')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox'))
+    await user.click(screen.getByRole('button', { name: 'Connect a bank' }))
+    await focusWindow()
+    expect(connections).toHaveBeenCalledTimes(1)
+    page.unmount()
+    await act(async () => { token.resolve(jsonResponse({}, 500)) })
+  })
+
+  it('keeps manual-only connections unchanged when automatic sync is off', async () => {
+    const connections = vi.fn(pending)
+    installFetchMock(lifecycleHandler({
+      configuration: () => jsonResponse({
+        environment: 'sandbox', can_connect: true, item_limit: null, auto_sync_enabled: false,
+      }),
+      connections,
+    }))
+    renderApp('/connections')
+    await screen.findByText('Bank updates are waiting to sync.')
+    await focusWindow()
+    expect(connections).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Automatic sync is on.')).not.toBeInTheDocument()
   })
 })
 

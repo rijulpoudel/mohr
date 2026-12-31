@@ -1,3 +1,13 @@
+.schedule {
+  max-width: 78ch;
+  line-height: 1.55;
+}
+
+.schedule strong {
+  color: var(--color-positive);
+  font-weight: 650;
+}
+
 .page :global(.connect-bank) {
   display: grid;
   gap: .75rem;

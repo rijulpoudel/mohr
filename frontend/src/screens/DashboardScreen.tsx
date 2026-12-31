@@ -7,6 +7,7 @@ import {
 } from '../api/dashboard'
 import { ApiError, userMessage } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { privatePilot } from '../auth/privatePilot'
 import { BankSyncNotice } from '../components/BankSyncNotice'
 import { CategoryMark } from '../components/CategoryMark'
 import { FlowTrend } from '../components/FlowTrend'
@@ -351,7 +352,7 @@ function Profile() {
   const { state } = useLocation()
   const [pending, setPending] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
-  const linkFailed = state?.googleLinkFailed === true
+  const linkFailed = !privatePilot && state?.googleLinkFailed === true
   const [open, setOpen] = useState(linkFailed)
   const trigger = useRef<HTMLButtonElement>(null)
   const profile = useRef<HTMLDivElement>(null)
@@ -414,7 +415,7 @@ function Profile() {
       </button>
       <div id="dashboard-profile" className={`sheet ${styles.popover}`} hidden={!open}>
         <p>Signed in as {user?.email}</p>
-        <GoogleSignInButton intent="link" linkFailed={linkFailed} />
+        {!privatePilot && <GoogleSignInButton intent="link" linkFailed={linkFailed} />}
         <button
           type="button"
           className="btn btn-secondary"

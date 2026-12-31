@@ -16,8 +16,9 @@ against the real PostgreSQL-backed test database.
 """
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import Mock
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
@@ -25,6 +26,7 @@ from django.db import transaction
 from django.db.models.signals import post_save
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status as http_status
 from rest_framework.test import APITestCase
 
@@ -46,6 +48,7 @@ from plaid_integration.services import (
     SYNC_ERROR_TAG,
     TOKEN_UNAVAILABLE_DETAIL,
     SyncRunResult,
+    disconnect_connection,
     perform_sync,
     persist_verified_webhook,
 )
@@ -195,6 +198,94 @@ class SyncRunPaginationTests(TestCase):
             access_token_encrypted=_encrypt(SYNTHETIC_ACCESS_TOKEN),
             encryption_key_id="key-a",
         )
+
+    def test_notification_during_fetch_survives_a_drained_sync(self):
+        def notify(*args):
+            persist_verified_webhook(
+                self.connection,
+                VerifiedWebhookClaims(kid="test", iat=1, idempotency_key="a" * 64),
+                webhook_type="TRANSACTIONS",
+                webhook_code="SYNC_UPDATES_AVAILABLE",
+                initial_update_complete=True,
+                historical_update_complete=True,
+            )
+
+        PlaidConnection.objects.update(sync_due=True)
+        page = make_page(status="HISTORICAL_UPDATE_COMPLETE")
+        result = perform_sync(
+            self.connection, gateway=FakeSyncGateway([page], on_call=notify)
+        )
+        self.assertTrue(result.history_complete)
+        self.connection.refresh_from_db()
+        self.assertTrue(self.connection.sync_due)
+        perform_sync(
+            self.connection, gateway=FakeSyncGateway([make_page(next_cursor=CURSOR_B)])
+        )
+        self.connection.refresh_from_db()
+        self.assertFalse(self.connection.sync_due)
+
+    def _drop_connection(self, *args):
+        disconnect_connection(self.connection, gateway=Mock())
+
+    def test_disconnect_during_fetch_blocks_account_import(self):
+        page = make_page(account_outcomes=(checking_outcome(),))
+        result = perform_sync(
+            self.connection,
+            gateway=FakeSyncGateway([page], on_call=self._drop_connection),
+        )
+        self.assertFalse(PlaidAccountLink.objects.exists())
+        self.assertFalse(Account.objects.exists())
+        self.assertTrue(result.blocked)
+        self.connection.refresh_from_db()
+        self.assertFalse(self.connection.sync_cursor)
+        self.assertEqual(self.connection.status, PlaidConnectionStatus.DISCONNECTED)
+
+    def test_outage_after_disconnect_cannot_reopen_connection(self):
+        gateway = FakeSyncGateway(
+            [PlaidGatewayError(PLAID_UNAVAILABLE_DETAIL)], on_call=self._drop_connection
+        )
+        self.assertTrue(perform_sync(self.connection, gateway=gateway).blocked)
+        self.connection.refresh_from_db()
+        self.assertEqual(self.connection.status, PlaidConnectionStatus.DISCONNECTED)
+        self.assertFalse(self.connection.last_sync_error)
+
+    def test_shared_claim_blocks_a_manual_sync_and_recovers_after_a_crash(self):
+        def overlap(*args):
+            gateway = FakeSyncGateway([])
+            result = perform_sync(self.connection, gateway=gateway)
+            self.assertTrue(result.busy)
+            self.assertEqual(gateway.calls, [])
+
+        PlaidConnection.objects.update(
+            sync_started_at=timezone.now() - timedelta(hours=1)
+        )
+        result = perform_sync(
+            self.connection, gateway=FakeSyncGateway([make_page()], on_call=overlap)
+        )
+        self.assertFalse(result.blocked)
+        self.connection.refresh_from_db()
+        self.assertIsNone(self.connection.sync_started_at)
+
+    def test_replaced_claim_prevents_stale_writes_and_release(self):
+        newer = timezone.now() + timedelta(minutes=20)
+
+        def takeover(*args):
+            PlaidConnection.objects.update(sync_started_at=newer)
+
+        page = make_page(account_outcomes=(checking_outcome(),))
+        result = perform_sync(
+            self.connection, gateway=FakeSyncGateway([page], on_call=takeover)
+        )
+        self.assertTrue(result.blocked)
+        self.assertFalse(Account.objects.exists())
+        self.connection.refresh_from_db()
+        self.assertEqual(self.connection.sync_started_at, newer)
+
+    def test_inactive_owner_blocks_provider_calls(self):
+        get_user_model().objects.filter(pk=self.user.pk).update(is_active=False)
+        gateway = FakeSyncGateway([])
+        self.assertTrue(perform_sync(self.connection, gateway=gateway).blocked)
+        self.assertFalse(gateway.calls)
 
     def test_first_sync_spans_two_pages_imports_accounts_and_completes(self):
         self.connection.sync_due = True
