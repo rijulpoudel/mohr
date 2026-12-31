@@ -7,9 +7,16 @@ Mohr helps you answer two questions about your money.
 
 ## Project status
 
-The manual ledger is ready for local beta testing. Start with one account,
-record a purchase and compare spending with a monthly budget. The public home
-page uses fictional numbers. Its sample month never enters a private ledger.
+Choose **Try demo** on the home page or open [the public demo](https://mohr-mnws.onrender.com/demo).
+Explore seven months of fictional activity without signing up. Add a $5 food
+purchase and see how it changes your balance and remaining budget.
+
+Demo edits live only in the current tab. **Reset demo** or refresh to start
+over. **Exit demo** returns you to the home page. The demo cannot link banks
+or copy entries into a real account.
+
+To try the manual ledger with your own data, create an account, record a
+purchase and compare spending with a monthly budget.
 
 A budget only describes the categories you included. It cannot tell you
 whether you have enough cash to cover upcoming bills. The

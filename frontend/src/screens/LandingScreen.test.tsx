@@ -69,9 +69,9 @@ it('explains the mohar on the reverse and returns with the keyboard', async () =
   expect(coin).toHaveFocus()
 })
 
-it('lets a visitor jump straight from the introduction to the interactive example', () => {
+it('offers a full demo without registration and keeps the inline example', () => {
   sample()
-  const link = screen.getByRole('link', { name: 'Explore a month' })
-  expect(link).toHaveAttribute('href', '#sample')
+  const link = screen.getByRole('link', { name: 'Try demo' })
+  expect(link).toHaveAttribute('href', '/demo')
   expect(document.querySelector('#sample')).toHaveAttribute('tabindex', '-1')
 })

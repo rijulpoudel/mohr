@@ -14,6 +14,7 @@ import {
   type PlaidConnectionStatus,
 } from '../api/plaid'
 import { ApiError, userMessage } from '../api/types'
+import { demoDocument } from '../demo/mode'
 import { useAuth } from '../auth/AuthContext'
 import {
   CONNECTION_STALE_AFTER_MS as CONNECTION_STALE_AFTER_MS_VALUE,
@@ -681,6 +682,7 @@ export function ConnectionsScreen() {
   }, [])
 
   useLayoutEffect(() => {
+    if (demoDocument) return
     if (new URLSearchParams(window.location.search).has('oauth_state_id')) {
       redirect.current = window.location.href
       window.history.replaceState(window.history.state, '', '/connections')
@@ -873,14 +875,16 @@ export function ConnectionsScreen() {
           )}
         </div>
       </header>
-      <ConnectBankButton
-        configuration={state.configuration}
-        reconnecting={mutationInFlight?.kind === 'reconnect'}
-        link={initialLink}
-        onLinkChange={setInitialLink}
-        onBusyChange={setConnecting}
-        onConnectionAdded={handleConnectionAdded}
-      />
+      {!demoDocument && (
+        <ConnectBankButton
+          configuration={state.configuration}
+          reconnecting={mutationInFlight?.kind === 'reconnect'}
+          link={initialLink}
+          onLinkChange={setInitialLink}
+          onBusyChange={setConnecting}
+          onConnectionAdded={handleConnectionAdded}
+        />
+      )}
       {reconnectLink && reconnectNotice?.status === 'linking' && (
         <PlaidLinkDialog
           link={reconnectLink}
@@ -904,11 +908,13 @@ export function ConnectionsScreen() {
           </svg>
           <h3 id="connections-empty-title">No bank connections yet</h3>
           <p>
-            {state.configuration.can_connect
-              ? 'Link a bank to import transactions or track them yourself.'
-              : 'Linked banks and their latest updates will appear here.'}
+            {demoDocument
+              ? 'Bank linking is off in the demo. Try adding a sample account instead.'
+              : state.configuration.can_connect
+                ? 'Link a bank to import transactions or track them yourself.'
+                : 'Linked banks and their latest updates will appear here.'}
           </p>
-          {state.configuration.can_connect && (
+          {(demoDocument || state.configuration.can_connect) && (
             <Link className={styles.manual} to="/accounts#account-create-heading">
               Add an account manually
               <svg className={styles.symbol} aria-hidden="true" viewBox="0 0 24 24">

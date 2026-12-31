@@ -59,8 +59,7 @@
   white-space: nowrap;
 }
 
-.publicNav a:not(.primaryAction):hover,
-.actions a:not(.primaryAction):hover {
+.publicNav a:not(.primaryAction):hover {
   text-decoration: underline;
   text-underline-offset: .35rem;
 }
@@ -88,8 +87,19 @@
   background: var(--color-accent-hover);
 }
 
-.secondaryAction { gap: .6rem; }
-.secondaryAction span { font-size: 1.2rem; }
+.actions .secondaryAction {
+  min-height: 3.35rem;
+  gap: .55rem;
+  padding: .9rem 1.4rem;
+  border: 1px solid var(--color-field-border);
+  border-radius: 99rem;
+}
+
+.actions .secondaryAction:hover {
+  color: var(--color-accent);
+  background: var(--color-surface);
+  border-color: currentColor;
+}
 
 .heroInner {
   display: grid;
@@ -125,7 +135,7 @@
   text-wrap: pretty;
 }
 
-.actions { justify-content: flex-start; }
+.actions { justify-content: flex-start; gap: .85rem; }
 
 /* The letterform and eight petals are engraved into the same die used on the statement. */
 .mint {
@@ -469,7 +479,11 @@
   .publicLanding :global(.brand svg) { width: 30px; }
   .publicNav a, .actions a { font-size: .9rem; }
   .sample { padding: 1.25rem; }
-  .footer .primaryAction, .actions .primaryAction { min-height: 48px; padding: .7rem 1rem; gap: .6rem; }
+  .footer .primaryAction, .actions .primaryAction, .actions .secondaryAction {
+    min-height: 48px;
+    padding: .7rem 1rem;
+    gap: .6rem;
+  }
 }
 
 @media (max-width: 22rem) {

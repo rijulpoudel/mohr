@@ -1,3 +1,4 @@
+import { demoDocument } from '../demo/mode'
 import { ApiError, type FieldErrors } from './types'
 
 const CSRF_COOKIE_NAME = 'csrftoken'
@@ -98,13 +99,19 @@ export async function apiFetch<T = unknown>(
   const request = (async (): Promise<T> => {
     let response: Response
     try {
-      response = await fetch(path, {
-        method,
-        credentials: 'include',
-        headers: requestHeaders,
-        body,
-        signal: controller.signal,
-      })
+      if (demoDocument) {
+        const { demoRequest } = await import('../demo/transport')
+        controller.signal.throwIfAborted()
+        response = demoRequest(path, options)
+      } else {
+        response = await fetch(path, {
+          method,
+          credentials: 'include',
+          headers: requestHeaders,
+          body,
+          signal: controller.signal,
+        })
+      }
     } catch {
       throw new ApiError(NETWORK_ERROR_MESSAGE, null, null, {})
     }

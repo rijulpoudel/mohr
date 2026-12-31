@@ -182,6 +182,10 @@ describe('application shell navigation', () => {
     renderApp('/')
 
     const nav = await screen.findByRole('navigation', { name: 'Public' })
+    expect(within(nav).getByRole('link', { name: 'Explore a month' })).toHaveAttribute(
+      'href',
+      '#sample',
+    )
     expect(within(nav).getByRole('link', { name: 'Features' })).toHaveAttribute(
       'href',
       '#features',

@@ -44,12 +44,15 @@ export function LandingScreen() {
             </h2>
             <p>
               Bring your accounts, spending and budgets together.
-              Start with one balance and your next purchase.
+              Try seven months of sample data without signing up.
             </p>
             <div className={styles.actions}>
               <StartLink />
-              <a className={styles.secondaryAction} href="#sample">
-                Explore a month <span aria-hidden="true">↓</span>
+              <a className={styles.secondaryAction} href="/demo">
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none">
+                  <path d="M4.5 3.25a.7.7 0 0 1 1.05-.6l9 5.75a.7.7 0 0 1 0 1.2l-9 5.75a.7.7 0 0 1-1.05-.6Z" stroke="currentColor" strokeWidth="1.6" />
+                </svg>
+                Try demo
               </a>
             </div>
           </div>
