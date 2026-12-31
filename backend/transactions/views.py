@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from rest_framework import mixins, status, viewsets
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -51,7 +52,9 @@ class TransactionViewSet(
         if "account" in filters:
             queryset = queryset.filter(account=filters["account"])
         if "category" in filters:
-            queryset = queryset.filter(category=filters["category"])
+            queryset = queryset.alias(
+                effective_category=Coalesce("refund_category_id", "category_id")
+            ).filter(effective_category=filters["category"].pk)
         if "transaction_type" in filters:
             queryset = queryset.filter(transaction_type=filters["transaction_type"])
         if "start_date" in filters:

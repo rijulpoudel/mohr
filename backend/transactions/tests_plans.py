@@ -66,6 +66,40 @@ class PlannedTransactionsTests(APITestCase):
     def edit(self, url, **fields):
         return self.client.patch(url, fields, format="json")
 
+    def test_refund_requires_a_posted_inflow_even_after_a_date_edit(self):
+        mark = {"refund_category": self.food.pk}
+        for data in ({}, {"is_planned": True, "date": "2026-12-15"}):
+            result = self.create(**data, **mark)
+            self.assertEqual(result.status_code, 400)
+            self.assertIn("refund_category", result.data)
+
+        url = self.plan()
+        self.assertEqual(self.edit(url, **mark).status_code, 400)
+        posted = self.edit(url, date="2026-12-16", is_planned=False, **mark)
+        self.assertEqual(posted.status_code, 200)
+        self.assertFalse(posted.data["is_planned"])
+        self.assertEqual(posted.data["refund_category"], self.food.pk)
+        for data in ({"is_planned": True}, {"date": "2026-12-23"}):
+            result = self.edit(url, **data)
+            self.assertEqual(result.status_code, 400)
+            self.assertIn("refund_category", result.data)
+        entry = Transaction.objects.get()
+        self.assertEqual(entry.date, date(2026, 12, 16))
+        self.assertEqual(entry.refund_category, self.food)
+        self.assertFalse(entry.is_planned)
+
+        moved = self.edit(url, date="2026-12-23", refund_category=None)
+        self.assertEqual(moved.status_code, 200)
+        self.assertTrue(moved.data["is_planned"])
+        self.assertIsNone(moved.data["refund_category"])
+
+    def test_database_rejects_classifying_an_unposted_plan_as_a_refund(self):
+        self.plan()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Transaction.objects.filter(user=self.owner).update(
+                refund_category=self.food
+            )
+
     def get(self, name, **params):
         response = self.client.get(reverse(name), params)
         self.assertEqual(response.status_code, 200, response.data)

@@ -202,6 +202,7 @@ Every transaction response uses exactly this public shape:
   "is_pending": false,
   "is_pending_initial_import": false,
   "is_transfer": false,
+  "refund_category": null,
   "created_at": "2026-09-11T14:52:48.008850Z",
   "updated_at": "2026-09-11T14:52:48.008850Z"
 }
@@ -217,7 +218,7 @@ Every transaction response uses exactly this public shape:
 | `PATCH` | `/api/transactions/<id>/` | Partially update an owned transaction | `200` with the transaction |
 | `DELETE` | `/api/transactions/<id>/` | Permanently delete an owned transaction | `204` with no body |
 
-For manual entries, write `account`, `category`, `transaction_type`, `amount`, `date`, `note`, `is_transfer`, and `is_planned`. The server controls IDs, timestamps, ownership and provider state. `user` is never returned. Use `PATCH` for partial updates. There is no full `PUT` update.
+For manual entries, write `account`, `category`, `transaction_type`, `amount`, `date`, `note`, `is_planned`, `is_transfer`, and `refund_category`. The server controls IDs, timestamps, ownership and provider state. `user` is never returned. Use `PATCH` for partial updates. There is no full `PUT` update.
 
 `amount` is a strictly positive decimal with a maximum of 12 digits in total and 2 decimal places. `transaction_type` is exactly one of `income` or `expense`, and it must match the linked category's type. `date` is required when creating a transaction and uses strict `YYYY-MM-DD` format. `note` is optional, surrounding whitespace is trimmed, an omitted or whitespace-only note becomes an empty string, and `null` is rejected.
 
@@ -233,11 +234,17 @@ The collection accepts the optional filters `account`, `category`, `transaction_
 
 Every endpoint requires an authenticated session, and unauthenticated requests return `401` before method dispatch. Authenticated clients may use only the methods listed above; unsupported methods return `405`. `POST`, `PATCH`, and `DELETE` additionally require the CSRF token from `/api/auth/csrf/`, sent as the `X-CSRFToken` header, and a failed CSRF check returns `403`.
 
+### Refunds
+
+To mark a posted inflow as a refund, send `PATCH /api/transactions/<id>/` with `{"refund_category": 42}`, using one of your active expense category IDs. You can also set this field when creating a posted manual inflow. Send `{"refund_category": null}` to undo. A refund cannot also be a transfer or a plan. Clear the refund before moving it to a future date or clear it in the same request. Pending, removed, superseded and incomplete imports cannot be classified.
+
+The amount stays positive. The original income `category` and `transaction_type` stay available for undo. The `category` filter uses the refund's expense category and the `transaction_type` filter uses its account direction. A refund reduces spending in the month it posts and never adds earned income. An $80 purchase and a $25 refund in the same month show $55 spent. A $25 refund in a later month with no purchases shows −$25 spent that month.
+
 ### CSV export
 
 On Transactions, apply any search and filters, then choose **Export CSV**. Mohr creates `mohr-transactions.csv` from the rows on screen in their current order. The download makes no extra request. Keep the file private.
 
-The UTF-8 file includes the date, type, USD amount, account, category, note, bank description and source. Amounts are positive. Use the type for direction and check the pending, import and transfer flags before totaling spending.
+The UTF-8 file includes the date, type, USD amount, account, category, note, bank description and source. Amounts are positive. Use the type for direction. Check Planned, Pending, Transaction import pending, Account import pending and Transfer before totaling spending. Refund category identifies a credit that reduces spending. Category still shows its original classification.
 
 Mohr quotes each cell and adds a tab before text a spreadsheet might interpret as a formula. Spreadsheet apps can reinterpret cells when opening or saving the file. Import free-text columns as text. The separate [JSON download](docs/data-export.md) preserves original notes, account names and category names. It omits bank descriptions.
 
@@ -270,7 +277,7 @@ Every budget response uses exactly this public shape:
 
 `category` is a category ID. `month` uses strict `YYYY-MM-DD` format and must be the first day of the month. `budgeted` is always a JSON string with exactly two decimal places, so money values never lose precision. It is a strictly positive decimal with a maximum of 12 digits in total and 2 decimal places. The internal storage name `amount` is never exposed.
 
-`spent` and `remaining` are read-only JSON strings with exactly two decimal places, calculated live and never stored. `spent` sums the authenticated user's expense transactions matching the budget category and the same calendar year and month. `remaining` is `budgeted` minus `spent` and can be negative when spending exceeds the budget. Transaction creates, updates, moves, and deletes appear in the next budget response automatically.
+`spent` and `remaining` are read-only JSON strings with exactly two decimal places. Mohr calculates `spent` from posted spending minus confirmed refunds in the budget category and calendar month. Transfers have no effect. Refunds can make `spent` negative. `remaining` equals `budgeted` minus `spent` and can exceed the original budget or fall below zero. Transaction changes appear in the next budget response.
 
 | Method | Endpoint | Purpose | Success |
 | --- | --- | --- | --- |
@@ -335,7 +342,7 @@ The response uses exactly this shape:
 
 `total_balance` is the sum of current balances across the authenticated user's active accounts only. Each balance uses posted account activity only. Manual plans and archived accounts contribute nothing to this total. `current_month_income` and `current_month_expenses` are the user's income and expense transaction sums from the first day of the current month up to, but excluding, the first day of the next month, using the request’s reporting time zone. History linked to archived accounts and categories still counts.
 
-`total_budgeted` is the sum of the user's budget amounts for the current month, including budgets whose categories were later archived. `remaining_budget` is the sum of each current-month budget's live remaining amount, following the same formula as the budgets API: budgeted minus owned expense transactions in the same category and calendar year and month. Overspending makes it negative.
+`total_budgeted` sums the user's budgets for the current month, including budgets whose categories were later archived. `remaining_budget` sums their live remaining amounts using the budgets API formula. Confirmed refunds reduce spending in the month they post. Overspending can make `remaining_budget` negative.
 
 `recent_transactions` contains at most the five newest posted transactions in the user's ledger, including transactions outside the current month and those linked to archived accounts or categories. It excludes unconfirmed plans. The owner is never exposed.
 
