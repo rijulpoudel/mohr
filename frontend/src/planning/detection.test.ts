@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { datesThrough, dueDate } from './calendar'
-import { detectRecurring, type Charge } from './detection'
+import { detectRecurring, isSpecificMerchant, type Charge } from './detection'
 import type { Bill } from './types'
 
 const monthEnds = ['2026-11-30', '2026-12-31', '2027-01-31']
@@ -12,6 +12,13 @@ function history(dates: string[] = monthEnds, name = 'Canopy Music'): Charge[] {
 }
 
 describe('recurring charges', () => {
+  it('distinguishes merchant descriptions from generic memos for payment matching', () => {
+    expect(isSpecificMerchant('POS PURCHASE Ridge Mobile #4321')).toBe(true)
+    expect(isSpecificMerchant('DEBIT CARD PURCHASE Groceries')).toBe(false)
+    expect(isSpecificMerchant('Card Payment')).toBe(false)
+    expect(isSpecificMerchant('12345')).toBe(false)
+  })
+
   it('uses posted evidence in order and keeps a clipped month anchored to the 31st', () => {
     const rows = history().reverse()
     rows[1].name = '  CANOPY   music '

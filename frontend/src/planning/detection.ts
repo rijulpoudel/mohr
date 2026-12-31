@@ -32,6 +32,14 @@ export function merchant(name: string) {
   return displayName(name).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
 }
 
+function specific(normalized: string) {
+  return /\p{L}/u.test(normalized) && !generic.test(normalized)
+}
+
+export function isSpecificMerchant(name: string) {
+  return specific(merchant(name))
+}
+
 // Use the most recent run of similar payments. A previous price or a
 // one-off purchase must not set the estimate for the current schedule.
 function recentCharges(rows: Charge[]) {
@@ -90,7 +98,7 @@ export function detectRecurring(charges: Charge[], bills: Bill[], today: string)
   for (const row of charges) {
     const name = merchant(row.name)
     const key = row.account + ':' + name
-    if (tracked.has(key) || !/\p{L}/u.test(name) || generic.test(name) || row.date > today) continue
+    if (tracked.has(key) || !specific(name) || row.date > today) continue
     const rows = groups.get(key) ?? []
     rows.push(row)
     groups.set(key, rows)

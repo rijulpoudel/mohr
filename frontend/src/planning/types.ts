@@ -43,9 +43,21 @@ export interface ReservedExpense {
   status: 'pending' | 'planned'
 }
 
+export interface Payment {
+  bill: number
+  transaction: number
+  index: number
+  due_date: string
+  date: string
+  amount: string
+  name: string
+  ignored: boolean
+}
+
 export interface PlanningData {
   bills: Bill[]
   plan: SpendPlan | null
   accounts: PlanningAccount[]
   expenses: ReservedExpense[]
+  payments?: Payment[]
 }
