@@ -1,0 +1,90 @@
+.setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-block-end: var(--space-6);
+  margin-block-end: var(--space-6);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.steps {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.steps [aria-current] {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.line {
+  flex: 1;
+  block-size: 1px;
+  background: var(--color-border);
+}
+
+.setup .hint,
+.setup .error {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.setup .error {
+  color: var(--color-error);
+}
+
+.setup label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.setup input,
+.setup select {
+  min-width: 0;
+  font-weight: 400;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.suggestions button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.suggestions button:enabled:hover {
+  border-color: var(--color-accent);
+}
+
+.suggestions button[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background-color: var(--color-primary-container);
+}
+
+.suggestions button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
