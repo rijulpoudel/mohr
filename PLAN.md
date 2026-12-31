@@ -342,46 +342,37 @@ Safe-to-spend is part of neither the contract nor Q03.
 
 ## v0.3 private Production Plaid pilot (active)
 
-Goal: connect ONE own real bank account for ONE owner through Plaid
-Production, read-only, Transactions product only, without weakening any v0.1
-ownership, ledger, or testing rule. The operator contract is frozen in
-`docs/plaid-production-pilot.md`; this section bounds the milestone.
+[Issue 117](https://github.com/rijulpoudel/mohr/issues/117) covers one owner
+connecting their own bank in a private HTTPS deployment. Mohr requests
+read-only Transactions access. The [operator runbook](docs/plaid-production-pilot.md)
+defines the activation and recovery steps.
 
-Included:
+- Production stays off by default. It requires both Plaid enable flags,
+  production Django settings with debug off, one designated owner and one
+  approved HTTPS `/connections` redirect.
+- Sandbox and Production use separate deployments and databases. Connection
+  and exchange-handle rows carry their environment. Existing rows remain
+  Sandbox. Stored-token operations check environment and pilot ownership
+  before decryption or provider calls.
+- The initial Link lease prevents simultaneous starts. The local cap defaults
+  to one Item and counts disconnected Items. An existing connection can be
+  repaired at capacity.
+- The Connections page identifies the environment and explains consent.
+  Initial and update Link use the same callback. OAuth returns resume once
+  in the original session, with a short-lived encrypted token on the server.
+  The webhook URL comes from the approved origin.
+- The authenticated `GET /api/plaid/configuration/` reports environment,
+  eligibility and cap. `plaid_preflight` checks local readiness without
+  mutations or provider calls.
 
-- A default-off Production gate: `PLAID_ENV=production` requires both
-  `PLAID_ENABLED` and the separate `PLAID_PRODUCTION_ENABLED`, plus
-  `DJANGO_PRODUCTION`, `DEBUG=False`, one exact public HTTPS `/connections`
-  redirect, and one positive pilot owner id. Wrong settings fail startup
-  closed with fixed, secret-free messages.
-- An `environment` stamp on every connection and exchange handle, additive
-  migration, and short-named database CHECK constraints; historical rows stay
-  Sandbox forever.
-- One environment per deployment/database, the single-owner rule, a
-  default-1 item cap counting every persisted Production connection, and an
-  initial-Link lease so two tabs cannot mint concurrently.
-- Stored-token and outbox guards that refuse a foreign environment or
-  non-pilot Production owner before any decrypt or provider work, with no
-  lifecycle, cursor, account, or transaction writes.
-- A read-only authenticated `GET /api/plaid/configuration/` returning
-  `{environment, can_connect, item_limit}` with no secrets.
-- A `plaid_preflight` management command that reports safe readiness
-  booleans/counts without provider calls or mutations.
-
-Excluded (unchanged non-goals): additional users or banks, other Plaid
-products, household budgets, multiple currencies, bank synchronization for
-anyone but the pilot owner, AI financial advice, and billing or self-host
-product packaging.
-
-Delivery: this phase 1 backend foundation on one issue branch with one
-reviewed PR. Real-provider, deployed, and bank acceptance is a later,
-separately authorized step and is never implied by green code.
+Code review and offline tests come first. Live acceptance remains pending
+the private deployment, verified provider settings and explicit owner consent.
+Additional owners, banks, Plaid products, household budgets, multiple currencies,
+AI advice, billing and self-host packaging remain outside this pilot.
 
 ## After v0.3 (planned)
 
-The approved personal pilot is the product entrance experiment: a small,
-explicitly authorized set of slices covering onboarding, the operator
-runbook, and the Google sign-in slice. It does not add AI features, payment
-billing, or a self-host product. Safe-to-spend, the transfer and card-payment
-ledger (Q02/Q03), and every other `PLAN.md` non-goal remain out until a
-dedicated issue updates this plan.
+Evaluate the private pilot before expanding bank access. The ledger work
+above and optional Google sign-in remain separate from Plaid consent.
+Safe-to-spend and other product expansions require a dedicated issue and
+an updated plan.
