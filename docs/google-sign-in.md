@@ -6,21 +6,21 @@ default and changes nothing about password sign-in when it is off.
 
 ## Configuration
 
-Set these server-side environment variables on the deployed service:
+Configure these variables on the server.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `GOOGLE_AUTH_ENABLED` | no (default `False`) | Enables the feature. |
 | `GOOGLE_CLIENT_ID` | when enabled | OAuth client ID from the Google Cloud console. |
-| `GOOGLE_CLIENT_SECRET` | when enabled | OAuth client secret; never sent to the browser. |
+| `GOOGLE_CLIENT_SECRET` | when enabled | OAuth client secret. Keep it on the server. |
 | `GOOGLE_REDIRECT_URI` | when enabled | Must be an absolute URL whose exact path is `/api/auth/google/callback/` and match an authorized redirect URI in Google. |
 
-When `GOOGLE_AUTH_ENABLED` is set, Django fails to start unless the client
+When `GOOGLE_AUTH_ENABLED` is true, Django fails to start unless the client
 ID and secret are non-empty, the redirect URI has no surrounding whitespace,
 userinfo, query, or fragment, its exact path is `/api/auth/google/callback/`,
 its port (if present) is valid, and the session engine is the default database
 engine. In production the redirect URI must use `https` and its host must be
-one of `DJANGO_ALLOWED_HOSTS`; outside production an `http://localhost` or
+one of `DJANGO_ALLOWED_HOSTS`. Outside production an `http://localhost` or
 `http://127.0.0.1` redirect is allowed for a real local dev client.
 
 The operator creates the Google OAuth client and its consent screen in the
@@ -45,21 +45,23 @@ a real Google sign-in without that operator setup.
    session row **before** any network call, then exchanges the code, fetches
    Google's JWKS, and verifies the RS256 ID token against the fixed Google
    endpoints. The nonce, exact audience (a single string equal to the app's
-   client ID, not an array merely containing it), issuer allowlist, integer
-   `iat`/`exp`, subject, and a literal `email_verified == true` are all
-   required; when Google includes an `azp`, it must be that same client ID.
-5. The verified subject is resolved:
+   client ID), issuer allowlist, integer `iat`/`exp`, subject, and a literal
+   `email_verified == true` are all required. When Google includes an `azp`,
+   it must be that same client ID.
+5. Mohr uses the verified subject to find the account.
 
    - A known subject signs the existing active user in.
    - An unknown subject with no local email creates a local user with an
      unusable password and stores the subject.
-   - An unknown subject whose email already exists is **not** merged. The
-     browser is sent to `/login?google=link-required` and the owner must sign
-     in with their password and explicitly link Google.
+   - An unknown subject whose email already exists sends the browser to
+     `/login?google=link-required`. The owner must sign in with their password
+     and explicitly link Google.
 
 6. The response is a fixed internal redirect (success destination or
    `/login?google=failed` / `/login?google=link-required`) with
-   `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+   `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. If a link
+   fails and the original session is active, the dashboard shows a retry
+   message beside the link button.
 
 ## Security properties
 
@@ -68,7 +70,7 @@ a real Google sign-in without that operator setup.
 - Email addresses are never merged automatically between a password account
   and a Google account.
 - Linking refuses a subject already owned by another user and refuses to
-  replace an existing different subject; the primary email and financial
+  replace an existing different subject. The primary email and financial
   owner never change. The actor is re-authenticated through Django's session
   hash check after the flow claims the session, so a password change during
   consent invalidates the link even if the old database session survives.
@@ -78,7 +80,52 @@ a real Google sign-in without that operator setup.
 - The one-use flow lives in the platform database session and is claimed once
   under a row lock. Replays, expired flows, deleted sessions, and changed
   link actors fail closed and never resurrect a logged-out session.
-- Provider tokens are never stored, and no code, state, token, provider body,
-  claim, or secret is logged or returned to the browser.
-- Gunicorn access logs record the request path but not the query string, so
-  transient callback parameters never reach deployed logs.
+- The browser carries `state` and `nonce` to Google and returns with `state`
+  and a code or error. Mohr exchanges the code on the server, discards the
+  tokens and stores the verified subject in `google_sub`. A new account
+  also uses the verified email.
+- Gunicorn omits query strings from its access logs. Configure proxies
+  and monitoring tools to omit callback query strings too.
+
+## Acceptance before rollout
+
+Run the backend checks in `backend/` against an isolated PostgreSQL test
+database and the frontend checks in `frontend/`. These tests use local doubles
+and need no Google credentials.
+
+```sh
+python manage.py test users.tests_google tests.test_settings.GoogleSettingsTests
+```
+
+```sh
+npm run test:run -- GoogleSignInButton LoginScreen
+```
+
+Real consent still needs an operator-configured test client. Use a staging
+site with synthetic records and dedicated test users. Run the following
+checks on desktop and mobile.
+
+1. Leave Google off. Confirm password sign-in and sign-out work and both
+   Google buttons are hidden.
+2. Register the exact callback URL on the staging site's origin in the
+   Google client. Set the server variables above, enable Google and restart
+   the service. Open `/accounts` while signed out. Choose **Continue with
+   Google**, cancel consent and confirm you return to sign-in with a retry
+   message.
+3. Reopen `/accounts`. Continue with a fresh test identity and confirm you
+   land on Accounts. Add a test record, sign out and sign in with the same
+   identity. Confirm the record is still there and sign out.
+4. Try to sign in with a second Google identity whose email matches an
+   existing password account. Expect a prompt to use the password. Sign in
+   with that password, choose **Link Google account** and cancel. Confirm the
+   original account stays signed in and offers a retry.
+5. Retry with the first identity. Confirm linking fails and the second
+   account stays selected. Then link the second identity, sign out and use
+   Google to return. Confirm the original email and records are unchanged
+   and the first account's record is absent.
+6. Set `GOOGLE_AUTH_ENABLED=False`, restart and repeat step 1. Google-only
+   accounts have no usable password. Before wider rollout, verify how those
+   users can regain access if Google is disabled.
+
+Record the revision, device, browser and pass or fail for each step. Keep
+emails, callback URLs, cookies, credentials and tokens out of the report.
