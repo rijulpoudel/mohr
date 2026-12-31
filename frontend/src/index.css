@@ -1,19 +1,28 @@
+/* Paper and Ink share one hierarchy. Gold is ornamental, while copper
+   remains legible as text on every panel. */
 :root {
   color-scheme: light;
 
-  --color-bg: #f7f8fc;
-  --color-surface: #ffffff;
-  --color-surface-muted: #eef0f8;
-  --color-border: #dfe3ed;
-  --color-text: #0f172a;
-  --color-muted: #596175;
-  --color-accent: #4338ca;
-  --color-brand: #6366f1;
-  --color-positive: #006c49;
-  --color-info: #006194;
-  --color-error: #ba1a1a;
-  --color-primary-container: #e9e8ff;
-  --color-nav-active: #efeeff;
+  --color-bg: #f8f4eb;
+  --color-surface: #fffdf7;
+  --color-surface-muted: #f1eadd;
+  --color-border: #ded4c6;
+  --color-field-border: #977f6b;
+  --color-text: #281b1a;
+  --color-muted: #6a5950;
+  --color-accent: #a3341c;
+  --color-accent-hover: #842912;
+  --color-on-accent: #fffaf2;
+  --color-brand: #bc4f2d;
+  --color-copper: #924c25;
+  --color-gold: #ce8d28;
+  --color-ochre: #ad6c1c;
+  --color-positive: #12644f;
+  --color-info: #305d71;
+  --color-error: #ab213b;
+  --color-primary-container: #fae5d9;
+  --color-nav-active: #f9e9db;
+  --color-scrim: rgb(34 17 13 / 42%);
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -28,16 +37,33 @@
   --content-width: 75rem;
   --shell-header-height: 4rem;
   --shell-rail-width: clamp(13rem, 17vw, 15.75rem);
-  --font-sans:
-    'Plus Jakarta Sans Variable',
-    'Plus Jakarta Sans',
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    'Helvetica Neue',
-    Arial,
-    sans-serif;
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+  --font-serif: 'Fraunces Variable', Georgia, serif;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-bg: #181413;
+  --color-surface: #241e1d;
+  --color-surface-muted: #352c28;
+  --color-border: #493c35;
+  --color-field-border: #9e8778;
+  --color-text: #f8efe3;
+  --color-muted: #c9b9aa;
+  --color-accent: #ff9475;
+  --color-accent-hover: #ffad93;
+  --color-on-accent: #30150e;
+  --color-brand: #fb9463;
+  --color-copper: #e9ae78;
+  --color-gold: #e9b65b;
+  --color-ochre: var(--color-gold);
+  --color-positive: #78d5ad;
+  --color-info: #99cddb;
+  --color-error: #ff8da3;
+  --color-primary-container: #472921;
+  --color-nav-active: #442b23;
+  --color-scrim: rgb(8 4 3 / 65%);
 }
 
 *,
@@ -53,6 +79,8 @@ body {
   line-height: 1.5;
   color: var(--color-text);
   background-color: var(--color-bg);
+  accent-color: var(--color-accent);
+  -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -76,7 +104,7 @@ a {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
   font-weight: 600;
   transform: translateY(-300%);
   transition: transform 120ms ease;
@@ -117,14 +145,15 @@ a {
 
 .brand {
   margin: 0;
-  font-size: 1.5rem;
+  font-family: var(--font-serif);
+  font-size: 1.875rem;
   line-height: 1;
-  font-weight: 750;
-  letter-spacing: -.055em;
+  font-weight: 620;
+  letter-spacing: -0.055em;
 }
 
 .brand a {
-  display: inline-flex;
+  display: flex;
   min-height: 2.75rem;
   align-items: center;
   gap: var(--space-2);
@@ -192,17 +221,26 @@ a {
   z-index: 3;
   border: 0;
   padding: 0;
-  background: rgba(15, 23, 42, 0.35);
+  background: var(--color-scrim);
   cursor: pointer;
 }
 
 .nav-section {
-  color: var(--color-muted);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  font-size: .6875rem;
+  color: var(--color-copper);
+  font-size: 0.6875rem;
   font-weight: 700;
-  letter-spacing: .085em;
+  letter-spacing: 0.145em;
   text-transform: uppercase;
+}
+
+.nav-section::after {
+  content: '';
+  flex: 1;
+  border-block-start: 1px solid var(--color-border);
 }
 
 .nav-section:not(:first-child) {
@@ -216,10 +254,10 @@ a {
   min-height: 2.75rem;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  color: #404b66;
+  color: var(--color-text);
   text-decoration: none;
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.9375rem;
+  font-weight: 560;
   transition: color 140ms ease, background-color 140ms ease;
 }
 
@@ -229,11 +267,7 @@ a {
   flex-shrink: 0;
 }
 
-.site-nav a:hover {
-  background: var(--color-surface-muted);
-  color: var(--color-text);
-}
-
+.site-nav a:hover,
 .site-nav a:active {
   background: var(--color-surface-muted);
   color: var(--color-text);
@@ -248,14 +282,14 @@ a {
 .site-nav a[aria-current='page']::after {
   content: '';
   margin-inline-start: auto;
-  width: .375rem;
-  height: .375rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
   background: currentColor;
-  border-radius: 50%;
+  transform: rotate(45deg);
+  border-radius: 50% 0;
 }
 
 .site-nav .site-nav-export {
-  margin-block-start: auto;
   color: var(--color-muted);
 }
 
@@ -263,6 +297,7 @@ a {
   min-width: 0;
   padding: var(--space-6) var(--space-4);
   scroll-margin-top: var(--shell-header-height);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .site-main-guest {
@@ -276,9 +311,11 @@ a {
 }
 
 .app-shell.is-authenticated .site-main h2 {
-  font-size: 1.75rem;
-  line-height: 1.25;
-  letter-spacing: -.04em;
+  font-family: var(--font-serif);
+  font-size: clamp(2rem, 3vw, 2.5rem);
+  font-weight: 540;
+  line-height: 1.12;
+  letter-spacing: -0.04em;
 }
 
 @media (min-width: 48rem) {
@@ -345,7 +382,7 @@ a {
   border: 0;
   border-radius: var(--radius-md);
   background: var(--color-accent);
-  color: var(--color-surface);
+  color: var(--color-on-accent);
   font: inherit;
   font-weight: 650;
   font-size: .9375rem;
@@ -355,12 +392,18 @@ a {
   text-decoration: none;
 }
 
+/* The variants below keep their own backgrounds on hover. */
+.btn:where(:hover:not(:disabled)) {
+  background: var(--color-accent-hover);
+}
+
 .btn:disabled {
   opacity: 0.55;
   cursor: default;
 }
 
-.btn-secondary {
+.btn-secondary,
+:where(.transaction-edit-actions, .budget-edit-actions) .btn[type='button'] {
   min-height: 2.75rem;
   background: var(--color-surface);
   color: var(--color-text);
@@ -369,19 +412,11 @@ a {
   font-size: 0.875rem;
 }
 
-.btn-secondary:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.btn:not(.btn-secondary, .btn-danger, .btn-edit, .btn-delete):hover:not(:disabled) {
-  background: #362ca8;
-}
-
 .btn-secondary:hover:not(:disabled),
+:where(.transaction-edit-actions, .budget-edit-actions) .btn[type='button']:hover:not(:disabled),
 .menu-toggle:hover {
   background: var(--color-surface-muted);
-  border-color: #b5bdd2;
+  border-color: var(--color-field-border);
 }
 
 .input,
@@ -390,16 +425,23 @@ a {
   min-width: 0;
   min-height: 2.75rem;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-1);
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
+  font-size: max(1rem, 16px);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.input::placeholder {
+  color: var(--color-muted);
+  opacity: 1;
 }
 
 .input:hover:not(:disabled),
 .select:hover:not(:disabled) {
-  border-color: #a0a9c0;
+  border-color: var(--color-copper);
 }
 
 :is(.input, .select)[aria-invalid='true'] {
@@ -438,9 +480,42 @@ a {
   background: var(--color-surface);
 }
 
-.transaction-create h3 {
+/* Section titles carry the same serif as the wordmark. Keep all amounts
+   and the names of individual accounts and purchases in the interface face. */
+.transaction-create h3,
+.transactions-month h3,
+.accounts-section-head h3,
+.accounts-summary-heading,
+.accounts-create-card h3,
+.category-group > h3,
+.category-create h3,
+.budgets-collection-heading,
+.budget-create h3,
+.connections-empty h3,
+.cash-flow-card h3 {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  line-height: 1.25;
+  font-weight: 560;
+  letter-spacing: -0.025em;
+}
+
+.transaction-create h3,
+.accounts-create-card h3,
+.category-create h3,
+.budget-create h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   margin: 0 0 var(--space-4);
-  font-size: 1rem;
+  scroll-margin-top: calc(var(--shell-header-height) + var(--space-4));
+}
+
+/* A pair of fine rules marks the start of each entry form. */
+:where(.transaction-create, .accounts-create-card, .category-create, .budget-create) h3::after {
+  content: '';
+  flex: 1;
+  border-block-start: 3px double var(--color-border);
 }
 
 .transaction-filters .form-field {
@@ -451,6 +526,10 @@ a {
   display: grid;
   gap: var(--space-4);
   margin-block-end: var(--space-6);
+}
+
+.form-field {
+  min-width: 0;
 }
 
 .form-field label {
@@ -480,6 +559,8 @@ a {
 
 .notice {
   border: 1px solid var(--color-border);
+  border-inline-start: 3px solid var(--color-copper);
+  background: var(--color-surface-muted);
   border-radius: var(--radius-1);
   padding: var(--space-3);
   margin-block-end: var(--space-4);
@@ -597,7 +678,7 @@ a {
 .transaction-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin-block-start: var(--space-2);
 }
 
@@ -659,10 +740,6 @@ a {
   flex: none;
 }
 
-.transactions-add:hover {
-  filter: brightness(0.92);
-}
-
 .screen .transactions-export-hint {
   margin: 0 0 var(--space-4);
 }
@@ -694,15 +771,13 @@ a {
   align-items: start;
 }
 
-/* The history is one white working surface that encloses its filters, the
-   summary strip, and the month groups, so the Add card stays a separate
-   region instead of nesting a second card inside the same panel. */
+/* Give history a single surface for its filters, summary and month groups. */
 .transactions-history {
   container-type: inline-size;
   min-width: 0;
-  padding: var(--space-4);
+  padding: clamp(1rem, 2vw, 1.5rem);
   border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
+  border-radius: 1rem;
   background: var(--color-surface);
 }
 
@@ -736,11 +811,6 @@ a {
 
 .transaction-search .input {
   min-width: 0;
-}
-
-.transaction-search .input::placeholder {
-  color: var(--color-muted);
-  opacity: 1;
 }
 
 .transaction-search .field-errors {
@@ -834,6 +904,7 @@ a {
 }
 
 .transactions-summary-money {
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
   font-size: 0.875rem;
   font-weight: 600;
@@ -900,10 +971,6 @@ a {
     padding-inline-end: 2rem;
   }
 
-  .transactions-summary-money {
-    overflow-wrap: anywhere;
-  }
-
   .transactions-summary-caption {
     padding-block-start: var(--space-2);
   }
@@ -939,9 +1006,6 @@ a {
 
 .transactions-month h3 {
   margin: 0;
-  font-size: 0.9375rem;
-  font-weight: 700;
-  letter-spacing: 0.01em;
 }
 
 .transactions-month-subtotal {
@@ -984,14 +1048,15 @@ a {
 .transactions-mark {
   grid-area: mark;
   display: inline-flex;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2rem;
+  height: 2rem;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  border-radius: var(--radius-1);
-  font-size: 0.75rem;
-  font-weight: 700;
+  border-radius: 50%;
+  font-family: var(--font-serif);
+  font-size: 0.9375rem;
+  font-weight: 560;
 }
 
 /* Plans, transfers and refunds use a neutral tone. Each row names the classification
@@ -1095,14 +1160,7 @@ a {
       'main'
       'meta'
       'actions';
-    padding: var(--space-3);
-    border: 1px solid var(--color-border);
-    border-radius: 0.5rem;
-    background: var(--color-surface);
-  }
-
-  .transactions-list .transaction-item + .transaction-item {
-    margin-block-start: var(--space-2);
+    row-gap: var(--space-2);
   }
 
   .transactions-list .transaction-actions {
@@ -1203,16 +1261,13 @@ a {
   min-width: 0;
   padding: var(--space-6);
   border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
+  border-radius: 1rem;
   background: var(--color-surface);
-}
-
-#transaction-create-heading {
-  scroll-margin-top: calc(var(--shell-header-height) + var(--space-4));
 }
 
 .transactions-create .form {
   margin-block-end: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (max-width: 36rem) {
@@ -1277,7 +1332,12 @@ a {
 
 .btn-edit:hover:not(:disabled),
 .btn-delete:hover:not(:disabled) {
-  border-color: var(--color-accent);
+  border-color: var(--color-field-border);
+  background: var(--color-surface-muted);
+}
+
+.btn-delete:hover:not(:disabled) {
+  color: var(--color-error);
 }
 
 .btn-edit:disabled,
@@ -1304,8 +1364,6 @@ a {
 
 .accounts-summary-heading {
   margin: 0;
-  font-size: 1rem;
-  letter-spacing: -0.01em;
 }
 
 .accounts-chart {
@@ -1368,7 +1426,7 @@ a {
 
 .accounts-doughnut-label {
   color: var(--color-muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: 0.02em;
@@ -1412,16 +1470,14 @@ a {
   min-width: 3rem;
 }
 
-/* A small, restrained palette of existing tokens with no gradients: indigo,
-   blue, emerald, navy, then a neutral reserved for the aggregated
-   "Other" slice. Each slice also carries its own legend label and exact
-   amount, so color is never the only key. */
+/* Each slice has a matching label and amount. The last, neutral color
+   is reserved for “Other” in both account and cash flow legends. */
 .accounts-seg-0 {
   --account-seg: var(--color-accent);
 }
 
 .accounts-seg-1 {
-  --account-seg: var(--color-info);
+  --account-seg: var(--color-ochre);
 }
 
 .accounts-seg-2 {
@@ -1546,25 +1602,11 @@ a {
   padding-block-end: 0;
 }
 
-.accounts-create-card h3,
-.category-create h3,
-.budget-create h3 {
-  margin: 0 0 var(--space-4);
-  font-size: 1rem;
-  scroll-margin-top: calc(var(--shell-header-height) + var(--space-4));
-}
-
 .accounts-screen .form,
 .categories-screen .form,
 .budgets-screen .form {
   grid-template-columns: minmax(0, 1fr);
   margin-block-end: 0;
-}
-
-.accounts-screen .form-field,
-.categories-screen .form-field,
-.budgets-screen .form-field {
-  min-width: 0;
 }
 
 .accounts-screen .field-hint {
@@ -1603,13 +1645,10 @@ a {
   margin: 0;
   padding-block-end: var(--space-4);
   border-bottom: 1px solid var(--color-border);
-  font-size: 1rem;
-  font-variant-numeric: tabular-nums;
 }
 
 .accounts-section-head h3 {
   margin: 0;
-  font-size: inherit;
 }
 
 .accounts-section-head .accounts-section-count {
@@ -1655,7 +1694,7 @@ a {
   place-items: center;
   flex: 0 0 2.5rem;
   height: 2.5rem;
-  border-radius: var(--radius-md);
+  border-radius: 50%;
   background: var(--color-primary-container);
   color: var(--color-accent);
 }
@@ -1871,8 +1910,8 @@ a {
 }
 
 .budgets-collection-heading {
-  margin: 0 0 var(--space-4);
-  font-size: 1rem;
+  margin: 0;
+  padding-block-end: var(--space-4);
 }
 
 .budgets-collection .empty-state {
@@ -2044,8 +2083,6 @@ a {
 
 .connections-empty h3 {
   margin: 0 0 var(--space-2);
-  font-size: 1.0625rem;
-  letter-spacing: -.025em;
 }
 
 .connections-empty p {
@@ -2183,6 +2220,7 @@ a {
   grid-template-columns: minmax(0, 1fr);
   margin: 0 0 var(--space-6);
   padding-block: 0;
+  background: var(--color-surface-muted);
 }
 
 .cash-flow-metric-card {
@@ -2246,20 +2284,19 @@ a {
 
 .cash-flow-card h3 {
   margin: 0 0 var(--space-4);
-  font-size: 1rem;
 }
 
 /* Keep the monthly totals and comparison together. A month without a
    comparison still gets a complete summary with its own bottom edge. */
 .cash-flow-metrics-grid:has(+ .cash-flow-compare) {
   margin-block-end: 0;
+  border-block-end: 0;
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
 
 .cash-flow-compare {
   margin-block-end: var(--space-6);
-  border-top: 0;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
@@ -2396,7 +2433,7 @@ a {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--color-info);
+  background: var(--color-copper);
 }
 
 .cash-flow-categories .cash-flow-categories-empty {
@@ -2427,9 +2464,9 @@ a {
 
 .cash-flow-composition-strip {
   display: flex;
-  height: 1.5rem;
+  height: 1.25rem;
   margin-block-end: var(--space-3);
-  border-radius: 9999px;
+  border-radius: var(--radius-1);
   background: var(--color-surface-muted);
   overflow: hidden;
 }
@@ -2452,7 +2489,7 @@ a {
 }
 
 .cash-flow-seg-1 {
-  --cash-flow-seg: var(--color-info);
+  --cash-flow-seg: var(--color-ochre);
 }
 
 .cash-flow-seg-2 {
