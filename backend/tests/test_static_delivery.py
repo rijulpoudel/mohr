@@ -44,6 +44,17 @@ class StaticDeliveryTests(SimpleTestCase):
 
         self.assertEqual(response["Cache-Control"], "no-cache")
 
+    def test_plaid_oauth_return_is_never_cached_or_forwarded_as_a_referrer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._build_shell(root)
+            with override_settings(STATIC_ROOT=root):
+                response = self.client.get("/connections?oauth_state_id=synthetic")
+
+        self.assertEqual(response.content, SHELL_SENTINEL)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertEqual(response["Referrer-Policy"], "strict-origin")
+
     def test_missing_shell_returns_404_without_sentinel(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
