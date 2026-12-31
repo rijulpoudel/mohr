@@ -13,6 +13,7 @@ import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { formatMonthLabel, isValidBudgetMonth } from '../format/month'
 import { clampedPercent, formatMoney } from '../format/money'
+import { reportingMonth } from '../format/reporting'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -617,6 +618,7 @@ function EditBudgetForm({
 
 function CreateBudgetForm({
   categories,
+  selectedMonth,
   setupLoaded,
   created,
   submitLocked,
@@ -626,6 +628,7 @@ function CreateBudgetForm({
   onPendingChange,
 }: {
   categories: Category[]
+  selectedMonth: string
   setupLoaded: boolean
   created: boolean
   submitLocked: boolean
@@ -636,7 +639,10 @@ function CreateBudgetForm({
 }) {
   const { clearSession } = useAuth()
   const [category, setCategory] = useState('')
-  const [month, setMonth] = useState('')
+  // Follow the filter until the user types or clears their own draft month.
+  const [draftMonth, setDraftMonth] = useState<string | null>(null)
+  const [submittedMonth, setSubmittedMonth] = useState('')
+  const month = draftMonth ?? selectedMonth
   const [budgeted, setBudgeted] = useState('')
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
@@ -672,6 +678,7 @@ function CreateBudgetForm({
     if (pending) return
     setSubmitError(null)
     onCreateStart()
+    setSubmittedMonth(month)
 
     const clientErrors = validateCreateFields(
       category,
@@ -696,7 +703,7 @@ function CreateBudgetForm({
       })
       if (mountedRef.current) {
         setCategory('')
-        setMonth('')
+        setDraftMonth(null)
         setBudgeted('')
         onCreated()
       }
@@ -735,7 +742,8 @@ function CreateBudgetForm({
   }
 
   const categoryError = firstCreateError(fieldErrors, 'category')
-  const monthError = firstCreateError(fieldErrors, 'month')
+  const monthError =
+    month === submittedMonth ? firstCreateError(fieldErrors, 'month') : null
   const budgetedError = firstCreateError(fieldErrors, 'budgeted')
   const hasFieldErrors =
     categoryError !== null || monthError !== null || budgetedError !== null
@@ -818,7 +826,7 @@ function CreateBudgetForm({
             autoComplete="off"
             value={month}
             onChange={(event) => {
-              setMonth(event.target.value)
+              setDraftMonth(event.target.value)
               clearCreateFieldError('month')
             }}
             disabled={pending}
@@ -1130,6 +1138,14 @@ export function BudgetsScreen() {
           disabled={state.status !== 'ready' || rowLocked}
           aria-describedby="budget-filter-month-help"
         />
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => setSelectedMonth(reportingMonth())}
+          disabled={state.status !== 'ready' || rowLocked}
+        >
+          This month
+        </button>
         <p id="budget-filter-month-help" className="budget-filter-help">
           {rowLocked
             ? 'Filtering is paused while a budget change is in progress.'
@@ -1213,6 +1229,7 @@ export function BudgetsScreen() {
         </section>
         <CreateBudgetForm
           categories={categories}
+          selectedMonth={selectedMonth}
           setupLoaded={state.status === 'ready'}
           created={createdNotice}
           submitLocked={
