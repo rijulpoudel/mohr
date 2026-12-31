@@ -630,7 +630,7 @@ function EditTransactionForm({
     transaction.transaction_type,
   )
   const [amount, setAmount] = useState(transaction.amount)
-  const amountReadOnly = transaction.source === 'plaid'
+  const bankSynced = transaction.source === 'plaid'
   const [date, setDate] = useState(transaction.date)
   const [postPlan, setPostPlan] = useState(false)
   const [note, setNote] = useState(transaction.note)
@@ -691,6 +691,7 @@ function EditTransactionForm({
   }
 
   function handleTypeChange(value: string): void {
+    if (bankSynced) return
     if (value !== initialTypeRef.current) {
       categoryDirtyRef.current = true
     }
@@ -706,6 +707,7 @@ function EditTransactionForm({
   }
 
   function handleAccountChange(value: string): void {
+    if (bankSynced) return
     if (value !== initialAccountRef.current) {
       accountDirtyRef.current = true
     }
@@ -727,7 +729,7 @@ function EditTransactionForm({
     if (pending) return
     setSubmitError(null)
 
-    const normalizedAmount = amountReadOnly
+    const normalizedAmount = bankSynced
       ? transaction.amount
       : normalizeTransactionAmount(amount)
     const clientErrors = validateEditFields(
@@ -828,7 +830,7 @@ function EditTransactionForm({
     isTransferError !== null
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
   const base = `edit-transaction-${transaction.id}`
-  const bankAmountHint = amountReadOnly ? `${base}-amount-hint` : undefined
+  const bankDetailsHint = bankSynced ? `${base}-bank-details-hint` : undefined
   const today = getLocalToday()
   const showPlanHint =
     transaction.source === 'manual' &&
@@ -860,18 +862,18 @@ function EditTransactionForm({
           <label htmlFor={`${base}-account`}>Edit transaction account</label>
           <select
             id={`${base}-account`}
-            ref={firstFieldRef}
+            ref={bankSynced ? undefined : firstFieldRef}
             className="select"
             name="account"
             value={account}
             onChange={(event) => {
               handleAccountChange(event.target.value)
             }}
-            disabled={pending}
-            required
+            disabled={pending || bankSynced}
+            required={!bankSynced}
             aria-invalid={accountError !== null}
             aria-describedby={
-              accountError !== null ? `${base}-account-error` : undefined
+              accountError !== null ? `${base}-account-error` : bankDetailsHint
             }
           >
             {accountOptions.map((item) => (
@@ -896,11 +898,11 @@ function EditTransactionForm({
             name="transaction_type"
             value={transactionType}
             onChange={(event) => handleTypeChange(event.target.value)}
-            disabled={pending}
-            required
+            disabled={pending || bankSynced}
+            required={!bankSynced}
             aria-invalid={typeError !== null}
             aria-describedby={
-              typeError !== null ? `${base}-type-error` : undefined
+              typeError !== null ? `${base}-type-error` : bankDetailsHint
             }
           >
             <option value="income">Income</option>
@@ -918,6 +920,7 @@ function EditTransactionForm({
           <label htmlFor={`${base}-category`}>Edit transaction category</label>
           <select
             id={`${base}-category`}
+            ref={bankSynced ? firstFieldRef : undefined}
             className="select"
             name="category"
             value={category}
@@ -954,23 +957,24 @@ function EditTransactionForm({
             type="text"
             inputMode="decimal"
             name="amount"
-            readOnly={amountReadOnly}
+            readOnly={bankSynced}
             autoComplete="off"
             value={amount}
             onChange={(event) => {
+              if (bankSynced) return
               setAmount(event.target.value)
               clearEditFieldError('amount')
             }}
             disabled={pending}
-            required={!amountReadOnly}
+            required={!bankSynced}
             aria-invalid={amountError !== null}
             aria-describedby={
-              amountError !== null ? `${base}-amount-error` : bankAmountHint
+              amountError !== null ? `${base}-amount-error` : bankDetailsHint
             }
           />
-          {amountReadOnly && (
-            <p id={bankAmountHint} className="field-hint">
-              Your bank provides this amount.
+          {bankSynced && (
+            <p id={bankDetailsHint} className="field-hint">
+              Your bank provides the account, type, amount and date.
             </p>
           )}
           {amountError !== null && (
@@ -990,19 +994,21 @@ function EditTransactionForm({
             name="date"
             value={date}
             onChange={(event) => {
+              if (bankSynced) return
               setDate(event.target.value)
               setPostPlan(false)
               clearEditFieldError('date')
             }}
             disabled={pending}
-            required
+            readOnly={bankSynced}
+            required={!bankSynced}
             aria-invalid={dateError !== null}
             aria-describedby={
               dateError !== null
                 ? `${base}-date-error`
                 : showPlanHint
                   ? `${base}-plan-hint`
-                  : undefined
+                  : bankDetailsHint
             }
           />
           {showPlanHint && <FuturePlanHint id={`${base}-plan-hint`} />}

@@ -3771,6 +3771,38 @@ describe('transaction editing', () => {
     })
   })
 
+  it('focuses the editable category and protects the bank account, date and direction', async () => {
+    const mock = installFetchMock(
+      editListHandler([plaidTransactionFixture({ category: 2, date: '2026-09-10' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const account = screen.getByLabelText('Edit transaction account')
+    const direction = screen.getByLabelText('Edit transaction type')
+    const date = screen.getByLabelText('Edit transaction date')
+    const category = screen.getByLabelText('Edit transaction category')
+    expect(category).toHaveFocus()
+    expect(account).toBeDisabled()
+    expect(direction).toBeDisabled()
+    expect(date).toHaveAttribute('readonly')
+    for (const field of [account, direction, date]) {
+      expect(field).toHaveAccessibleDescription('Your bank provides the account, type, amount and date.')
+    }
+
+    fireEvent.change(account, { target: { value: '2' } })
+    fireEvent.change(direction, { target: { value: 'income' } })
+    fireEvent.change(date, { target: { value: '2026-01-10' } })
+    expect(account).toHaveValue('1')
+    expect(direction).toHaveValue('expense')
+    expect(date).toHaveValue('2026-09-10')
+    await user.selectOptions(category, '3')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ category: 3 })
+  })
+
   it('keeps the bank amount read-only while allowing a note edit', async () => {
     const mock = installFetchMock(
       editListHandler([transactionFixture({ category: 2, source: 'plaid' })]),
@@ -3780,7 +3812,7 @@ describe('transaction editing', () => {
     await openEditorFor(user)
     const field = screen.getByLabelText('Edit transaction amount')
     expect(field).toHaveAttribute('readonly')
-    expect(field).toHaveAccessibleDescription('Your bank provides this amount.')
+    expect(field).toHaveAccessibleDescription('Your bank provides the account, type, amount and date.')
     await user.type(field, '5')
     expect(field).toHaveValue('12.50')
     await user.type(screen.getByLabelText('Edit transaction note'), ' today')
