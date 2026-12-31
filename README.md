@@ -31,6 +31,9 @@ before relying on it. Mohr cannot see obligations you leave out.
 - Save future entries as plans. Post them when the money actually moves.
 - Open [Bills](https://mohr-mnws.onrender.com/demo/bills). Review the six
   Canopy Music charges, adjust the next date and save the subscription.
+- In a fresh demo, enter a $56 expense today on Everyday checking with
+  **Ridge Mobile** in the note. See it marked paid in Bills. Safe to spend
+  stays at $932.82 because the expense replaces the reservation.
 - Open [Safe to spend](https://mohr-mnws.onrender.com/demo/safe-to-spend) to try a purchase without recording it.
 - Mark transfers and refunds so the dashboard, budgets and cash flow agree.
 - [Download your data](docs/data-export.md) as JSON.

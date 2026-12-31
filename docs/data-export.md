@@ -150,6 +150,9 @@ The download excludes the following data.
   payload fields.
 - Suggested payments, dismissal choices and merchant lookup keys. Saved
   schedules appear in `bills` whether entered manually or confirmed from a suggestion.
+- Calculated payment matches, corrections and internal posting timestamps.
+  The schedule's saved index reflects manual changes. Mohr calculates the
+  next unpaid date from that index and posted expenses when the plan loads.
 - Any row, ID, name, email, or note belonging to another user.
 
 ## Owner isolation and malformed relations

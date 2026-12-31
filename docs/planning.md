@@ -9,6 +9,18 @@ set the next date to today. Save the $12.99 subscription. In
 drops from $932.82 to $919.83. The ledger still has 103 transactions.
 Refresh to reset the demo, then try **Dismiss** and **Show dismissed**.
 
+To try automatic matching, start with a fresh demo. In
+[Transactions](https://mohr-mnws.onrender.com/demo/transactions), add a
+$56 expense dated today on Everyday checking. Choose Housing and enter
+**Ridge Mobile** in the note. Navigate to Bills in the same tab.
+
+| What changed | Posted checking | Bills and charges | Safe to spend |
+| --- | ---: | ---: | ---: |
+| Before posting | $13,981.72 | $1,986.11 | $932.82 |
+| After posting | $13,925.72 | $1,930.11 | $932.82 |
+| After **Undo match** | $13,925.72 | $1,986.11 | $876.82 |
+| After **Restore match** | $13,925.72 | $1,930.11 | $932.82 |
+
 ## Detected payments
 
 Opening Bills checks the posted expenses already in Mohr. For a manual
@@ -29,8 +41,7 @@ can also look like a bill.
 and an estimated date. Check the name, type, price, frequency and next date
 before saving. The draft stays on the account that paid the charges. If the
 evidence changes while the draft is open, refresh and review again. A saved
-schedule reserves cash under the same rules as one entered manually. Future
-payments still need to be marked handled.
+schedule reserves cash under the same rules as one entered manually.
 
 **Dismiss** hides a suggestion for that merchant on that account. Use
 **Show dismissed** to restore it while the pattern still qualifies. The
@@ -43,13 +54,44 @@ Choose a bill or subscription, the account that pays it, the expected amount
 and the next due date. Choose weekly, every two weeks, monthly, quarterly or
 yearly. A January 31 monthly payment falls on the last day of February and
 returns to March 31. The 30-day chart includes today and the following
-29 calendar days. Past-due items stay in the list until you handle them.
+29 calendar days. The list shows the first unpaid date on each schedule.
 
-The check mark advances the due date one occurrence. Use it after paying or
-skipping a bill. Undo reverses that step. Pause stops future reservations.
+The check mark advances one open date manually. Use it to skip a date or
+handle a payment Mohr couldn't match. Undo reverses that step. Pause stops future reservations.
 Removing or pausing a subscription here has no effect on the merchant.
 Mohr never moves money or posts a transaction when you change a schedule.
 Record an actual payment in Transactions or check that your bank imported it.
+
+## Matched payments
+
+Bills, the dashboard and Safe to spend check for posted expenses when the
+plan loads. A scheduled payment needs just one matching transaction. The
+three-charge rule above is for suggesting a new schedule.
+
+- Mohr checks the same account, the same amount to the cent and the same
+  merchant after normalizing its name. A confirmed suggestion keeps its
+  original merchant on that account even if you rename the bill.
+- The transaction date can be up to two calendar days before or after the
+  due date. An early payment must have posted after the schedule was created.
+  This keeps evidence used to suggest a bill from paying the next cycle.
+- A charge must identify exactly one occurrence and that occurrence must
+  identify exactly one charge. A competing charge or duplicate schedule
+  leaves the bill open. A late payment for one month never clears a
+  different month. Pending holds, plans, transfers and refunds cannot
+  mark bills paid.
+
+The posted balance already includes the debit. Mohr removes the matching
+reservation and shows the next unpaid date. Earlier missed dates stay open.
+**Undo match** restores the reservation without touching the transaction.
+**Restore match** accepts that pairing again. Each correction applies to
+one bill, transaction and due date. If a charge is deleted, removed by
+the bank or edited so it no longer qualifies, the open date returns
+automatically unless you have since advanced or rescheduled the bill.
+
+The matched list reflects the current schedule. When updating a price or
+merchant, review any earlier unpaid date before changing the terms. The
+Safe to spend summary shows matched charges from the past 30 days for the
+selected account and dates due through payday.
 
 ## How to read the estimate
 
@@ -61,13 +103,12 @@ Record an actual payment in Transactions or check that your bank imported it.
    savings and all other accounts.
 3. Review unpaid bills, subscriptions, pending debits and planned expenses.
    All outstanding holds count, even if a provider dates them later. We include
-   overdue payments and each recurrence through payday. A transfer out also
-   reduces cash. Posted payments are already reflected in checking. Mark a
-   paid occurrence handled and reconcile any manual plans before confirming.
+   unpaid dates through payday, including overdue items. A transfer out also
+   reduces cash. Check the automatic matches and reconcile manual plans.
 4. Match a pending or planned expense to the same payment if it appears twice.
    Equal amounts or matching names can trigger a review. Choose **Count
    separately** for unrelated charges. A match reserves the highest amount in
-   the group once. Matches apply only to the current view.
+   the group once. These pending and planned choices apply only to the current view.
 5. Enter remaining essentials, other payments and a cash cushion. Include
    upcoming card payments from checking, even when the card is tracked
    separately. Include only amounts missing from the listed charges.
@@ -93,6 +134,9 @@ The [before-payday study](research/README.md) remains open.
 
 The authenticated endpoint `GET /api/planning/` reads the owner's bills,
 payday plan, account balances and outstanding debits in a consistent snapshot.
+With `X-Mohr-Payments: 1`, the same snapshot includes `payments` and any
+ignored matches. The client sends the reporting time zone. Matching uses
+existing ledger data, with no new bank requests or writes on page load.
 The app calculates in integer cents and uses local calendar dates. Session
 authentication, CSRF protection and ownership checks apply to personal edits.
 
@@ -104,6 +148,7 @@ authentication, CSRF protection and ownership checks apply to personal edits.
 | `POST /api/planning/bills/` | Add a schedule and its calendar anchor. Supply `source_transaction` to confirm a suggestion in the same operation. |
 | `PATCH /api/planning/bills/{id}/` | Change a schedule or its next occurrence index. |
 | `DELETE /api/planning/bills/{id}/` | Remove the schedule. |
+| `PUT /api/planning/bills/{id}/payments/{transaction_id}/` | Send `due_date` and `ignored` to undo or restore a current match. |
 | `PUT /api/planning/plan/` | Save the selected checking account, payday, essentials, other payments and cushion. |
 | `DELETE /api/planning/plan/` | Remove the plan only if the supplied account ID still matches. |
 
@@ -117,6 +162,12 @@ normalized description and an optional bill reference. It leaves existing
 ledger rows untouched. Keep merchant normalization in `planning/history.py`
 and `frontend/src/planning/detection.ts` aligned. A change to either rule
 can affect existing decisions.
+
+Migration `planning.0003_ignored_payment` records corrections.
+`transactions.0006_posting_time` adds a nullable timestamp when an
+existing plan or pending bank charge posts in place. Older entries use
+creation time as a conservative fallback. Neither migration backfills
+financial records or changes balances.
 
 Container startup runs migrations before serving requests. Verify the demo
 and a guest's 401 response from both planning reads after deployment. To roll

@@ -6,8 +6,9 @@
 
 - [Bills and payday planning](docs/planning.md) covers recurring schedules,
   subscription tracking and a checking estimate through payday (#153).
-  Mohr also suggests schedules from posted charges (#155). Both features
-  work independently of the private bank pilot.
+  Mohr suggests schedules from posted charges (#155) and automatically
+  matches payments to unpaid dates (#157). All three features work
+  independently of the private bank pilot.
 
 - v0.1 (manual tracking MVP) is complete and preserved unchanged below as
   the historical contract. The live preview runbook is in
@@ -376,7 +377,7 @@ the private deployment, verified provider settings and explicit owner consent.
 Additional owners, banks, Plaid products, household budgets, multiple currencies,
 AI advice, billing and self-host packaging remain outside this pilot.
 
-## Bills and payday planning (#153, #155)
+## Bills and payday planning (#153, #155, #157)
 
 - Track recurring bills and subscriptions manually. Show the next 30 days
   and overdue items. Handle, undo, pause and edit schedules independently
@@ -385,6 +386,10 @@ AI advice, billing and self-host packaging remain outside this pilot.
   amounts behind likely repeats on each account. Let the owner review,
   edit, dismiss or restore suggestions. Only confirmed schedules affect
   the estimate. Use no extra bank products or provider calls.
+- Match a single posted debit to a single bill occurrence when the merchant,
+  account, amount and dates agree. Show the posted charge, release the
+  reservation once and allow corrections. Keep uncertain bills open. Do not
+  pay a merchant, edit a transaction or advance the saved index on a read.
 - Offer an opt-in estimate for one checking account through payday.
   Require a review of posted cash and upcoming debits. Show the calculation,
   unresolved overlaps, a cushion gap or a projected checking shortfall.
