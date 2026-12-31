@@ -138,6 +138,16 @@ describe('fetchCashFlowSummary', () => {
     })
   })
 
+  it('decodes net spending below zero when refunds exceed purchases', () => {
+    const item = categoryFixture({ category_id: 2, category_name: 'Food', amount: '-5.10' })
+    const response = summaryFixture({
+      expenses: '-5.10',
+      net: '1005.10',
+      expense_categories: [item],
+    })
+    expect(parseCashFlowSummary(response, 200, '2026-09')).toEqual(response)
+  })
+
   const malformedVariants: Array<[string, unknown]> = [
     ['a null payload', null],
     ['an array payload', []],
@@ -155,7 +165,8 @@ describe('fetchCashFlowSummary', () => {
     ['a comma-grouped income', summaryFixture({ income: '1,234.56' })],
     ['a negative income', summaryFixture({ income: '-100.00' })],
     ['a numeric expenses value', summaryFixture({ expenses: 300.0 })],
-    ['a negative expenses value', summaryFixture({ expenses: '-300.00' })],
+    ['a malformed signed expenses value', summaryFixture({ expenses: '-300.0' })],
+    ['a malformed signed category amount', summaryFixture({ expense_categories: [categoryFixture({ amount: '-5.001' })] })],
     ['a numeric net value', summaryFixture({ net: 700.0 })],
     ['a numeric transaction_count', summaryFixture({ transaction_count: '3' })],
     ['a negative transaction_count', summaryFixture({ transaction_count: -1 })],

@@ -22,6 +22,7 @@ export interface Transaction {
   is_pending: boolean
   is_pending_initial_import: boolean
   is_transfer: boolean
+  refund_category: number | null
   created_at: string
   updated_at: string
 }
@@ -75,6 +76,7 @@ export interface TransactionPatch {
   note?: string
   is_planned?: boolean
   is_transfer?: boolean
+  refund_category?: number | null
 }
 
 // Mirrors backend/transactions/serializers.py TransactionSerializer.Meta.fields.
@@ -92,6 +94,7 @@ const TRANSACTION_KEYS = [
   'is_pending',
   'is_pending_initial_import',
   'is_transfer',
+  'refund_category',
   'created_at',
   'updated_at',
 ] as const
@@ -167,6 +170,7 @@ function parseTransaction(value: unknown): Transaction | null {
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   } = value
@@ -192,6 +196,12 @@ function parseTransaction(value: unknown): Transaction | null {
   if (typeof is_pending !== 'boolean') return null
   if (typeof is_pending_initial_import !== 'boolean') return null
   if (typeof is_transfer !== 'boolean') return null
+  if (
+    refund_category !== null &&
+    (!isPositiveInteger(refund_category) || transaction_type !== 'income' || is_transfer)
+  ) {
+    return null
+  }
   if (source === 'manual' && (provider_name !== '' || is_pending !== false)) {
     return null
   }
@@ -211,6 +221,7 @@ function parseTransaction(value: unknown): Transaction | null {
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   }
@@ -356,6 +367,7 @@ export async function updateTransaction(
   if (patch.note !== undefined) body.note = patch.note
   if (patch.is_planned !== undefined) body.is_planned = patch.is_planned
   if (patch.is_transfer !== undefined) body.is_transfer = patch.is_transfer
+  if (patch.refund_category !== undefined) body.refund_category = patch.refund_category
   const token = await getCsrfToken()
   return apiFetch(
     `/api/transactions/${transactionId}/`,
