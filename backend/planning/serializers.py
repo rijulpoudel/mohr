@@ -16,6 +16,16 @@ class CalendarDate(serializers.DateField):
         return date
 
 
+class PaymentCorrectionSerializer(serializers.Serializer):
+    due_date = CalendarDate()
+    ignored = serializers.BooleanField()
+
+    def validate_ignored(self, value):
+        if type(self.initial_data["ignored"]) is not bool:
+            raise serializers.ValidationError("Choose true or false.")
+        return value
+
+
 class Money(serializers.DecimalField):
     def __init__(self, *, positive=False):
         super().__init__(

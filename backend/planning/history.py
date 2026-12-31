@@ -15,7 +15,7 @@ from transactions.models import Transaction, TransactionType
 from transactions.selectors import reporting_transactions_q
 
 
-def _merchant_key(account_id, name):
+def merchant_key(account_id, name, *, require_specific=False):
     # Match merchant() in frontend/src/planning/detection.ts. A review must
     # stay with its original merchant even after a charge is edited or removed.
     name = " ".join(unicodedata.normalize("NFKC", name).replace("\ufeff", " ").split())
@@ -30,26 +30,40 @@ def _merchant_key(account_id, name):
     merchant = " ".join(words.split())
     if not merchant:
         return None
+    if require_specific and (
+        not any(c.isalpha() for c in merchant)
+        or re.fullmatch(
+            r"atm(?: withdrawal)?|withdrawal|cash|debit|credit card|"
+            r"(?:card )?(?:purchase|payment)|expense|grocery|groceries|"
+            r"food|gas|shopping|uncategorized",
+            merchant,
+        )
+    ):
+        return None
     # Save a scoped lookup key without copying a bank description or note.
     return hashlib.sha256(f"{account_id}:{merchant}".encode()).hexdigest()
 
 
-def _charges(request):
-    user = request.user
+def owned_charges(user):
     return Transaction.objects.filter(
-        reporting_transactions_q(),
         Q(connection__isnull=True) | Q(connection__user=user),
         user=user,
         account__user=user,
-        account__is_archived=False,
         category__user=user,
+    )
+
+
+def posted_charges(request):
+    return owned_charges(request.user).filter(
+        reporting_transactions_q(),
+        account__is_archived=False,
         transaction_type=TransactionType.EXPENSE,
         refund_category__isnull=True,
         date__lte=reporting_date(request),
     )
 
 
-def _name(charge):
+def charge_name(charge):
     return charge.provider_name.strip() or charge.note.strip()
 
 
@@ -71,16 +85,16 @@ def charge_history(request):
         )
     }
     rows = (
-        _charges(request)
+        posted_charges(request)
         .only("account_id", "date", "amount", "provider_name", "note")
         .order_by("-date", "-id")
     )
     charges = []
     for row in rows.iterator():
-        name = _name(row)
+        name = charge_name(row)
         if not name:
             continue
-        review = reviews.get((row.account_id, _merchant_key(row.account_id, name)))
+        review = reviews.get((row.account_id, merchant_key(row.account_id, name)))
         if review == "invalid":
             continue
         charges.append(
@@ -108,12 +122,14 @@ def lock_review(request, pk, account=None):
             transactions__user=request.user,
             transactions__pk=pk,
         )
-    charge = get_object_or_404(_charges(request).select_for_update(of=("self",)), pk=pk)
+    charge = get_object_or_404(
+        posted_charges(request).select_for_update(of=("self",)), pk=pk
+    )
     if account.pk != charge.account_id:
         raise ValidationError(
             {"account": ["Choose the account that paid this charge."]}
         )
-    key = _merchant_key(account.pk, _name(charge))
+    key = merchant_key(account.pk, charge_name(charge))
     if not key:
         raise NotFound()
     review = _reviews(request.user).filter(account=account, merchant_key=key).first()
