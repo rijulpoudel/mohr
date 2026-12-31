@@ -25,8 +25,14 @@ def spa_index(request, path):
     # origin so HTTPS POSTs retain Django's CSRF referer fallback.
     if path == "connections":
         headers = {"Cache-Control": "no-store", "Referrer-Policy": "strict-origin"}
+    html = index_file.read_bytes()
+    if settings.MOHR_PRIVATE_PILOT:
+        html = html.replace(
+            b"</head>", b'<meta name="mohr-private-pilot" content="true"></head>', 1
+        )
+        headers["Cache-Control"] = "no-store"
     return HttpResponse(
-        index_file.read_bytes(),
+        html,
         content_type="text/html",
         status=200,
         headers=headers,

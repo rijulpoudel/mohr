@@ -10,6 +10,9 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import base64
+import hashlib
+import os
 from datetime import timedelta
 from pathlib import Path
 from typing import cast
@@ -29,6 +32,8 @@ env = environ.Env(
     DJANGO_ALLOWED_HOSTS=(list, []),
     DJANGO_CSRF_TRUSTED_ORIGINS=(list, []),
     DATABASE_URL=(str, ""),
+    MOHR_PRIVATE_PILOT=(bool, False),
+    PLAID_AUTO_SYNC_ENABLED=(bool, False),
     PLAID_ENABLED=(bool, False),
     PLAID_ENV=(str, "sandbox"),
     PLAID_PRODUCTION_ENABLED=(bool, False),
@@ -54,6 +59,8 @@ environ.Env.read_env(BASE_DIR / ".env")
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 PRODUCTION = env("DJANGO_PRODUCTION")
+MOHR_PRIVATE_PILOT = env("MOHR_PRIVATE_PILOT")
+PLAID_AUTO_SYNC_ENABLED = env("PLAID_AUTO_SYNC_ENABLED")
 SECRET_KEY = env("DJANGO_SECRET_KEY")
 DEBUG = env("DJANGO_DEBUG")
 ALLOWED_HOSTS = cast(list[str], env("DJANGO_ALLOWED_HOSTS"))
@@ -236,6 +243,43 @@ PLAID_PILOT_USER_ID = _parse_plaid_pilot_user_id(env("PLAID_PILOT_USER_ID"))
 PLAID_PILOT_ITEM_LIMIT = _parse_plaid_pilot_item_limit(env("PLAID_PILOT_ITEM_LIMIT"))
 PLAID_REDIRECT_URI = None
 
+if not MOHR_PRIVATE_PILOT and (
+    os.environ.get("MOHR_PILOT_PASSWORD") or os.environ.get("MOHR_PILOT_TOKEN_SEED")
+):
+    raise ImproperlyConfigured("Private credentials require MOHR_PRIVATE_PILOT.")
+
+if MOHR_PRIVATE_PILOT:
+    if not PRODUCTION or len(ALLOWED_HOSTS) != 1 or GOOGLE_AUTH_ENABLED:
+        raise ImproperlyConfigured(
+            "The private pilot requires production, one host and password sign-in."
+        )
+    if PLAID_PILOT_USER_ID is None or PLAID_PILOT_ITEM_LIMIT != 1:
+        raise ImproperlyConfigured("The private pilot requires one owner and one Item.")
+    if PLAID_ENABLED and PLAID_ENV != PLAID_ENVIRONMENT_PRODUCTION:
+        raise ImproperlyConfigured("The private pilot cannot mix in Sandbox accounts.")
+
+if PLAID_AUTO_SYNC_ENABLED and (
+    not PLAID_ENABLED
+    or (PLAID_ENV == PLAID_ENVIRONMENT_PRODUCTION and not MOHR_PRIVATE_PILOT)
+):
+    raise ImproperlyConfigured(
+        "Automatic sync needs enabled Plaid and a private pilot for Production."
+    )
+
+
+def _configured_token_ring():
+    explicit = env("PLAID_TOKEN_KEYS")
+    if explicit or not MOHR_PRIVATE_PILOT:
+        return TokenKeyRing.from_config(explicit)
+    # The private Blueprint generates independent random secrets on Render.
+    # Encode its persistent token secret as a Fernet key without exposing it.
+    seed = os.environ.get("MOHR_PILOT_TOKEN_SEED", "")
+    if len(seed) < 32 or seed in (SECRET_KEY, PLAID_SECRET):
+        raise ImproperlyConfigured("An independent private token secret is required.")
+    key = base64.urlsafe_b64encode(hashlib.sha256(seed.encode()).digest()).decode()
+    return TokenKeyRing.from_config(f"pilot-v1:{key}")
+
+
 if PLAID_ENABLED:
     if PLAID_ENV not in _PLAID_ENVIRONMENTS:
         raise ImproperlyConfigured(
@@ -268,8 +312,11 @@ if PLAID_ENABLED:
                 "PLAID_PILOT_USER_ID must be a positive integer when PLAID_ENV "
                 "is 'production'."
             )
+        callback = env("PLAID_REDIRECT_URI")
+        if MOHR_PRIVATE_PILOT and not callback:
+            callback = f"https://{ALLOWED_HOSTS[0]}/connections"
         PLAID_REDIRECT_URI = validate_redirect_uri(
-            env("PLAID_REDIRECT_URI"),
+            callback,
             ALLOWED_HOSTS,
             require_public_https=True,
         )
@@ -281,7 +328,7 @@ if PLAID_ENABLED:
                 ALLOWED_HOSTS,
                 require_public_https=False,
             )
-    PLAID_TOKEN_RING = TokenKeyRing.from_config(env("PLAID_TOKEN_KEYS"))
+    PLAID_TOKEN_RING = _configured_token_ring()
 else:
     PLAID_TOKEN_RING = None
 
@@ -341,6 +388,8 @@ AUTHENTICATION_BACKENDS = [
     "axes.backends.AxesStandaloneBackend",
     "django.contrib.auth.backends.ModelBackend",
 ]
+if MOHR_PRIVATE_PILOT:
+    AUTHENTICATION_BACKENDS.insert(1, "config.pilot.PilotAuthenticationGuard")
 
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
@@ -367,11 +416,14 @@ REST_FRAMEWORK = {
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
-    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "config.pilot.PrivatePilotStaticMiddleware"
+    if MOHR_PRIVATE_PILOT
+    else "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "config.pilot.PrivatePilotMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # Handle lockout responses after authentication and session middleware.
