@@ -131,7 +131,7 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
   if (!isCalendarDate(date)) return null
   if (typeof note !== 'string') return null
   if (typeof source !== 'string' || !TRANSACTION_SOURCES.has(source)) return null
-  if (typeof provider_name !== 'string' || provider_name.length > 200) {
+  if (typeof provider_name !== 'string' || Array.from(provider_name).length > 200) {
     return null
   }
   // Only posted activity belongs in the dashboard’s recent transactions.

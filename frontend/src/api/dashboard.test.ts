@@ -223,6 +223,13 @@ describe('fetchDashboardSummary', () => {
     expect(summary.recent_transactions[0].is_pending_initial_import).toBe(false)
   })
 
+  it('counts Unicode code points in recent bank descriptions', () => {
+    const provider_name = 'Coffee 🥐' + 'x'.repeat(192)
+    const row = transactionFixture({ source: 'plaid', provider_name })
+    const summary = summaryFixture({ recent_transactions: [row] })
+    expect(parseDashboardSummary(summary, 200).recent_transactions).toEqual([row])
+  })
+
   it('decodes is_transfer on nested recent transactions', async () => {
     installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {
@@ -317,7 +324,7 @@ describe('fetchDashboardSummary', () => {
     ['a numeric transaction source', summaryFixture({ recent_transactions: [transactionFixture({ source: 42 })] })],
     ['a null transaction source', summaryFixture({ recent_transactions: [transactionFixture({ source: null })] })],
     ['a numeric provider_name', summaryFixture({ recent_transactions: [transactionFixture({ provider_name: 42 })] })],
-    ['an overlong provider_name', summaryFixture({ recent_transactions: [transactionFixture({ provider_name: 'x'.repeat(201) })] })],
+    ['an overlong provider_name', summaryFixture({ recent_transactions: [transactionFixture({ source: 'plaid', provider_name: 'x'.repeat(201) })] })],
     ['a missing is_planned', summaryFixture({ recent_transactions: [withoutKey(transactionFixture(), 'is_planned')] })],
     ['a planned recent transaction', summaryFixture({ recent_transactions: [transactionFixture({ is_planned: true })] })],
     ['a string is_planned', summaryFixture({ recent_transactions: [transactionFixture({ is_planned: 'false' })] })],
