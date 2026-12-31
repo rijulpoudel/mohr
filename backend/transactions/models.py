@@ -46,6 +46,7 @@ class Transaction(models.Model):
     plaid_pending_transaction_id = models.CharField(
         max_length=100, null=True, blank=True
     )
+    is_planned = models.BooleanField(default=False)
     is_pending = models.BooleanField(default=False)
     is_provider_removed = models.BooleanField(default=False)
     is_superseded = models.BooleanField(default=False)
@@ -106,6 +107,11 @@ class Transaction(models.Model):
             models.CheckConstraint(
                 condition=models.Q(source__in=TransactionSource.values),
                 name="transactions_source_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_planned=False)
+                | models.Q(source=TransactionSource.MANUAL),
+                name="transactions_plans_are_manual",
             ),
             models.CheckConstraint(
                 condition=(
