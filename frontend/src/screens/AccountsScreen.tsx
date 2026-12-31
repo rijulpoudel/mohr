@@ -26,11 +26,11 @@ const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   credit_card: 'Credit card',
 }
 
-const ACCOUNT_TYPE_MARKS: Record<AccountType, string> = {
-  checking: 'CK',
-  savings: 'SV',
-  cash: '$',
-  credit_card: 'CC',
+const ACCOUNT_ICON_PATHS: Record<AccountType, string> = {
+  checking: 'M3 9 12 4l9 5H3Zm3 3v5m6-5v5m6-5v5M3 20h18',
+  savings: 'M4 7a8 4 0 1 0 16 0 8 4 0 1 0-16 0Zm0 0v10a8 4 0 0 0 16 0V7M4 12a8 4 0 0 0 16 0',
+  cash: 'M2 5h20v14H2zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0ZM5.5 12h.1m12.8 0h.1',
+  credit_card: 'M5 5h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM3 10h18M7 15h3',
 }
 
 const ACCOUNT_TYPES: ReadonlySet<string> = new Set(Object.keys(ACCOUNT_TYPE_LABELS))
@@ -107,10 +107,6 @@ function accountStatus(account: Account): string {
   if (account.is_archived) return STATUS_ARCHIVED
   if (account.sync_pending) return STATUS_BALANCE_PENDING
   return STATUS_ACTIVE
-}
-
-function isNegative(value: string): boolean {
-  return value.startsWith('-')
 }
 
 function sectionCountLabel(count: number): string {
@@ -295,6 +291,57 @@ function eligibleBalanceAccounts(accounts: Account[]): Account[] {
     })
 }
 
+function OpeningBalanceField({
+  mode,
+  accountType,
+  opening,
+  onChange,
+  pending,
+  fieldErrors,
+}: {
+  mode: 'create' | 'edit'
+  accountType: AccountType
+  opening: string
+  onChange: (value: string) => void
+  pending: boolean
+  fieldErrors: FieldErrors | null
+}) {
+  const id = `${mode}-account-opening`
+  const invalid = firstError(fieldErrors, 'opening_balance') !== null
+  const showHint = !invalid && accountType === 'credit_card'
+
+  return (
+    <div className="form-field">
+      <label htmlFor={id}>Opening balance</label>
+      <input
+        id={id}
+        className="input"
+        type="text"
+        inputMode="decimal"
+        name="opening_balance"
+        autoComplete="off"
+        value={opening}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={pending}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? `${id}-error` : showHint ? `${id}-hint` : undefined}
+      />
+      {showHint && (
+        <p id={`${id}-hint`} className="field-hint">
+          Enter what you owe as a negative amount.
+        </p>
+      )}
+      {invalid && (
+        <ul id={`${id}-error`} className="field-errors">
+          {fieldErrors?.opening_balance.map((message) => (
+            <li key={message}>{message}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function EditAccountForm({
   account,
   onUpdated,
@@ -443,31 +490,14 @@ function EditAccountForm({
             </ul>
           )}
         </div>
-        <div className="form-field">
-          <label htmlFor="edit-account-opening">Opening balance</label>
-          <input
-            id="edit-account-opening"
-            className="input"
-            type="text"
-            inputMode="decimal"
-            name="opening_balance"
-            autoComplete="off"
-            value={opening}
-            onChange={(event) => setOpening(event.target.value)}
-            disabled={pending}
-            aria-invalid={openingError !== null}
-            aria-describedby={
-              openingError !== null ? 'edit-account-opening-error' : undefined
-            }
-          />
-          {openingError !== null && (
-            <ul id="edit-account-opening-error" className="field-errors">
-              {fieldErrors?.opening_balance.map((message) => (
-                <li key={message}>{message}</li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <OpeningBalanceField
+          mode="edit"
+          accountType={accountType}
+          opening={opening}
+          onChange={setOpening}
+          pending={pending}
+          fieldErrors={fieldErrors}
+        />
         <div className="accounts-edit-actions">
           <button type="submit" className="btn" disabled={pending}>
             {pending ? 'Saving account…' : 'Save'}
@@ -622,7 +652,18 @@ function AccountItem({
       <div className="accounts-card">
         <div className="accounts-card-head">
           <span className="accounts-type-mark" aria-hidden="true">
-            {ACCOUNT_TYPE_MARKS[account.account_type]}
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d={ACCOUNT_ICON_PATHS[account.account_type]} />
+            </svg>
           </span>
           <div className="accounts-identity">
             <h4 className="accounts-name">{account.name}</h4>
@@ -646,13 +687,7 @@ function AccountItem({
         <dl className="accounts-balances">
           <div className="accounts-balance accounts-balance-current">
             <dt>Current balance</dt>
-            <dd
-              className={
-                !account.sync_pending && isNegative(account.current_balance)
-                  ? 'accounts-balance-value accounts-balance-value-negative'
-                  : 'accounts-balance-value'
-              }
-            >
+            <dd className="accounts-balance-value">
               {account.sync_pending
                 ? PENDING_BALANCE_TEXT
                 : formatMoney(account.current_balance)}
@@ -660,13 +695,7 @@ function AccountItem({
           </div>
           <div className="accounts-balance">
             <dt>Opening balance</dt>
-            <dd
-              className={
-                !account.sync_pending && isNegative(account.opening_balance)
-                  ? 'accounts-balance-value accounts-balance-value-negative'
-                  : 'accounts-balance-value'
-              }
-            >
+            <dd className="accounts-balance-value">
               {account.sync_pending
                 ? PENDING_BALANCE_TEXT
                 : formatMoney(account.opening_balance)}
@@ -863,31 +892,14 @@ function CreateAccountForm({ onCreated }: { onCreated: (account: Account) => voi
             </ul>
           )}
         </div>
-        <div className="form-field">
-          <label htmlFor="create-account-opening">Opening balance</label>
-          <input
-            id="create-account-opening"
-            className="input"
-            type="text"
-            inputMode="decimal"
-            name="opening_balance"
-            autoComplete="off"
-            value={opening}
-            onChange={(event) => setOpening(event.target.value)}
-            disabled={pending}
-            aria-invalid={openingError !== null}
-            aria-describedby={
-              openingError !== null ? 'create-account-opening-error' : undefined
-            }
-          />
-          {openingError !== null && (
-            <ul id="create-account-opening-error" className="field-errors">
-              {fieldErrors?.opening_balance.map((message) => (
-                <li key={message}>{message}</li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <OpeningBalanceField
+          mode="create"
+          accountType={accountType}
+          opening={opening}
+          onChange={setOpening}
+          pending={pending}
+          fieldErrors={fieldErrors}
+        />
         <button type="submit" className="btn" disabled={pending}>
           {pending ? 'Creating account…' : 'Create account'}
         </button>
@@ -1184,14 +1196,14 @@ export function AccountsScreen() {
   const archived = accounts.filter((account) => account.is_archived)
 
   return (
-    <div className="screen">
+    <div className="screen accounts-screen">
       <header className="accounts-header">
-        <p className="accounts-eyebrow">ACCOUNTS</p>
-        <h2>Accounts</h2>
-        <p className="accounts-subtitle">
-          Your current balances, without the guesswork.
-        </p>
+        <div>
+          <h2>Accounts</h2>
+          <p>Current balances include opening balances and posted transactions.</p>
+        </div>
         <a className="btn accounts-add-link" href="#account-create-heading">
+          <span aria-hidden="true">+</span>
           Add account
         </a>
       </header>

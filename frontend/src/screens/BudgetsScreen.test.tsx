@@ -746,6 +746,11 @@ describe('budgets workspace shell', () => {
     expect(within(collection).getAllByRole('listitem')).toHaveLength(3)
 
     const addHeading = screen.getByRole('heading', { name: 'Add budget' })
+    expect(addHeading).toHaveAttribute('id', 'budget-create-heading')
+    expect(addHeading).toHaveAttribute('tabindex', '-1')
+    expect(
+      within(header as HTMLElement).getByRole('link', { name: 'Add budget' }),
+    ).toHaveAttribute('href', '#budget-create-heading')
     expect(
       collection.compareDocumentPosition(addHeading) &
         Node.DOCUMENT_POSITION_FOLLOWING,
