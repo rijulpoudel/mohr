@@ -16,7 +16,11 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
 from plaid_integration.gateway import _pilot_redirect_uri_is_safe
-from plaid_integration.models import PlaidConnection, PlaidExchangeHandle
+from plaid_integration.models import (
+    PlaidConnection,
+    PlaidExchangeHandle,
+    PlaidExchangeRecovery,
+)
 
 SANDBOX = "sandbox"
 PRODUCTION = "production"
@@ -33,6 +37,7 @@ class Command(BaseCommand):
         environment = getattr(settings, "PLAID_ENV", None)
         environment_valid = environment in (SANDBOX, PRODUCTION)
         token_ring = getattr(settings, "PLAID_TOKEN_RING", None)
+        unresolved = PlaidExchangeRecovery.objects.count()
 
         checks = {
             "plaid_enabled": bool(getattr(settings, "PLAID_ENABLED", False)),
@@ -42,12 +47,14 @@ class Command(BaseCommand):
                 and getattr(settings, "PLAID_SECRET", "")
             ),
             "encryption_configured": token_ring is not None,
+            "exchange_resolved": unresolved == 0,
         }
         required = [
             "plaid_enabled",
             "environment_valid",
             "credentials_configured",
             "encryption_configured",
+            "exchange_resolved",
         ]
 
         foreign_connections = None
@@ -121,6 +128,7 @@ class Command(BaseCommand):
                 "sandbox_connections": sandbox_connections,
                 "foreign_environment_connections": foreign_connections,
                 "foreign_environment_handles": foreign_handles,
+                "unresolved_production_exchanges": unresolved,
             },
             "notes": [
                 "Cannot prove the Plaid Dashboard redirect allowlist.",

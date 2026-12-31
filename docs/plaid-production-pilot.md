@@ -18,6 +18,7 @@ requires a separate, supervised run.
   preview and Sandbox separate. Never copy or relabel Sandbox rows or reuse
   their credentials. Migration `0004_environment` leaves old rows in Sandbox.
   Migration `0005_link_continuation` adds temporary OAuth records.
+  Migration `0006_exchange_recovery` adds a durable Production reservation.
 - Keep `PLAID_ENABLED=False` and `PLAID_PRODUCTION_ENABLED=False` during
   provisioning. The default environment is `sandbox`. Use the normal deployment
   migration step and create one active owner in the private database. Obtain
@@ -122,7 +123,35 @@ initial exchange handle. The effective lifetime ends after 30 minutes or at
 the provider's earlier expiry. `POST /api/plaid/link-cancel/` can release the
 matching lease even after resume. A second initial attempt can return `409`
 while a lease is open. Avoid repeated starts. Check Dashboard usage after an
-abandoned or failed exchange before trying again.
+abandoned attempt before trying again.
+
+**Failed or uncertain exchange.** Run `python manage.py plaid_preflight`
+before attempting another connection. Mohr reserves the pilot slot as it
+consumes the exchange handle. It saves the returned Item ID and access token
+together under encryption before requesting Item details. An uncertain
+provider response, failed lookup or failed local save leaves a reservation.
+This blocks new connections and exchanges, even after Link expires. Routine
+cleanup preserves the reservation. No recovery action removes a bank Item.
+
+If `unresolved_production_exchanges` is nonzero, keep browser traffic paused
+and let in-flight requests finish. Confirm the environment, original owner,
+database and key ring. Review the outcome privately with the owner.
+
+1. If the owner wants to finish the connection, run
+   `python manage.py recover_plaid_exchange --resume`. This can contact
+   Production to read Item details. It retries the local save without a new
+   Link or token exchange. A valid repair updates the existing connection
+   and preserves ledger history. A foreign or disconnected Item stays blocked.
+2. If the request timed out before a token was stored, or the retry fails,
+   keep the reservation. Work with the owner and Plaid to verify the remote
+   outcome. Confirm that there is no orphaned Item or unresolved access grant.
+   Protect any existing working connection. Never revoke it to clear an error.
+3. Only after independent confirmation of external resolution, an operator
+   may run `python manage.py recover_plaid_exchange --confirm-reconciled`.
+   This irreversibly discards the local reservation and any encrypted recovery
+   data. It makes no provider call and leaves existing connections untouched.
+4. Repeat preflight. Resume traffic only when the checks pass and the saved
+   connection count agrees with the owner and Dashboard.
 
 **Routine maintenance.** Run `python manage.py cleanup_plaid_state` regularly
 as part of deployment maintenance. It clears expired continuations, spent

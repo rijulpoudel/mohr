@@ -214,6 +214,26 @@ class PlaidExchangeHandle(models.Model):
         return f"<PlaidExchangeHandle id={self.pk} user_id={self.user_id}>"
 
 
+class PlaidExchangeRecovery(models.Model):
+    """One durable reservation for the private pilot, independent of Link expiry."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    environment = models.CharField(
+        max_length=10, default=PlaidEnvironment.PRODUCTION, unique=True
+    )
+    started_at = models.DateTimeField(auto_now_add=True)
+    payload_encrypted = models.TextField(null=True)
+    encryption_key_id = models.CharField(max_length=64, null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(environment=PlaidEnvironment.PRODUCTION),
+                name="plaid_recovery_production",
+            ),
+        ]
+
+
 class PlaidLinkContinuation(models.Model):
     """Short-lived OAuth return for an initial Link or a repair.
 
