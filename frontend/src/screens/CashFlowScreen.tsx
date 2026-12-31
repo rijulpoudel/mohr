@@ -160,25 +160,21 @@ function buildCompositionSegments(
   return [...head.map(toSegment), other]
 }
 
-// Rounds the exact bigint share to a whole percent while keeping the edges
-// honest: a strictly positive share never reads 0%, and a share among siblings
-// never claims the whole 100%.
-function compositionPercentLabel(
-  cents: bigint,
-  totalCents: bigint,
-  hasSiblings: boolean,
-): string {
+// Check the exact fraction before rounding so only a true zero or full
+// share is labeled 0% or 100%, even alongside a zero-value category.
+function compositionPercentLabel(cents: bigint, totalCents: bigint): string {
   if (cents <= 0n || totalCents <= 0n) return '0%'
-  const percent = (cents * 100n + totalCents / 2n) / totalCents
-  if (percent <= 0n) return '<1%'
-  if (hasSiblings && percent >= 100n) return '>99%'
-  return `${percent}%`
+  if (cents >= totalCents) return '100%'
+  const scaled = cents * 100n
+  if (scaled < totalCents) return '<1%'
+  if (scaled > totalCents * 99n) return '>99%'
+  return `${(scaled + totalCents / 2n) / totalCents}%`
 }
 
-// Money and ratios stay in bigint cents; this float is only the bounded visual
-// width for the decorative strip.
+// Only the decorative bars use a floating-point width.
 function compositionWidthPercent(cents: bigint, totalCents: bigint): number {
-  if (totalCents <= 0n) return 0
+  if (cents <= 0n || totalCents <= 0n) return 0
+  if (cents >= totalCents) return 100
   return Number((cents * 1_000_000n) / totalCents) / 10_000
 }
 
@@ -229,7 +225,6 @@ function ExpenseComposition({
     )
   }
   const segments = buildCompositionSegments(items)
-  const hasSiblings = segments.length > 1
   return (
     <section
       className="cash-flow-card cash-flow-categories"
@@ -273,7 +268,6 @@ function ExpenseComposition({
                   )} · ${compositionPercentLabel(
                     segment.cents,
                     totalCents,
-                    hasSiblings,
                   )} of money out`}
                 </span>
               </li>
@@ -302,6 +296,7 @@ function CategoryBreakdown({
   sideTotal: string
   children?: ReactNode
 }) {
+  const totalCents = decimalToCents(sideTotal)
   return (
     <section
       className="cash-flow-card cash-flow-categories"
@@ -314,9 +309,7 @@ function CategoryBreakdown({
       ) : (
         <ul className="cash-flow-category-list">
           {items.map((item) => {
-            const percent = percentLabel === undefined
-              ? null
-              : clampedPercent(item.amount, sideTotal)
+            const cents = decimalToCents(item.amount)
             return (
               <li className="cash-flow-category-row" key={item.category_id}>
                 <div className="cash-flow-category-main">
@@ -331,17 +324,17 @@ function CategoryBreakdown({
                   <span className="cash-flow-category-count">
                     {item.transaction_count} {transactionWord(item.transaction_count)}
                   </span>
-                  {percent !== null && (
+                  {percentLabel !== undefined && (
                     <span className="cash-flow-category-percent">
-                      {percent}% of {percentLabel}
+                      {compositionPercentLabel(cents, totalCents)} of {percentLabel}
                     </span>
                   )}
                 </div>
-                {percent !== null && (
+                {percentLabel !== undefined && (
                   <div className="cash-flow-category-bar" aria-hidden="true">
                     <span
                       className="cash-flow-category-fill"
-                      style={{ width: `${percent}%` }}
+                      style={{ width: `${compositionWidthPercent(cents, totalCents)}%` }}
                     />
                   </div>
                 )}

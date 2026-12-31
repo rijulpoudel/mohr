@@ -693,11 +693,11 @@ describe('budget month filter', () => {
       'aria-describedby',
       'budget-filter-month-help',
     )
-    expect(
-      screen.getByText('Clear the month to show budgets for all months.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Showing all months.')).toBeInTheDocument()
 
     fireEvent.change(filter, { target: { value: '2026-09' } })
+    expect(filter).toHaveAccessibleDescription('Clear the month to show budgets for all months.')
+    expect(screen.queryByText('Showing all months.')).not.toBeInTheDocument()
 
     const september = screen.getAllByRole('listitem')
     expect(september).toHaveLength(1)
@@ -719,6 +719,7 @@ describe('budget month filter', () => {
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
 
     fireEvent.change(filter, { target: { value: '' } })
+    expect(filter).toHaveAccessibleDescription('Showing all months.')
     const restored = screen.getAllByRole('listitem')
     expect(restored).toHaveLength(3)
     expect(within(restored[0]).getByText('October 2026')).toBeInTheDocument()
@@ -1736,9 +1737,7 @@ describe('budget inline editing controls', () => {
       budgetActionButton('edit', 10),
     ).toHaveFocus()
     expect(screen.getByLabelText('Budget month')).toBeEnabled()
-    expect(
-      screen.getByText('Clear the month to show budgets for all months.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Showing all months.')).toBeInTheDocument()
     expect(calls(mock, '/api/budgets/10/', 'PATCH')).toHaveLength(0)
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
   })

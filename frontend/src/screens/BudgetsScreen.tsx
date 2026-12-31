@@ -1161,7 +1161,9 @@ export function BudgetsScreen() {
         <p id="budget-filter-month-help" className="budget-filter-help">
           {rowLocked
             ? 'Filtering is paused while a budget change is in progress.'
-            : 'Clear the month to show budgets for all months.'}
+            : selectedMonth === ''
+              ? 'Showing all months.'
+              : 'Clear the month to show budgets for all months.'}
         </p>
       </div>
       <div className="budgets-layout">
