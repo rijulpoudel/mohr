@@ -481,9 +481,12 @@ settled balance without ever being counted twice.
   row's category through `PATCH /api/transactions/<id>/`; `note_customized`
   flips true on user note edits. These flags are write-once per row from
   the API path (sync never clears them).
-- Sync and provider `modified` events update Plaid-owned fields only. They
-  must never overwrite `category` when `category_customized` is true, nor
-  `note` when `note_customized` is true.
+- Sync preserves customized categories, notes and refund classifications on
+  repeated imports and provider updates. If a provider corrects a refund
+  from an inflow to an outflow, the original income category becomes
+  invalid. Mohr clears the refund marker and keeps the user's chosen
+  expense category as the corrected transaction's customized category.
+  The user's note stays intact.
 - No sync path ever un-archives a category, and no sync path may ever
   insert a second `Uncategorized` row with the same name and type (v0.1's
   `UniqueConstraint(user, Lower(Trim(name)), category_type)` forbids it).
@@ -807,8 +810,8 @@ Store and log the minimum needed to reconcile:
   flag belongs to slice 4 only), Decimal normalization with
   quarantine-and-continue for unconvertible rows, and the section 7 sync
   loop against `/transactions/sync` with mocked Plaid responses.
-- Enforce the synced-row API rules: `PATCH` limited to category and note
-  for `source=plaid`, and `DELETE` on a `source=plaid` row rejected with
+- Limit `PATCH` for `source=plaid` to category, note and settled transfer
+  or refund classification. Reject `DELETE` on a `source=plaid` row with
   `400` (section 3).
 - Exclude not-yet-anchored linked accounts and their synced rows from
   balances, budgets, and dashboard aggregates while keeping the rows

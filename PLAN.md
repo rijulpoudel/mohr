@@ -332,6 +332,7 @@ owned-account transfer or credit-card payment moves account balances without
 inflating income, spending, budgets, or Cash Flow, while the v0.1/v0.2
 ledger, opening-balance anchor, and ownership rules stay unchanged. The
 separately reviewed Q03 slice implements user-confirmed transfers and card
-payments, their reporting exclusions, and balance invariance. Refund
-subtraction is contract for a later slice and is not implemented by Q03.
+payments, their reporting exclusions, and balance invariance. Issue #133
+adds user-confirmed refunds that reduce spending and budget use in their
+posting month without changing account balances.
 Safe-to-spend is part of neither the contract nor Q03.

@@ -1,9 +1,8 @@
 # Ledger classification: transfers, card payments, and refunds (contract)
 
-Status: roadmap Q02 proposed contract, documentation only. It changes no
-schema, API response, UI, or money calculation. The first implementation
-slice is Q03, a separate reviewed issue. Nothing here defines or implies a
-safe-to-spend amount.
+This contract began with Q02. Q03 added transfers and card payments.
+Issue #133 adds confirmed refunds. Sections 6 and 7 record the original Q03
+scope. Nothing here defines a safe-to-spend amount.
 
 - Scope: the meaning Mohr assigns to financial activity it already records,
   for both manual and Plaid-synced rows.
@@ -26,7 +25,7 @@ never infers a meaning from a provider display name.
 
 ## 1. Two orthogonal axes
 
-Mohr separates two questions the current model conflates.
+Mohr separates two questions.
 
 1. **Account direction** (ledger sign): does this row put money into or take
    money out of one owned account? This is the only input to an account
@@ -48,20 +47,20 @@ section 5 opening-balance anchor (section 5).
 | --- | --- |
 | Account `current_balance`, total balance | every countable ledger row, by account direction (`+inflow -outflow`); never affected by classification |
 | Dashboard `current_month_income`, Cash Flow `income` | rows classified earning |
-| Dashboard `current_month_expenses`, Cash Flow `expenses` | rows classified spending, minus refund rows once refund subtraction ships (section 3) |
+| Dashboard `current_month_expenses`, Cash Flow `expenses` | spending minus confirmed refunds in the reporting month |
 | Cash Flow `net` | `income - (spending - refunds)` |
-| Budget `spent` | rows classified spending in the same category and month, minus refunds (later slice) |
+| Budget `spent` | spending minus confirmed refunds in the same category and month |
 
-Until classification ships, and for every unclassified row, the default
-derives from account direction: an inflow is earning and an outflow is
-spending. That reproduces today's totals exactly. Refund subtraction is
-contract for a later slice, not Q03 (sections 3 and 8).
+An unclassified inflow counts as earnings. An unclassified outflow counts
+as spending. Existing rows have a null `refund_category` after migration.
+No provider text or amount can label an entry as a refund.
 
-`ledger_transactions_q()` (`backend/transactions/selectors.py:7`) currently
-gates both the balance path and every reporting path. Q03 must split the
-reporting filter from the balance filter: classification enters the
-reporting lenses only, never `account_ledger_annotations` or
-`Account.current_balance` (section 5).
+`ledger_transactions_q()` in `backend/transactions/selectors.py` selects
+settled rows for balances and reports. `reporting_transactions(user)`
+also excludes transfers and counts each confirmed refund once as a
+negative expense. A full refund leaves the expense category at zero and
+both rows in its transaction count. Account balances and the opening
+balance anchor always use the stored direction.
 
 ## 3. Classification rules
 
@@ -75,15 +74,19 @@ reporting lenses only, never `account_ledger_annotations` or
   purchase.
 - **Credit-card purchase.** Card outflow, classification `spending`; it is
   real expense and budget spend and makes the card liability more negative.
-- **Refund.** Contract for a later slice, not Q03 (section 8). A
-  user-confirmed posted inflow refund reduces spending in its expense
-  category and never adds earned income. An unconfirmed inflow defaults to
-  income from its direction and is NOT recognized as a refund on Mohr's
-  behalf. The refund posts in its own calendar month; Mohr never rewrites
-  the original purchase month, so negative monthly spend and negative budget
-  spend may result. That is a provisional product choice that needs Q01
-  validation. Manual refund representation stays open for the later slice;
-  Q03 implements neither refund subtraction nor refund UI.
+- **Refund.** The user selects an active expense category they own on a
+  posted manual or bank inflow. The transaction keeps its positive amount,
+  income direction and original income category. The refund reduces spending
+  in its own posting month. It contributes no earnings. A later refund can
+  take monthly spending and budget spend below zero without rewriting the
+  original purchase month. Archiving its category preserves the history.
+- **Refund changes.** Set `refund_category` to the target category ID when
+  creating a manual inflow or via `PATCH` on a posted inflow. Change that ID
+  to move the offset or send `null` to restore ordinary income. A refund
+  cannot also be a transfer. A bank sync preserves a valid confirmation
+  across replays and amount changes. If the bank corrects the inflow to an
+  outflow, Mohr clears the refund marker and uses the chosen expense
+  category for that outflow.
 - **Single leg / unverified counterpart.** An unclassified row defaults from
   account direction (inflow earning, outflow spending), so it moves its account
   balance and keeps today's totals. A missing counterpart alone NEVER
@@ -278,8 +281,8 @@ Discriminating tests (each must fail if classification is ignored):
 10. Regression: existing manual income/expense, Dashboard, Cash Flow, and
     budget numbers are unchanged.
 
-Refund-specific tests, and any automatic pairing, belong to the later refund
-slice, not Q03.
+Issue #133 covers partial, full and later refunds, negative totals, undo,
+ownership and repeated bank syncs. Automatic pairing remains out of scope.
 
 ## 7. Existing parser and UI ramifications
 
@@ -304,14 +307,8 @@ slice, not Q03.
   in Q03.
 - Classification is not Plaid's money-movement Transfer product; no transfer
   is initiated with a bank.
-- Q03 does not implement refund subtraction or refund UI. The refund
-  semantics in section 3 are contract for a later slice and depend on Q01
-  validating the provisional choice to post a confirmed refund in its own
-  calendar month rather than rewriting the original purchase month.
+- Refunds do not require a link to the original purchase. Mohr cannot
+  infer which purchase a refund belongs to or cap it against that purchase.
 - Q03 defers automatic pairing. A user-confirmed transfer or card payment is
   the only thing that excludes a row from earning and spending.
-- Unresolved, for the later refund slice or a follow-up: how a manual refund
-  is represented under the positive-amount constraint; the exact transfer
-  confirmation control in the UI; the minimal storage shape (row flag versus
-  explicit link); and whether provider transfer/category data will ever be
-  consumed (currently off).
+- Automatic classification from provider transfer or category data remains off.
