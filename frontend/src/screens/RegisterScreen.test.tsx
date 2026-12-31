@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import {
@@ -6,6 +6,7 @@ import {
   installFetchMock,
   jsonResponse,
   renderApp,
+  setCsrfCookie,
   type FetchHandler,
 } from '../test/testUtils'
 
@@ -16,7 +17,105 @@ async function openRegister(handler: FetchHandler) {
   return { user: userEvent.setup(), mock }
 }
 
+function mockRegistration(google: 'enabled' | 'disabled' | 'unavailable') {
+  return installFetchMock((url) => {
+    if (url === '/api/auth/me/') return jsonResponse({}, 401)
+    if (url === '/api/auth/google/config/') {
+      if (google === 'unavailable') return jsonResponse({}, 503)
+      return jsonResponse({ enabled: google === 'enabled', linked: false })
+    }
+    if (url === '/api/auth/csrf/') {
+      setCsrfCookie()
+      return jsonResponse({ detail: 'CSRF cookie set.' })
+    }
+    if (url === '/api/auth/google/start/') return jsonResponse({}, 503)
+    if (url === '/api/auth/register/') {
+      return jsonResponse({ id: 11, email: 'new@example.com' }, 201)
+    }
+    if (url === '/api/auth/login/') {
+      return jsonResponse({ id: 11, email: 'new@example.com' })
+    }
+    if (url === '/api/accounts/') return jsonResponse([])
+    return jsonResponse({}, 404)
+  })
+}
+
+async function submitPassword(
+  user: ReturnType<typeof userEvent.setup>,
+  action: 'Create account' | 'Sign in',
+) {
+  await user.type(screen.getByLabelText('Email'), 'new@example.com')
+  await user.type(screen.getByLabelText('Password'), 'correct-horse')
+  await user.click(screen.getByRole('button', { name: action }))
+}
+
 describe('registration', () => {
+  it.each([
+    ['/register', '/'],
+    ['/accounts?filter=active#list', '/accounts'],
+    ['/accounts/', '/'],
+  ])('starts Google from registration with a safe return path for %s', async (path, next) => {
+    const user = userEvent.setup()
+    const mock = mockRegistration('enabled')
+    renderApp(path)
+    if (path !== '/register') {
+      await user.click(await screen.findByRole('link', { name: 'Create an account' }))
+    }
+
+    expect(await screen.findByRole('button', { name: 'Create account' })).toBeEnabled()
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    const requests = calls(mock, '/api/auth/google/start/', 'POST')
+    expect(requests).toHaveLength(1)
+    expect(requests[0][1]?.body).toBe(JSON.stringify({ intent: 'sign-in', next }))
+    expect(calls(mock, '/api/auth/register/', 'POST')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled()
+    expect(window.location.pathname).toBe('/register')
+  })
+
+  it.each(['disabled', 'unavailable'] as const)(
+    'hides Google and keeps password signup working when Google is %s',
+    async (google) => {
+      const user = userEvent.setup()
+      const mock = mockRegistration(google)
+      renderApp('/register')
+      await screen.findByLabelText('Email')
+      expect(calls(mock, '/api/auth/google/config/').length).toBeGreaterThan(0)
+      expect(
+        screen.queryByRole('button', { name: 'Continue with Google' }),
+      ).not.toBeInTheDocument()
+
+      await submitPassword(user, 'Create account')
+      expect(
+        await screen.findByText('Account created. Sign in to continue.'),
+      ).toBeInTheDocument()
+      expect(calls(mock, '/api/auth/google/start/', 'POST')).toHaveLength(0)
+    },
+  )
+
+  it.each(['Sign in', 'Create account'] as const)(
+    'returns to the original page after choosing %s on registration',
+    async (action) => {
+      const user = userEvent.setup()
+      mockRegistration('disabled')
+      renderApp('/accounts')
+      await user.click(await screen.findByRole('link', { name: 'Create an account' }))
+
+      if (action === 'Sign in') {
+        await user.click(screen.getByRole('link', { name: 'Sign in' }))
+      } else {
+        await submitPassword(user, action)
+        await screen.findByText('Account created. Sign in to continue.')
+      }
+
+      await submitPassword(user, 'Sign in')
+      await waitFor(() => {
+        expect(window.location.pathname).toBe('/accounts')
+        expect(screen.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+      })
+    },
+  )
+
   it('can reveal and hide the password without submitting or clearing it', async () => {
     const { user, mock } = await openRegister(() => jsonResponse({}, 401))
     const input = screen.getByLabelText('Password')

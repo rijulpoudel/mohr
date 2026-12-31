@@ -19,6 +19,7 @@ export function LoginScreen() {
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const state = (location.state ?? {}) as LoginScreenState
+  const next = privateDestination(state)
   const googleParam = searchParams.get('google')
   const googleNotice =
     googleParam === 'link-required'
@@ -40,7 +41,7 @@ export function LoginScreen() {
     setPending(true)
     try {
       await login(email, password)
-      navigate(privateDestination(state), { replace: true })
+      navigate(next, { replace: true })
     } catch (caught) {
       if (caught instanceof ApiError) {
         setErrorMessage(userMessage(caught))
@@ -134,9 +135,12 @@ export function LoginScreen() {
           {pending ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-      <GoogleSignInButton intent="sign-in" next={privateDestination(state)} />
+      <GoogleSignInButton intent="sign-in" next={next} />
       <p className="screen-alt">
-        New to Mohr? <Link to="/register">Create an account</Link>
+        New to Mohr?{' '}
+        <Link to="/register" state={{ from: { pathname: next } }}>
+          Create an account
+        </Link>
       </p>
     </AuthFrame>
   )

@@ -1,14 +1,18 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { AuthFrame, PasswordInput } from '../components/AuthFrame'
 import { useAuth } from '../auth/AuthContext'
+import { GoogleSignInButton } from '../components/GoogleSignInButton'
+import { privateDestination } from '../routes/guards'
 
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
 
 export function RegisterScreen() {
   const { register } = useAuth()
   const navigate = useNavigate()
+  const { state } = useLocation()
+  const from = { pathname: privateDestination(state) }
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
@@ -23,7 +27,9 @@ export function RegisterScreen() {
     setPending(true)
     try {
       await register(email, password)
-      navigate('/login', { state: { notice: 'Account created. Sign in to continue.' } })
+      navigate('/login', {
+        state: { from, notice: 'Account created. Sign in to continue.' },
+      })
     } catch (caught) {
       if (caught instanceof ApiError) {
         setErrorMessage(userMessage(caught))
@@ -109,8 +115,10 @@ export function RegisterScreen() {
           {pending ? 'Creating account…' : 'Create account'}
         </button>
       </form>
+      <GoogleSignInButton intent="sign-in" next={from.pathname} />
       <p className="screen-alt">
-        Already have an account? <Link to="/login">Sign in</Link>
+        Already have an account?{' '}
+        <Link to="/login" state={{ from }}>Sign in</Link>
       </p>
     </AuthFrame>
   )
