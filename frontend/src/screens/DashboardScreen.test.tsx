@@ -158,7 +158,7 @@ describe('dashboard summary', () => {
     expect(
       await screen.findByText('$123,456,789,012,345,678.90'),
     ).toBeInTheDocument()
-    expect(screen.getAllByText('-$987,654,321.01')).toHaveLength(2)
+    expect(screen.getByText('-$987,654,321.01')).toBeInTheDocument()
   })
 
   it('shows an accessible loading status while the summary is pending', async () => {
@@ -184,7 +184,7 @@ describe('dashboard summary', () => {
     renderApp('/')
 
     expect(await screen.findByText('Recent transactions')).toBeInTheDocument()
-    expect(screen.getByText(/No transactions yet/)).toBeInTheDocument()
+    expect(screen.getByText('No posted transactions yet.')).toBeInTheDocument()
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
   })
 
@@ -363,327 +363,146 @@ describe('recent transaction semantics', () => {
   })
 })
 
-describe('dashboard ready state', () => {
-  it('keeps the Overview heading and adds a truthful subtitle with a secondary sign-out', async () => {
-    installFetchMock(authenticatedHandler(() => jsonResponse(summaryFixture())))
+describe('dashboard statement', () => {
+  function showSummary(overrides: Record<string, unknown> = {}) {
+    installFetchMock(
+      authenticatedHandler(() => jsonResponse(summaryFixture(overrides))),
+    )
     renderApp('/')
+  }
 
-    expect(
-      await screen.findByRole('heading', { level: 2, name: 'Overview' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Your money this month, without the noise.'),
-    ).toBeInTheDocument()
-    const signOut = screen.getByRole('button', { name: 'Sign out' })
-    expect(signOut).toHaveClass('btn-secondary')
+  it('links a statement to its source screens and the transaction form', async () => {
+    showSummary()
+    const report = await screen.findByRole('region', { name: 'Overview' })
+    expect(screen.getByRole('heading', { level: 2, name: 'Dashboard' })).toBeVisible()
+    expect(within(report).getByText('This month')).toBeVisible()
+    expect(within(report).getByText('Total balance')).toBeVisible()
+    expect(within(report).getByText('$1,234.56')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toHaveClass('btn-secondary')
+    for (const [name, path] of [
+      ['View accounts', '/accounts'],
+      ['View cash flow', '/cash-flow'],
+      ['Manage budgets', '/budgets'],
+      ['Manage transactions', '/transactions'],
+      ['Add transaction', '/transactions#transaction-create-heading'],
+    ]) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', path)
+    }
   })
 
-  it('renders a labeled Financial summary with four exact money values', async () => {
-    installFetchMock(authenticatedHandler(() => jsonResponse(summaryFixture())))
-    renderApp('/')
-
-    expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-
-    const summary = screen.getByLabelText('Financial summary')
-    expect(summary.tagName).toBe('DL')
-    expect(within(summary).getByText('Total balance')).toBeInTheDocument()
-    expect(within(summary).getByText('$1,234.56')).toBeInTheDocument()
-    expect(within(summary).getByText('Income this month')).toBeInTheDocument()
-    expect(within(summary).getByText('$2,000.00')).toBeInTheDocument()
-    expect(within(summary).getByText('Spending this month')).toBeInTheDocument()
-    expect(within(summary).getByText('$765.44')).toBeInTheDocument()
-    expect(within(summary).getByText('Budget remaining')).toBeInTheDocument()
-    expect(within(summary).getByText('-$100.10')).toBeInTheDocument()
-
-    expect(summaryValue('Total balance')).toContain('$1,234.56')
+  it('presents exact net cash flow apart from the balance and category budget', async () => {
+    showSummary({ total_balance: '550.00', remaining_budget: '200.00' })
+    const report = await screen.findByRole('region', { name: 'Overview' })
+    expect(within(report).getByText('$550.00')).toBeVisible()
     expect(summaryValue('Income this month')).toContain('$2,000.00')
     expect(summaryValue('Spending this month')).toContain('$765.44')
-    expect(summaryValue('Budget remaining')).toContain('-$100.10')
+    expect(summaryValue('Net cash flow')).toContain('+$1,234.56')
+    expect(within(report).queryByText('$200.00')).toBeNull()
+    expect(summaryValue('Remaining budget')).toContain('$200.00')
   })
 
-  it('renders an Income vs spending this month chart as two vertical columns on a shared zero baseline', async () => {
-    installFetchMock(authenticatedHandler(() => jsonResponse(summaryFixture())))
-    renderApp('/')
-
-    const compare = await screen.findByRole('region', {
+  it.each([
+    ['2000.00', '765.44', '100%', '38%', '+$1,234.56'],
+    ['0.00', '500.00', '0%', '100%', '-$500.00'],
+    ['0.00', '0.00', '0%', '0%', '$0.00'],
+    ['0.01', '100000.00', '0%', '100%', '-$99,999.99'],
+    ['123456789012345678.90', '99999999999999.99', '100%', '0%', '+$123,356,789,012,345,678.91'],
+  ])('scales %s income and %s spending to a shared baseline', async (
+    income, spending, incomeWidth, spendingWidth, net,
+  ) => {
+    showSummary({ current_month_income: income, current_month_expenses: spending })
+    const chart = await screen.findByRole('region', {
       name: 'Income vs spending this month',
     })
-    within(compare).getByText('Money in')
-    within(compare).getByText('Money out')
-    within(compare).getByText('$2,000.00')
-    within(compare).getByText('$765.44')
-
-    const columns = compare.querySelectorAll('.dashboard-compare-column')
-    expect(columns).toHaveLength(2)
-    expect(columns[0]).toHaveClass('dashboard-compare-column-income')
-    expect(columns[1]).toHaveClass('dashboard-compare-column-expense')
-
-    const tracks = compare.querySelectorAll('.dashboard-compare-column-track')
-    expect(tracks).toHaveLength(2)
-
-    const fills = compare.querySelectorAll('.dashboard-compare-column-fill')
-    expect(fills).toHaveLength(2)
-    expect((fills[0] as HTMLElement).style.height).toBe('100%')
-    expect((fills[1] as HTMLElement).style.height).toBe('38%')
-    expect((fills[0] as HTMLElement).style.width).toBe('')
-    expect(fills[0].closest('[aria-hidden="true"]')).not.toBeNull()
-    expect(fills[1].closest('[aria-hidden="true"]')).not.toBeNull()
+    const bars = chart.querySelectorAll<HTMLElement>('[data-amount]')
+    expect(bars).toHaveLength(2)
+    expect(bars[0].style.width).toBe(incomeWidth)
+    expect(bars[1].style.width).toBe(spendingWidth)
+    for (const [bar, value] of [[bars[0], income], [bars[1], spending]] as const) {
+      expect(bar.closest('[aria-hidden="true"]')).not.toBeNull()
+      expect(bar.dataset.amount).toBe(value === '0.00' ? 'zero' : 'positive')
+    }
+    expect(summaryValue('Net cash flow')).toContain(net)
+    if (income === '0.01') {
+      expect(within(chart).getByText('$0.01')).toBeVisible()
+      expect(within(chart).getByText('$100,000.00')).toBeVisible()
+    }
   })
 
-  it('scales the comparison columns to the larger amount when one side is zero', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(
-          summaryFixture({
-            current_month_income: '0.00',
-            current_month_expenses: '500.00',
-          }),
-        ),
-      ),
-    )
-    renderApp('/')
-
-    const compare = await screen.findByRole('region', {
+  it('does not draw refunds above purchases as outgoing cash', async () => {
+    showSummary({ current_month_income: '30.00', current_month_expenses: '-12.35' })
+    const chart = await screen.findByRole('region', {
       name: 'Income vs spending this month',
     })
-    const fills = compare.querySelectorAll('.dashboard-compare-column-fill')
-    expect((fills[0] as HTMLElement).style.height).toBe('0%')
-    expect((fills[1] as HTMLElement).style.height).toBe('100%')
+    expect(within(chart).getByText('Refunds exceeded purchases.')).toBeVisible()
+    expect(within(chart).getByText('-$12.35')).toBeVisible()
+    expect(summaryValue('Net cash flow')).toContain('+$42.35')
+    expect(chart.querySelector('[data-amount]')).toBeNull()
   })
 
-  it('keeps a tiny positive amount visible with a minimum column height while the exact value stays authoritative', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(
-          summaryFixture({
-            current_month_income: '0.01',
-            current_month_expenses: '100000.00',
-          }),
-        ),
-      ),
-    )
-    renderApp('/')
-
-    const compare = await screen.findByRole('region', {
-      name: 'Income vs spending this month',
+  it('uses a bank description only when the user left the note empty', async () => {
+    showSummary({
+      recent_transactions: [
+        transactionFixture({ id: 11, source: 'plaid', provider_name: 'Union Market' }),
+        transactionFixture({
+          id: 12, source: 'plaid', note: 'Bus pass', provider_name: 'TRANSIT 01',
+        }),
+      ],
     })
-    within(compare).getByText('$0.01')
-    within(compare).getByText('$100,000.00')
-
-    const fills = compare.querySelectorAll('.dashboard-compare-column-fill')
-    expect((fills[0] as HTMLElement).style.height).toBe('0%')
-    expect(fills[0]).toHaveClass('dashboard-compare-column-fill-positive')
+    const rows = await screen.findAllByRole('listitem')
+    expect(within(rows[0]).getByText('Union Market')).toBeVisible()
+    expect(within(rows[1]).getByText('Bus pass')).toBeVisible()
+    expect(within(rows[1]).queryByText('TRANSIT 01')).toBeNull()
   })
 
-  it('renders both comparison columns at zero height when income and spending are both zero', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(
-          summaryFixture({
-            current_month_income: '0.00',
-            current_month_expenses: '0.00',
-          }),
-        ),
-      ),
-    )
-    renderApp('/')
-
-    const compare = await screen.findByRole('region', {
-      name: 'Income vs spending this month',
-    })
-    expect(within(compare).getAllByText('$0.00')).toHaveLength(2)
-
-    const fills = compare.querySelectorAll('.dashboard-compare-column-fill')
-    expect((fills[0] as HTMLElement).style.height).toBe('0%')
-    expect((fills[1] as HTMLElement).style.height).toBe('0%')
-    expect(fills[0]).not.toHaveClass('dashboard-compare-column-fill-positive')
-    expect(fills[1]).not.toHaveClass('dashboard-compare-column-fill-positive')
-  })
-
-  it('renders a very large exact income and expense pair without losing precision', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(
-          summaryFixture({
-            current_month_income: '123456789012345678.90',
-            current_month_expenses: '99999999999999.99',
-          }),
-        ),
-      ),
-    )
-    renderApp('/')
-
-    const compare = await screen.findByRole('region', {
-      name: 'Income vs spending this month',
-    })
-    within(compare).getByText('$123,456,789,012,345,678.90')
-    within(compare).getByText('$99,999,999,999,999.99')
-    const fills = compare.querySelectorAll('.dashboard-compare-column-fill')
-    expect((fills[0] as HTMLElement).style.height).toBe('100%')
-    expect((fills[1] as HTMLElement).style.height).toBe('0%')
-  })
-
-  it('renders the monthly budget card with an accessible progressbar for a positive budget', async () => {
-    installFetchMock(authenticatedHandler(() => jsonResponse(summaryFixture())))
-    renderApp('/')
-
+  it.each([
+    ['-100.10', '-$100.10', '0', 'Over budget'],
+    ['0.00', '$0.00', '0', '0%'],
+    ['1395.55', '$1,395.55', '93', '93%'],
+    ['1500.00', '$1,500.00', '100', '100%'],
+    ['2000.00', '$2,000.00', '100', '>100%'],
+    ['0.01', '$0.01', '0', '<1%'],
+    ['1499.99', '$1,499.99', '100', '>99%'],
+  ])('keeps the exact %s budget remainder next to the bounded arc', async (
+    remaining, amount, percent, label,
+  ) => {
+    showSummary({ remaining_budget: remaining })
     const budget = await screen.findByRole('region', { name: 'Monthly budget' })
-    within(budget).getByText('$1,500.00')
-    within(budget).getByText('-$100.10')
-
-    const bar = within(budget).getByRole('progressbar')
-    expect(bar).toHaveAccessibleName('Remaining budget')
-    expect(bar).toHaveAttribute('aria-valuemin', '0')
-    expect(bar).toHaveAttribute('aria-valuemax', '100')
-    expect(bar).toHaveAttribute('aria-valuenow', '0')
-    expect(bar).toHaveAttribute(
+    expect(summaryValue('Budgeted this month')).toContain('$1,500.00')
+    expect(summaryValue('Remaining budget')).toContain(amount)
+    expect(within(budget).getByText(label)).toBeVisible()
+    const gauge = within(budget).getByRole('progressbar', { name: 'Remaining budget' })
+    expect(gauge).toHaveAttribute('aria-valuemin', '0')
+    expect(gauge).toHaveAttribute('aria-valuemax', '100')
+    expect(gauge).toHaveAttribute('aria-valuenow', percent)
+    expect(gauge).toHaveAttribute(
       'aria-valuetext',
-      'Remaining -$100.10 of $1,500.00 budgeted',
+      'Remaining ' + amount + ' of $1,500.00 budgeted',
     )
-    const fill = bar.querySelector('.dashboard-budget-progress-fill') as HTMLElement
-    expect(fill.style.width).toBe('0%')
-  })
-
-  it('renders a proportional progressbar for remaining budget below budgeted', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(
-          summaryFixture({
-            total_budgeted: '1500.00',
-            remaining_budget: '1395.55',
-          }),
-        ),
-      ),
-    )
-    renderApp('/')
-
-    const bar = await screen.findByRole('progressbar')
-    expect(bar).toHaveAttribute('aria-valuenow', '93')
-    expect(bar).toHaveAttribute(
-      'aria-valuetext',
-      'Remaining $1,395.55 of $1,500.00 budgeted',
-    )
-    expect((bar.querySelector('.dashboard-budget-progress-fill') as HTMLElement).style.width).toBe(
-      '93%',
+    expect(gauge.querySelector('[stroke-dasharray]')).toHaveAttribute(
+      'stroke-dasharray',
+      percent + ' 100',
     )
   })
 
-  it('clamps the progressbar to 100 when remaining exceeds the budget', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(
-          summaryFixture({
-            total_budgeted: '1500.00',
-            remaining_budget: '2000.00',
-          }),
-        ),
-      ),
-    )
-    renderApp('/')
-
-    const fullBar = await screen.findByRole('progressbar')
-    expect(fullBar).toHaveAttribute('aria-valuenow', '100')
-    expect(fullBar).toHaveAttribute(
-      'aria-valuetext',
-      'Remaining $2,000.00 of $1,500.00 budgeted',
-    )
-    expect(
-      (fullBar.querySelector('.dashboard-budget-progress-fill') as HTMLElement).style.width,
-    ).toBe('100%')
-  })
-
-  it('shows the no-budget message without a progressbar when nothing is budgeted', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(
-          summaryFixture({
-            total_budgeted: '0.00',
-            remaining_budget: '0.00',
-          }),
-        ),
-      ),
-    )
-    renderApp('/')
-
+  it('guides the first entry without inventing a budget or spendable cash', async () => {
+    showSummary({
+      total_balance: '0.00',
+      current_month_income: '0.00',
+      current_month_expenses: '0.00',
+      total_budgeted: '0.00',
+      remaining_budget: '0.00',
+    })
     const budget = await screen.findByRole('region', { name: 'Monthly budget' })
-    expect(within(budget).getAllByText('$0.00')).toHaveLength(2)
-    expect(
-      within(budget).getByText('No budget set for this month.'),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-  })
-
-  it('links to the transactions screen for managing transactions', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(summaryFixture({ recent_transactions: [] })),
-      ),
-    )
-    renderApp('/')
-
-    const link = await screen.findByRole('link', {
-      name: 'Manage transactions',
-    })
-    expect(link).toHaveAttribute('href', '/transactions')
-    expect(screen.getByText(/No transactions yet/)).toBeInTheDocument()
-  })
-
-  it('wraps the loading state in a status card without changing its accessible text', async () => {
-    const pending = deferred<Response>()
-    installFetchMock(authenticatedHandler(() => pending.promise))
-    renderApp('/')
-
-    const loadingText = await screen.findByText('Loading your dashboard…')
-    expect(loadingText.closest('[role="status"]')).not.toBeNull()
-
-    await act(async () => {
-      pending.resolve(jsonResponse(summaryFixture()))
-    })
-    expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.queryByText('Loading your dashboard…')).not.toBeInTheDocument()
-  })
-})
-
-describe('metric card semantic classes', () => {
-  it('applies scoped emphasis classes to each metric card', async () => {
-    installFetchMock(authenticatedHandler(() => jsonResponse(summaryFixture())))
-    renderApp('/')
-
-    await screen.findByText('$1,234.56')
-
-    const total = screen.getByText('Total balance').closest('div')
-    expect(total).toHaveClass('dashboard-metric-card-total')
-    expect(total).toHaveClass('dashboard-metric-card')
-
-    const income = screen.getByText('Income this month').closest('div')
-    expect(income).toHaveClass('dashboard-metric-card')
-    expect(income?.querySelector('dd')).toHaveClass('dashboard-metric-value-income')
-
-    const spending = screen.getByText('Spending this month').closest('div')
-    expect(spending).toHaveClass('dashboard-metric-card')
-    expect(spending?.querySelector('dd')).toHaveClass('dashboard-metric-value-expense')
-
-    const remaining = screen.getByText('Budget remaining').closest('div')
-    expect(remaining).toHaveClass('dashboard-metric-card')
-    expect(remaining?.querySelector('dd')).toHaveClass('dashboard-metric-value-remaining')
-  })
-
-  it('leaves budget remaining unstyled when its decimal string is nonnegative', async () => {
-    installFetchMock(
-      authenticatedHandler(() =>
-        jsonResponse(summaryFixture({ remaining_budget: '412.30' })),
-      ),
-    )
-    renderApp('/')
-
-    const remaining = (await screen.findByText('Budget remaining')).closest(
-      'div',
-    )
-    expect(remaining?.querySelector('dd')).not.toHaveClass(
-      'dashboard-metric-value-remaining',
-    )
-    expect(remaining?.querySelector('dd')).toHaveTextContent('$412.30')
-    expect(screen.getByText('Budget remaining')).toBeInTheDocument()
+    expect(within(budget).getByText('No budget set for this month.')).toBeVisible()
+    expect(within(budget).queryByText('$0.00')).toBeNull()
+    expect(within(budget).queryByRole('progressbar')).toBeNull()
+    expect(within(budget).getByRole('link', { name: 'Set a budget' }))
+      .toHaveAttribute('href', '/budgets')
+    const activity = screen.getByRole('region', { name: 'Recent transactions' })
+    expect(within(activity).getByRole('link', { name: 'Record a transaction' }))
+      .toHaveAttribute('href', '/transactions#transaction-create-heading')
+    expect(screen.queryByText(/safe to spend/i)).not.toBeInTheDocument()
   })
 })
 
