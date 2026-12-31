@@ -4580,6 +4580,48 @@ describe('transaction editing', () => {
     expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
   })
 
+  it.each([
+    { action: 'editing a date', plan: false },
+    { action: 'posting a plan early', plan: true },
+  ])('keeps one subtotal per month after $action', async ({ plan }) => {
+    const rows = [
+      transactionFixture({ id: 1, category: 2, date: '2025-09-11', note: 'First' }),
+      transactionFixture({
+        id: 2, category: 2, date: '2025-09-10', note: 'Moved', is_planned: plan,
+        created_at: '2025-09-12T10:00:00.000002Z',
+      }),
+      transactionFixture({ id: 3, category: 2, date: '2025-09-09', note: 'Second' }),
+      transactionFixture({
+        id: 5, category: 2, date: '2025-08-15', note: 'Same time', amount: '5.00',
+        created_at: '2025-09-12T04:00:00.000002-06:00',
+      }),
+      transactionFixture({
+        id: 4, category: 2, date: '2025-08-15', note: 'Existing', amount: '7.50',
+        created_at: '2025-09-12T10:00:00.000001Z',
+      }),
+    ]
+    const mock = installFetchMock(editListHandler(rows))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user, 1)
+    fireEvent.change(screen.getByLabelText('Edit transaction date'), {
+      target: { value: '2025-08-15' },
+    })
+    if (plan) await user.click(screen.getByLabelText('Mark as posted'))
+    await user.click(screen.getByRole('button', { name: plan ? 'Save and post' : 'Save changes' }))
+    await screen.findByText(plan ? 'Transaction posted.' : 'Transaction updated.')
+
+    expect(screen.getAllByRole('heading', { name: 'September 2025' })).toHaveLength(1)
+    expect(screen.getAllByRole('heading', { name: 'August 2025' })).toHaveLength(1)
+    expect(screen.getAllByText('In $0.00 · Out $25.00')).toHaveLength(2)
+    const items = screen.getAllByRole('listitem')
+    expect(items.map((item) => item.querySelector('.transactions-title')?.textContent))
+      .toEqual(['First', 'Second', 'Same time', 'Moved', 'Existing'])
+    expect(within(items[3]).getByRole('button', { name: /^Edit transaction/ })).toHaveFocus()
+    expect(calls(mock, '/api/transactions/2/', 'PATCH')).toHaveLength(1)
+    expect(calls(mock, '/api/transactions/')).toHaveLength(1)
+  })
+
   it('replaces only the matching row at the same position without refetching list or metadata', async () => {
     const rows = serverOrderedTransactions()
     const mock = installFetchMock(
