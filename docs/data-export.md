@@ -77,6 +77,7 @@ exported until this document and the allowlist are deliberately updated.
 | `date` | ISO date | |
 | `note` | string | may be empty |
 | `source` | string | `manual` or `plaid` |
+| `is_planned` | boolean | an unconfirmed manual entry, excluded from posted totals |
 | `is_pending` | boolean | audit state, included |
 | `is_provider_removed` | boolean | audit state, included |
 | `is_superseded` | boolean | audit state, included |

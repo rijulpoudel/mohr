@@ -72,6 +72,7 @@ def _transaction_payload(
         "date": transaction.date.isoformat(),
         "note": transaction.note,
         "source": transaction.source,
+        "is_planned": transaction.is_planned,
         "is_pending": transaction.is_pending,
         "is_provider_removed": transaction.is_provider_removed,
         "is_superseded": transaction.is_superseded,

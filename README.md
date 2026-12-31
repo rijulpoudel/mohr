@@ -132,7 +132,7 @@ Every account response uses exactly this public shape:
 
 `opening_balance` is always a JSON string with exactly two decimal places, so money values never lose precision. It may be positive, zero, or negative; a negative opening balance means the account started in debt, such as a credit card balance owed. `account_type` is one of `checking`, `savings`, `cash`, or `credit_card`.
 
-`current_balance` is a read-only JSON string with exactly two decimal places, derived live as `opening_balance` plus owned income transactions minus owned expense transactions for that account. It is not stored. Historical transactions continue to count after their linked account or category is archived, and balance-affecting transaction changes appear in the next account response automatically.
+`current_balance` is a read-only JSON string with exactly two decimal places. Mohr adds posted inflows and subtracts posted outflows from the opening balance. Manual plans have no effect until confirmed. Historical posted transactions continue to count after their linked account or category is archived. Balance changes appear in the next account response.
 
 | Method | Endpoint | Purpose | Success |
 | --- | --- | --- | --- |
@@ -198,6 +198,7 @@ Every transaction response uses exactly this public shape:
   "note": "Groceries",
   "source": "manual",
   "provider_name": "",
+  "is_planned": false,
   "is_pending": false,
   "is_pending_initial_import": false,
   "is_transfer": false,
@@ -217,7 +218,7 @@ Every transaction response uses exactly this public shape:
 | `PATCH` | `/api/transactions/<id>/` | Partially update an owned transaction | `200` with the transaction |
 | `DELETE` | `/api/transactions/<id>/` | Permanently delete an owned transaction | `204` with no body |
 
-For manual entries, write `account`, `category`, `transaction_type`, `amount`, `date`, `note`, `is_transfer`, and `refund_category`. The server controls IDs, timestamps, ownership and provider state. `user` is never returned. Use `PATCH` for partial updates. There is no full `PUT` update.
+For manual entries, write `account`, `category`, `transaction_type`, `amount`, `date`, `note`, `is_planned`, `is_transfer`, and `refund_category`. The server controls IDs, timestamps, ownership and provider state. `user` is never returned. Use `PATCH` for partial updates. There is no full `PUT` update.
 
 `amount` is a strictly positive decimal with a maximum of 12 digits in total and 2 decimal places. `transaction_type` is exactly one of `income` or `expense`, and it must match the linked category's type. `date` is required when creating a transaction and uses strict `YYYY-MM-DD` format. `note` is optional, surrounding whitespace is trimmed, an omitted or whitespace-only note becomes an empty string, and `null` is rejected.
 
@@ -235,13 +236,21 @@ Every endpoint requires an authenticated session, and unauthenticated requests r
 
 ### Refunds
 
-To mark a posted inflow as a refund, send `PATCH /api/transactions/<id>/` with `{"refund_category": 42}`, using one of your active expense category IDs. You can also set this field when creating a manual inflow. Send `{"refund_category": null}` to undo. Transfers and refunds cannot overlap. Pending, removed, superseded and incomplete imports cannot be classified.
+To mark a posted inflow as a refund, send `PATCH /api/transactions/<id>/` with `{"refund_category": 42}`, using one of your active expense category IDs. You can also set this field when creating a posted manual inflow. Send `{"refund_category": null}` to undo. A refund cannot also be a transfer or a plan. Clear the refund before moving it to a future date or clear it in the same request. Pending, removed, superseded and incomplete imports cannot be classified.
 
 The amount stays positive. The original income `category` and `transaction_type` stay available for undo. The `category` filter uses the refund's expense category and the `transaction_type` filter uses its account direction. A refund reduces spending in the month it posts and never adds earned income. An $80 purchase and a $25 refund in the same month show $55 spent. A $25 refund in a later month with no purchases shows −$25 spent that month.
 
 ### CSV export
 
 The Transactions screen can export the results it is currently showing as a UTF-8 CSV file named `mohr-transactions.csv`. The export uses the in-memory results already loaded for that view, so it reflects exactly the rows and filters on screen; there is no server-side export, streaming, or pagination. Columns are `Date`, `Type`, `Amount (USD)`, `Account`, `Category`, `Note`, `Bank description`, `Source`, `Pending`, `Transaction import pending`, `Account import pending`, and `Transfer`; amounts are positive USD values and the `Type` column gives the direction. This file is a convenience view, not a lossless backup: `Pending`, `Transaction import pending`, `Transfer`, and `Account import pending` rows should not simply be summed into spending, and the JSON data download remains the exact source of originals. Text that could be read as a spreadsheet formula is prefixed with a leading tab, which is a mitigation for spreadsheet import and not a universal guarantee.
+
+### Planned manual transactions
+
+- A future date on a new or edited manual entry automatically marks it as planned. The server checks the date in the request's `X-Mohr-Time-Zone` IANA time zone, defaulting to UTC. Send `{"is_planned": true}` to mark an earlier entry as planned.
+- Plans remain visible in Transactions and the owner download. They stay out of balances, recent activity, income, spending, monthly budgets and Cash Flow. A due date passing or an edit to the plan never posts it automatically.
+- To confirm a payment, send `PATCH /api/transactions/<id>/` with `{"is_planned": false}`. If it posted early, include its actual `date` in the same request. A future posting date returns `400` under `date`. Retrying confirmation of the same entry leaves totals unchanged. Use `DELETE` to cancel a plan.
+- Bank transactions keep their separate pending status and reject changes to `is_planned`. If a linked bank imports the same payment, cancel the manual plan to avoid counting it twice.
+- At upgrade, migration `0004_transaction_is_planned` marks existing manual entries later than the UTC migration day as plans. Older records lack a recorded reporting zone. The migration preserves transaction IDs, dates, amounts, timestamps and provider rows. Review any entries around local midnight.
 
 ## Monthly Budgets API
 
@@ -315,7 +324,7 @@ The response uses exactly this shape:
 
 `total_budgeted` sums the user's budgets for the current month, including budgets whose categories were later archived. `remaining_budget` sums their live remaining amounts using the budgets API formula. Confirmed refunds reduce spending in the month they post. Overspending can make `remaining_budget` negative.
 
-`recent_transactions` contains at most the five newest owned transactions in the exact transaction shape and order described above, including transactions outside the current month and those linked to archived accounts or categories. The owner is never exposed.
+`recent_transactions` contains at most the five newest posted transactions in the user's ledger, including transactions outside the current month and those linked to archived accounts or categories. It excludes unconfirmed plans. The owner is never exposed.
 
 All five money fields are JSON strings with exactly two decimal places, so money values never lose precision. They are calculated with the same 30-digit derived capacity used by account balances and budget spent/remaining totals, safely exceeding a single stored 12-digit amount. A user with no financial data receives `"0.00"` for every money field and `[]` for `recent_transactions`.
 

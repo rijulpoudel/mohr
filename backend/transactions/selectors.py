@@ -12,7 +12,7 @@ def ledger_transactions_q():
     This is the shared lifecycle gate and the base of
     ``reporting_transactions_q``, but it deliberately says nothing about
     transfer classification: a confirmed transfer leg still moves a balance.
-    Manual rows on ordinary manual accounts pass unchanged. Excludes
+    Manual plans stay excluded until explicitly posted. Also excludes
     provider-removed, superseded, and pending rows, plus every row whose
     account is linked by ``PlaidAccountLink`` with ``anchor_applied_at``
     still null (the not-yet-anchored gate from docs/plaid.md section 5).
@@ -24,6 +24,7 @@ def ledger_transactions_q():
     """
     return (
         Q(is_provider_removed=False)
+        & Q(is_planned=False)
         & Q(is_pending=False)
         & Q(is_superseded=False)
         & ~Exists(
