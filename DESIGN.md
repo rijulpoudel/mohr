@@ -1,50 +1,51 @@
 ---
 version: alpha
-name: Mohr Quiet Indigo
-description: A cool, precise personal-finance interface that makes monthly money decisions feel calm and understandable.
+name: Mohr Paper and Ink
+description: A personal ledger inspired by the engraving on a Nepali mohar.
 colors:
-  primary: "#4338CA"
-  primary-bright: "#6366F1"
-  secondary: "#006C49"
-  tertiary: "#006194"
-  neutral: "#0F172A"
-  background: "#F7F8FC"
-  surface: "#FFFFFF"
-  surface-muted: "#EEF0F8"
-  text-muted: "#596175"
-  border: "#DFE3ED"
-  error: "#BA1A1A"
+  primary: "#A3341C"
+  on-primary: "#FFFAF2"
+  primary-bright: "#BC4F2D"
+  secondary: "#12644F"
+  tertiary: "#305D71"
+  neutral: "#281B1A"
+  background: "#F8F4EB"
+  surface: "#FFFDF7"
+  surface-muted: "#F1EADD"
+  text-muted: "#6A5950"
+  border: "#DED4C6"
+  error: "#AB213B"
 typography:
   display:
-    fontFamily: Plus Jakarta Sans
+    fontFamily: Fraunces
     fontSize: 2.25rem
     fontWeight: 700
     lineHeight: 1.2
     letterSpacing: "-0.03em"
   heading-lg:
-    fontFamily: Plus Jakarta Sans
+    fontFamily: Fraunces
     fontSize: 1.75rem
     fontWeight: 700
     lineHeight: 1.25
     letterSpacing: "-0.02em"
   heading-md:
-    fontFamily: Plus Jakarta Sans
+    fontFamily: Fraunces
     fontSize: 1.25rem
     fontWeight: 600
     lineHeight: 1.4
     letterSpacing: "-0.01em"
   body:
-    fontFamily: Plus Jakarta Sans
+    fontFamily: Figtree
     fontSize: 1rem
     fontWeight: 400
     lineHeight: 1.5
   label:
-    fontFamily: Plus Jakarta Sans
+    fontFamily: Figtree
     fontSize: 0.875rem
     fontWeight: 600
     lineHeight: 1.4
   caption:
-    fontFamily: Plus Jakarta Sans
+    fontFamily: Figtree
     fontSize: 0.75rem
     fontWeight: 500
     lineHeight: 1.4
@@ -63,7 +64,7 @@ spacing:
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
-    textColor: "{colors.surface}"
+    textColor: "{colors.on-primary}"
     typography: "{typography.label}"
     rounded: "{rounded.pill}"
     padding: 12px
@@ -81,7 +82,7 @@ components:
     rounded: "{rounded.lg}"
     padding: 24px
   nav-active:
-    backgroundColor: "#E9E8FF"
+    backgroundColor: "#F9E9DB"
     textColor: "{colors.neutral}"
     typography: "{typography.label}"
     rounded: "{rounded.md}"
@@ -103,97 +104,58 @@ components:
     size: 1px
 ---
 
-## Overview
+## The mohar
 
-Mohr should feel cool, calm, trustworthy, and exact. The interface combines the restraint of a professional finance product with a personal visual identity. It is dense enough to answer real questions without turning every value into a card.
+Mohr takes its name from the Nepali mohar. The mark frames **मो**, the first
+syllable of **मोहर**, with eight petals. The full engraving adds a beaded
+rim, sun and crescent. See [artwork and font credits](frontend/src/assets/ATTRIBUTION.md).
 
-The product promise controls the hierarchy: help students and young professionals understand where their money went and what they can safely spend this month.
+Use the copper relief for the coin visitors can turn on the home page.
+Its reverse tells the story of the name. Use the single-color engraving
+on dark panels and the simplified mark in navigation and browser icons.
+Keep decorative detail outside the area people need to read or tap.
 
-## Colors
+## Paper and Ink
 
-- **Action indigo (`#4338CA`)** is the accessible high-emphasis interaction color. Use it for one primary action per region, active navigation details, and critical chart emphasis.
-- **Brand indigo (`#6366F1`)** is a brand and illustration color. Do not place normal-size white text on it.
-- **Emerald (`#006C49`)** communicates actual income and positive financial outcomes such as remaining funds and healthy progress. In the transaction ledger it colors income amounts, income marks, and the Money in summary. Never rely on color alone.
-- **Blue (`#006194`)** identifies neutral analytical information. It is not a second call-to-action color.
-- **Deep navy (`#0F172A`)** is the primary text color and anchors the identity.
-- Cool lavender-gray backgrounds separate the application canvas from flat white working surfaces.
-- **Error red (`#BA1A1A`)** marks individual expense rows in the transaction ledger—the outflow amount, expense mark, and Expense label—alongside destructive actions and invalid input. The Transactions **Money out** figure is the settled account outflow for the view and includes marked transfers, so it is not a true expense-only total even though it carries the same red; each marked transfer's own mark, type, and amount stay neutral (`#596175`) rather than green or red. Red does not mean every negative figure everywhere—credit balances and other liabilities are not expenses. Do not use indigo as an error color.
+The palette above describes Paper, the default light theme. Use the
+variables in [index.css](frontend/src/index.css) for both themes. Ink
+uses a warm black canvas (`#181413`), raised surfaces (`#241E1D`), pale
+text (`#F8EFE3`) and coral actions (`#FF9475`) with dark labels (`#30150E`).
+Save the choice under `mohr-theme` on this device. The interface must
+still work if storage is unavailable.
 
-Charts use the smallest meaningful palette. Categories must also have labels or direct values so color is never the only key.
+- Reserve vermilion or coral for the main action in each region. Use copper,
+  fine rules and the seal to connect the pages. Keep gold ornamental.
+- Use green for income, red for expenses and a neutral treatment for
+  transfers. Include a label, sign or icon with each color cue.
+- Distinguish a liability from an expense. Money out includes settled
+  transfers. Explain which entries count before comparing it with spending.
+- Keep charts readable without color. Label the measure, period and values.
 
-## Typography
+## Typography and layout
 
-Use Plus Jakarta Sans for interface text and financial figures. Monetary values use tabular numerals. Headings stay compact and sentence case. Avoid oversized marketing typography inside authenticated product screens.
+Self-host Fraunces for the wordmark and headings and Figtree for interface
+text and figures. Use sentence case and tabular numerals. Right-align
+amounts in columns. Keep minus signs, currency and cents visible.
 
-Use no more than three visible weights on one screen. Small uppercase labels are allowed only for compact metric labels and must retain readable letter spacing.
+- Give the dashboard a recognizable balance panel. Use flat surfaces and
+  thin dividers for the rest of the ledger.
+- Keep the navigation rail visible on desktop. Use a compact menu on
+  phones. When a screen changes, restore a sensible focus and scroll position.
+- Aim for at least 44 by 44 CSS pixels per target. Keep keyboard focus
+  visible. Honor reduced motion, including when the coin turns.
+- Check both themes at 320px and with large text. Test long names,
+  negative amounts, large balances, empty states and error recovery.
+- Keep the period, labels and actions available when a table stacks.
 
-## Layout
+## Financial data
 
-- Desktop uses a persistent left navigation rail and a flexible main workspace.
-- Mobile uses a compact top bar and an explicit menu control. Navigation must not force horizontal scrolling.
-- Main content uses a 12-column mental model but may collapse to one column at narrow widths.
-- Prefer a few large working regions over card-inside-card nesting.
-- Every interactive target is at least 44 by 44 pixels.
-- Monetary columns align to the end and use tabular numerals.
-- Empty, loading, error, and synchronization states occupy the same structural region as loaded content to minimize layout shifts.
+Use the dashboard to answer what came in, what went out and what remains
+for the selected month. Use API fields and document each calculation.
 
-## Elevation & Depth
-
-Use flat backgrounds, borders, and subtle tonal separation. Shadows are optional and must be barely perceptible. Do not use glassmorphism, blur, glow, or neon treatments.
-
-## Shapes
-
-Cards use a 16px radius. Controls use 10px or pill radii according to function. Status chips may use pill shapes. Do not make every container a pill.
-
-The ornamental Mohr seal may appear in full on onboarding or marketing surfaces. Product navigation uses a simplified flat mark that remains recognizable at 16px and 32px.
-
-## Components
-
-- One filled primary button wins each action group.
-- Secondary actions use white or transparent surfaces with visible borders.
-- Active navigation uses an indigo-tinted field, dark text, and an additional non-color indicator through weight or icon treatment.
-- Metric cards explain period and meaning. They never relabel `total_balance` as historical net worth.
-- Charts require a title phrased as a financial question or a label that clearly states the measure and period.
-- Tables retain visible focus, keyboard operation, aligned amounts, and responsive alternatives rather than hiding required columns without explanation.
-
-## Public marketing surface exception
-
-The signed-out landing page (`/` for unauthenticated visitors) is the one
-marketing surface and may step outside the authenticated finance system in
-exactly two bounded ways:
-
-- **Natural photography.** The local cloud photograph runs behind dark navy
-  text, with the primary action on a solid navy fill. Never put small white
-  text directly on the sky. The spending sample has an opaque white surface.
-  Its category marks use indigo, teal and two soft blue tones with visible
-  names and amounts. Each segment represents that category's share of the
-  selected sample month's spending.
-- **Editorial serif.** The hero and FAQ headings may use a native serif
-  stack (Georgia / Times New Roman / Times) for a large editorial voice.
-
-Everything else holds: no gradients, no invented financial claims, no fake
-graphs, no price promotions, and every interactive target stays at least
-44 × 44px with visible focus. The product preview remains honest, sample
-labeled data.
-
-The exception is scoped to that public landing only. Login, registration, the
-dashboard, and every other authenticated screen keep the flat Plus Jakarta Sans
-system, lavender-gray canvas, and white working surfaces described above.
-
-## Do's and Don'ts
-
-### Do
-
-- Use real Mohr API fields and document each calculation.
-- Prioritize safe-to-spend, income, spending, budget health, accounts, and recent activity.
-- Pair positive, warning, and error colors with labels or icons.
-- Test realistic long labels, negative values, and large monetary strings.
-- Preserve session authentication, CSRF behavior, ownership isolation, and provider pending states.
-
-### Don't
-
-- Fabricate net-worth history, investments, property, vehicles, mortgages, goals, or recurring bills.
-- Import generated Stitch HTML directly into React.
-- Use gradients, glow, rainbow charts, hidden scrollbars, or decorative financial graphs.
-- Display placeholder zeroes as real balances while a Plaid account is awaiting its anchor.
-- Shrink controls below 44px to make a dense layout fit.
+- Label the public statement as a sample. Keep fictional transactions
+  out of real accounts and never invent a time series to fill a chart.
+- Keep planned entries apart from posted balances. Distinguish the total
+  balance from net worth and from the amount available to spend.
+- Show pending balances explicitly while a bank connection awaits its
+  starting balance. Preserve session, CSRF and account ownership checks.
