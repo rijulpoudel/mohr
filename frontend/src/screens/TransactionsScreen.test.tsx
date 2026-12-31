@@ -379,6 +379,21 @@ describe('transactions list', () => {
     expect(screen.queryByText('3')).not.toBeInTheDocument()
   })
 
+  it.each(['🧑🏽‍🍳', 'कि'])('keeps the complete category initial %s in the row', async (initial) => {
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse([transactionFixture({ category: 2 })]),
+        {
+          accounts: defaultAccounts(),
+          categories: [categoryFixture({ id: 2, name: initial + ' Food' })],
+        },
+      ),
+    )
+    renderApp('/transactions')
+    const item = await screen.findByRole('listitem')
+    expect(item.querySelector('.transaction-mark')?.textContent).toBe(initial)
+  })
+
   it('renders historical names for transactions linked to archived accounts and categories without exposing their ids', async () => {
     installFetchMock(
       authenticatedTransactionsHandler(
