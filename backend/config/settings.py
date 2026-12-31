@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
+from plaid_integration.redirect import validate_redirect_uri
 from plaid_integration.token_encryption import TokenKeyRing
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -30,9 +31,13 @@ env = environ.Env(
     DATABASE_URL=(str, ""),
     PLAID_ENABLED=(bool, False),
     PLAID_ENV=(str, "sandbox"),
+    PLAID_PRODUCTION_ENABLED=(bool, False),
     PLAID_CLIENT_ID=(str, ""),
     PLAID_SECRET=(str, ""),
     PLAID_TOKEN_KEYS=(str, ""),
+    PLAID_REDIRECT_URI=(str, ""),
+    PLAID_PILOT_USER_ID=(str, ""),
+    PLAID_PILOT_ITEM_LIMIT=(str, "1"),
     PLAID_WEBHOOK_INBOX_CAP=(int, 10000),
     PLAID_WEBHOOK_PROCESSED_RETENTION_DAYS=(int, 30),
     GOOGLE_AUTH_ENABLED=(bool, False),
@@ -174,21 +179,68 @@ if GOOGLE_AUTH_ENABLED:
         )
 
 
-# Plaid Sandbox integration (v0.2). See docs/plaid.md sections 2 and 4.
-# Disabled by default: the settings import succeeds without any Plaid
-# credentials or token keys. When enabled, the import fails closed unless
-# every requirement below is met.
+# Plaid integration (v0.2 Sandbox and v0.3 private Production pilot). See
+# docs/plaid.md sections 2 and 4 and docs/plaid-production-pilot.md. Disabled
+# by default: the import succeeds without any Plaid credentials or token
+# keys. When enabled, the import fails closed unless every requirement below
+# is met. Production is a separate, default-off pilot that additionally
+# requires DJANGO_PRODUCTION, DEBUG=False, one exact public HTTPS redirect
+# URI, and one positive pilot user id.
+
+PLAID_ENVIRONMENT_SANDBOX = "sandbox"
+PLAID_ENVIRONMENT_PRODUCTION = "production"
+_PLAID_ENVIRONMENTS = (PLAID_ENVIRONMENT_SANDBOX, PLAID_ENVIRONMENT_PRODUCTION)
+
+
+def _parse_plaid_pilot_user_id(raw):
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if not text.isdigit():
+        raise ImproperlyConfigured(
+            "PLAID_PILOT_USER_ID must be a positive integer when PLAID_ENV is "
+            "'production'."
+        )
+    value = int(text)
+    if value <= 0:
+        raise ImproperlyConfigured(
+            "PLAID_PILOT_USER_ID must be a positive integer when PLAID_ENV is "
+            "'production'."
+        )
+    return value
+
+
+def _parse_plaid_pilot_item_limit(raw):
+    text = (raw or "").strip()
+    if not text:
+        return 1
+    try:
+        value = int(text)
+    except ValueError:
+        raise ImproperlyConfigured(
+            "PLAID_PILOT_ITEM_LIMIT must be an integer between 1 and 10."
+        ) from None
+    if value < 1 or value > 10:
+        raise ImproperlyConfigured(
+            "PLAID_PILOT_ITEM_LIMIT must be an integer between 1 and 10."
+        )
+    return value
+
 
 PLAID_ENABLED = env("PLAID_ENABLED")
 PLAID_ENV = env("PLAID_ENV")
+PLAID_PRODUCTION_ENABLED = env("PLAID_PRODUCTION_ENABLED")
 PLAID_CLIENT_ID = env("PLAID_CLIENT_ID")
 PLAID_SECRET = env("PLAID_SECRET")
+PLAID_PILOT_USER_ID = _parse_plaid_pilot_user_id(env("PLAID_PILOT_USER_ID"))
+PLAID_PILOT_ITEM_LIMIT = _parse_plaid_pilot_item_limit(env("PLAID_PILOT_ITEM_LIMIT"))
+PLAID_REDIRECT_URI = None
 
 if PLAID_ENABLED:
-    if PLAID_ENV != "sandbox":
+    if PLAID_ENV not in _PLAID_ENVIRONMENTS:
         raise ImproperlyConfigured(
-            "PLAID_ENV must be exactly 'sandbox' when PLAID_ENABLED is "
-            "enabled. Production Plaid access is not supported in v0.2."
+            "PLAID_ENV must be exactly 'sandbox' or 'production' when "
+            "PLAID_ENABLED is enabled."
         )
     if not PLAID_CLIENT_ID or not PLAID_CLIENT_ID.strip():
         raise ImproperlyConfigured(
@@ -198,6 +250,37 @@ if PLAID_ENABLED:
         raise ImproperlyConfigured(
             "PLAID_SECRET must be non-empty when PLAID_ENABLED is enabled."
         )
+    if PLAID_ENV == PLAID_ENVIRONMENT_PRODUCTION:
+        if not PLAID_PRODUCTION_ENABLED:
+            raise ImproperlyConfigured(
+                "PLAID_PRODUCTION_ENABLED must be True when PLAID_ENV is 'production'."
+            )
+        if not PRODUCTION:
+            raise ImproperlyConfigured(
+                "DJANGO_PRODUCTION must be True when PLAID_ENV is 'production'."
+            )
+        if DEBUG:
+            raise ImproperlyConfigured(
+                "DJANGO_DEBUG must be False when PLAID_ENV is 'production'."
+            )
+        if PLAID_PILOT_USER_ID is None:
+            raise ImproperlyConfigured(
+                "PLAID_PILOT_USER_ID must be a positive integer when PLAID_ENV "
+                "is 'production'."
+            )
+        PLAID_REDIRECT_URI = validate_redirect_uri(
+            env("PLAID_REDIRECT_URI"),
+            ALLOWED_HOSTS,
+            require_public_https=True,
+        )
+    else:
+        raw_redirect = env("PLAID_REDIRECT_URI")
+        if raw_redirect and raw_redirect.strip():
+            PLAID_REDIRECT_URI = validate_redirect_uri(
+                raw_redirect,
+                ALLOWED_HOSTS,
+                require_public_https=False,
+            )
     PLAID_TOKEN_RING = TokenKeyRing.from_config(env("PLAID_TOKEN_KEYS"))
 else:
     PLAID_TOKEN_RING = None

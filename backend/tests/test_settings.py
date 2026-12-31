@@ -189,6 +189,41 @@ DUMP_PLAID_INBOX = textwrap.dedent(
     """
 )
 
+# Synthetic production-pilot configuration. The pilot user id and redirect
+# host are fabricated for tests only; no real identity or provider value is
+# used anywhere in this file.
+PLAID_PILOT_ENV = {
+    **PLAID_ENABLED_ENV,
+    "PLAID_ENV": "production",
+    "PLAID_PRODUCTION_ENABLED": "True",
+    "DJANGO_PRODUCTION": "True",
+    "DJANGO_DEBUG": "False",
+    "DJANGO_ALLOWED_HOSTS": "pilot.mohr.example",
+    "DJANGO_CSRF_TRUSTED_ORIGINS": "https://pilot.mohr.example",
+    "DATABASE_URL": (
+        "postgres://mohr:settings-test-pass@pilot.example:5432/mohr?sslmode=require"
+    ),
+    "PLAID_REDIRECT_URI": "https://pilot.mohr.example/connections",
+    "PLAID_PILOT_USER_ID": "7",
+}
+
+DUMP_PLAID_PILOT = textwrap.dedent(
+    """\
+    print(
+        json.dumps(
+            {
+                "plaid_enabled": settings.PLAID_ENABLED,
+                "environment": settings.PLAID_ENV,
+                "production_enabled": settings.PLAID_PRODUCTION_ENABLED,
+                "redirect_uri": settings.PLAID_REDIRECT_URI,
+                "pilot_user_id": settings.PLAID_PILOT_USER_ID,
+                "item_limit": settings.PLAID_PILOT_ITEM_LIMIT,
+            }
+        )
+    )
+    """
+)
+
 
 DUMP_GOOGLE_DISABLED = textwrap.dedent(
     """\
@@ -567,13 +602,13 @@ class PlaidSettingsTests(TestCase):
         self.assertNotIn("settings-test-client-id", combined_output)
         self.assertNotIn("settings-test-secret", combined_output)
 
-    def test_plaid_enabled_rejects_non_sandbox_env(self):
+    def test_plaid_enabled_rejects_unknown_environment(self):
         env = {**PLAID_ENABLED_ENV, "PLAID_ENV": "development"}
         result = run_settings(env)
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ImproperlyConfigured", result.stderr)
-        self.assertIn("PLAID_ENV must be exactly 'sandbox'", result.stderr)
+        self.assertIn("PLAID_ENV must be exactly", result.stderr)
         self.assertNotIn("development", result.stderr)
 
     def test_plaid_enabled_rejects_empty_client_id(self):
@@ -687,6 +722,139 @@ class PlaidSettingsTests(TestCase):
         self.assertIn("ImproperlyConfigured", result.stderr)
         self.assertIn("invalid Fernet key", result.stderr)
         self.assertNotIn("not-a-fernet-key", result.stderr)
+
+
+class PlaidProductionPilotSettingsTests(TestCase):
+    """Production Plaid is a separate, default-off, explicitly authorized pilot."""
+
+    def test_production_pilot_requires_production_enabled_flag(self):
+        env = {**PLAID_PILOT_ENV, "PLAID_PRODUCTION_ENABLED": "False"}
+        result = run_settings(env)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ImproperlyConfigured", result.stderr)
+        self.assertIn("PLAID_PRODUCTION_ENABLED must be True", result.stderr)
+        combined = result.stdout + result.stderr
+        self.assertNotIn("pilot.mohr.example", combined)
+        self.assertNotIn("settings-test-pass", combined)
+
+    def test_production_pilot_requires_django_production(self):
+        env = {**PLAID_PILOT_ENV, "DJANGO_PRODUCTION": "False"}
+        result = run_settings(env)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ImproperlyConfigured", result.stderr)
+        self.assertIn("DJANGO_PRODUCTION must be True", result.stderr)
+
+    def test_production_pilot_rejects_debug_true(self):
+        env = {**PLAID_PILOT_ENV, "DJANGO_DEBUG": "True"}
+        result = run_settings(env)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ImproperlyConfigured", result.stderr)
+        self.assertIn("DJANGO_DEBUG must be False", result.stderr)
+
+    def test_production_pilot_requires_positive_pilot_user_id(self):
+        for value in ("", "0", "-3", "not-an-int"):
+            with self.subTest(value=value):
+                env = {**PLAID_PILOT_ENV, "PLAID_PILOT_USER_ID": value}
+                result = run_settings(env)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ImproperlyConfigured", result.stderr)
+                self.assertIn("PLAID_PILOT_USER_ID", result.stderr)
+
+    def test_production_pilot_requires_redirect_uri(self):
+        env = {**PLAID_PILOT_ENV, "PLAID_REDIRECT_URI": ""}
+        result = run_settings(env)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ImproperlyConfigured", result.stderr)
+        self.assertIn("PLAID_REDIRECT_URI", result.stderr)
+
+    def test_production_pilot_rejects_unsafe_redirect_uris(self):
+        unsafe = [
+            "http://pilot.mohr.example/connections",
+            "https://pilot.mohr.example/not-connections",
+            "https://pilot.mohr.example/connections/",
+            "https://pilot.mohr.example/connections?next=1",
+            "https://pilot.mohr.example/connections#frag",
+            "https://user:pass@pilot.mohr.example/connections",
+            "https://*.mohr.example/connections",
+            "https://localhost/connections",
+            "https://127.0.0.1/connections",
+            "https://other.mohr.example/connections",
+            "https://pilot.mohr.example:444/connections",
+            " https://pilot.mohr.example/connections",
+            "https://pilot.mohr.example:/connections",
+            "https://pilot.mohr.example/connections?",
+            "https://pilot.mohr.example/connections#",
+            "https://pilot.mohr.example/connec\ntions",
+        ]
+        for value in unsafe:
+            with self.subTest(value=value):
+                env = {**PLAID_PILOT_ENV, "PLAID_REDIRECT_URI": value}
+                result = run_settings(env)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ImproperlyConfigured", result.stderr)
+                self.assertIn("PLAID_REDIRECT_URI", result.stderr)
+                self.assertNotIn(value, result.stderr)
+
+    def test_production_pilot_accepts_complete_explicit_configuration(self):
+        result = run_settings(PLAID_PILOT_ENV, body=DUMP_PLAID_PILOT)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertIs(payload["plaid_enabled"], True)
+        self.assertEqual(payload["environment"], "production")
+        self.assertIs(payload["production_enabled"], True)
+        self.assertEqual(
+            payload["redirect_uri"], "https://pilot.mohr.example/connections"
+        )
+        self.assertEqual(payload["pilot_user_id"], 7)
+        self.assertEqual(payload["item_limit"], 1)
+
+        combined_output = result.stdout + result.stderr
+        for key in PLAID_TEST_KEYS:
+            self.assertNotIn(key, combined_output)
+        self.assertNotIn("settings-test-client-id", combined_output)
+        self.assertNotIn("settings-test-secret", combined_output)
+
+    def test_pilot_item_limit_defaults_to_one_and_accepts_one_through_ten(self):
+        accepted = {
+            "": 1,
+            "1": 1,
+            "5": 5,
+            "10": 10,
+        }
+        for value, expected in accepted.items():
+            with self.subTest(value=value):
+                env = {**PLAID_PILOT_ENV, "PLAID_PILOT_ITEM_LIMIT": value}
+                result = run_settings(env, body=DUMP_PLAID_PILOT)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["item_limit"], expected)
+
+    def test_pilot_item_limit_rejects_out_of_range(self):
+        for value in ("0", "-1", "11", "100", "abc", "1.5"):
+            with self.subTest(value=value):
+                env = {**PLAID_PILOT_ENV, "PLAID_PILOT_ITEM_LIMIT": value}
+                result = run_settings(env)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ImproperlyConfigured", result.stderr)
+                self.assertIn("PLAID_PILOT_ITEM_LIMIT", result.stderr)
+
+    def test_sandbox_remains_the_default_and_needs_no_pilot_flags(self):
+        result = run_settings(PLAID_ENABLED_ENV, body=DUMP_PLAID_PILOT)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["environment"], "sandbox")
+        self.assertIsNone(payload["pilot_user_id"])
+        self.assertIsNone(payload["redirect_uri"])
+        self.assertEqual(payload["item_limit"], 1)
 
 
 GOOGLE_ENABLED_ENV = {
