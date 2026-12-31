@@ -235,6 +235,25 @@ function transactionRequests(mock: FetchMock): number {
   ).length
 }
 
+async function openFilters(user = userEvent.setup()) {
+  const toggle = screen.getByRole('button', { name: /^Filters/ })
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('combobox', { name: 'Account' })).toBeVisible()
+}
+
+async function openAddTransaction(user = userEvent.setup()) {
+  await user.click(await screen.findByRole('link', { name: 'Add transaction' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Add transaction' })
+  expect(dialog).toBeVisible()
+  return dialog
+}
+
+async function closeAddTransaction(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Close Add transaction' }))
+  expect(screen.queryByRole('dialog', { name: 'Add transaction' })).not.toBeInTheDocument()
+}
+
 function typeFilterGroup(): HTMLElement {
   return screen.getByRole('group', { name: 'Transaction type' })
 }
@@ -309,6 +328,38 @@ describe('transactions navigation', () => {
 })
 
 describe('transactions list', () => {
+  it('shows activity first and keeps an unfinished entry when the sheet reopens', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    expect(await screen.findByText('Weekly groceries run')).toBeVisible()
+    expect(typeFilterGroup()).toBeVisible()
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Filters' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox', { name: 'Category' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create transaction' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'How totals work' }))
+      .toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toHaveAccessibleDescription(/private/)
+
+    const link = screen.getByRole('link', { name: 'Add transaction' })
+    const sheet = await openAddTransaction(user)
+    expect(within(sheet).getByRole('heading', { name: 'Add transaction' })).toHaveFocus()
+    await user.type(within(sheet).getByLabelText('Amount'), '12.5')
+    await user.type(within(sheet).getByLabelText('Note'), 'Grocery run')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(link).toHaveFocus()
+    const reopened = await openAddTransaction(user)
+    expect(within(reopened).getByLabelText('Amount')).toHaveValue('12.5')
+    expect(within(reopened).getByLabelText('Note')).toHaveValue('Grocery run')
+    await closeAddTransaction(user)
+    expect(link).toHaveFocus()
+    expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(0)
+    expect(calls(mock, '/api/transactions/')).toHaveLength(1)
+  })
+
   it('renders transactions in server order with friendly labels, exact signed amounts, note, and resolved names', async () => {
     installFetchMock(
       authenticatedTransactionsHandler(
@@ -365,11 +416,11 @@ describe('transactions list', () => {
     expect(within(items[2]).getByText('Everyday Checking')).toBeInTheDocument()
     expect(within(items[2]).getByText('Food')).toBeInTheDocument()
 
-    expect(within(items[0]).getByText('2026-09-11')).toHaveAttribute(
+    expect(within(items[0]).getByText('Sep 11')).toHaveAttribute(
       'datetime',
       '2026-09-11',
     )
-    expect(within(items[1]).getByText('2026-09-10')).toHaveAttribute(
+    expect(within(items[1]).getByText('Sep 10')).toHaveAttribute(
       'datetime',
       '2026-09-10',
     )
@@ -379,7 +430,7 @@ describe('transactions list', () => {
     expect(screen.queryByText('3')).not.toBeInTheDocument()
   })
 
-  it.each(['🧑🏽‍🍳', 'कि'])('keeps the complete category initial %s in the row', async (initial) => {
+  it.each(['🧑🏽‍🍳', 'कि'])('shows the full %s category beside a decorative icon', async (initial) => {
     installFetchMock(
       authenticatedTransactionsHandler(
         () => jsonResponse([transactionFixture({ category: 2 })]),
@@ -391,7 +442,13 @@ describe('transactions list', () => {
     )
     renderApp('/transactions')
     const item = await screen.findByRole('listitem')
-    expect(item.querySelector('.transaction-mark')?.textContent).toBe(initial)
+    expect(within(item).getByText(initial + ' Food')).toBeVisible()
+    const mark = item.querySelector('.transaction-mark')
+    expect(mark).toHaveAttribute('aria-hidden', 'true')
+    expect(mark?.querySelector('svg path')).not.toBeNull()
+    expect(mark?.textContent).toBe('')
+    expect(within(item).queryByText(initial)).not.toBeInTheDocument()
+    expect(item).not.toHaveTextContent('\uFFFD')
   })
 
   it('renders historical names for transactions linked to archived accounts and categories without exposing their ids', async () => {
@@ -493,6 +550,7 @@ describe('transactions list', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'Loading your transactions',
     )
+    await openFilters()
     expect(screen.getByLabelText('Account')).toBeEnabled()
     expect(screen.getByLabelText('Category')).toBeEnabled()
     for (const button of within(typeFilterGroup()).getAllByRole('button')) {
@@ -521,6 +579,7 @@ describe('transactions list', () => {
     expect(
       await screen.findByText('Loading your transactions…'),
     ).toBeInTheDocument()
+    await openAddTransaction()
     expect(
       screen.queryByText(
         'Create an active account before adding transactions.',
@@ -576,10 +635,13 @@ describe('transactions list', () => {
     ).not.toBeInTheDocument()
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await user.type(screen.getByLabelText('Note'), 'Draft note')
+    await closeAddTransaction(user)
     await user.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByText(/No transactions yet/)).toBeInTheDocument()
+    await openAddTransaction(user)
     expect(screen.getByLabelText('Note')).toHaveValue('Draft note')
     expect(
       screen.queryByText(
@@ -1013,6 +1075,7 @@ describe('transactions filters', () => {
       renderApp('/transactions')
       await screen.findByText('Monthly paycheck')
 
+      if (fieldLabel !== 'Transaction type') await openFilters()
       if (query.startsWith('start_date') || query.startsWith('end_date')) {
         fireEvent.change(screen.getByLabelText(fieldLabel), {
           target: { value },
@@ -1197,6 +1260,7 @@ describe('transactions filters', () => {
     await screen.findByText('Monthly paycheck')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Account'), '2')
     await user.selectOptions(screen.getByLabelText('Category'), '3')
     await chooseTypeFilter(user, 'Income')
@@ -1230,6 +1294,7 @@ describe('transactions filters', () => {
     await screen.findByText('Monthly paycheck')
 
     const user = userEvent.setup()
+    await openFilters(user)
     const accountSelect = screen.getByLabelText('Account')
     await user.selectOptions(accountSelect, '2')
     await waitFor(() =>
@@ -1252,6 +1317,7 @@ describe('transactions filters', () => {
     await screen.findByText('Monthly paycheck')
     expect(transactionRequests(mock)).toBe(1)
 
+    await openFilters()
     const startInput = screen.getByLabelText('Start date')
     const endInput = screen.getByLabelText('End date')
     fireEvent.change(startInput, { target: { value: '2026-09-30' } })
@@ -1303,6 +1369,7 @@ describe('transactions filters', () => {
     renderApp('/transactions')
     await screen.findByText('Monthly paycheck')
 
+    await openFilters()
     fireEvent.change(screen.getByLabelText('Start date'), {
       target: { value: '2026-13-01' },
     })
@@ -1485,7 +1552,7 @@ describe('compact transaction controls', () => {
     const toggle = screen.getByRole('button', { name: 'Filters' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull()
-    expect(screen.getByRole('combobox', { name: 'New transaction account' })).toBeVisible()
+    expect(screen.queryByRole('combobox', { name: 'New transaction account' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Export CSV' })).toHaveAccessibleDescription(/private/)
     await user.click(toggle)
     const account = screen.getByRole('combobox', { name: 'Account' })
@@ -1505,6 +1572,26 @@ describe('compact transaction controls', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(await screen.findByText('4 transactions shown')).toBeVisible()
     expect(calls(mock, '/api/transactions/')).toHaveLength(2)
+  })
+
+  it('keeps the active transaction type when its controls move out of the compact filters', async () => {
+    const { mock, showDesktop } = compactLedger()
+    const user = userEvent.setup()
+    await screen.findByText('Weekly groceries run')
+    expect(screen.queryByRole('group', { name: 'Transaction type' })).toBeNull()
+    await openFilters(user)
+    await chooseTypeFilter(user, 'Income')
+    expect(await screen.findByText('1 transaction shown')).toBeVisible()
+    const toggle = screen.getByRole('button', { name: 'Filters, 1 active' })
+    await user.click(toggle)
+    expect(screen.queryByRole('group', { name: 'Transaction type' })).toBeNull()
+    await showDesktop()
+    expect(typeFilterButton('Income')).toHaveAttribute('aria-pressed', 'true')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('shared token income')).toBeVisible()
+    expect(screen.queryByText('Weekly groceries run')).toBeNull()
+    expect(calls(mock, '/api/transactions/?transaction_type=income')).toHaveLength(1)
+    expect(transactionRequests(mock)).toBe(2)
   })
 
   it('keeps invalid dates visible and locks search, filters and reset while editing', async () => {
@@ -1531,7 +1618,7 @@ describe('compact transaction controls', () => {
     expect(screen.getByLabelText('Search')).toHaveValue('grocer')
   })
 
-  it('explains the totals on demand and restores all fields when the viewport widens', async () => {
+  it('keeps filters and help collapsed when widening the viewport and shows the type selector', async () => {
     const { showDesktop } = compactLedger()
     const user = userEvent.setup()
     await screen.findByText('Weekly groceries run')
@@ -1543,8 +1630,11 @@ describe('compact transaction controls', () => {
     expect(explanation).toBeVisible()
     await user.click(info)
     await showDesktop()
-    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
-    expect(screen.getByRole('combobox', { name: 'Account' })).toBeVisible()
+    expect(typeFilterGroup()).toBeVisible()
+    expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull()
+    expect(explanation).not.toBeVisible()
+    await openFilters(user)
+    await user.click(screen.getByRole('button', { name: 'How totals work' }))
     expect(explanation).toBeVisible()
   })
 })
@@ -1591,6 +1681,7 @@ describe('transactions search', () => {
     await screen.findByText('Weekly groceries run')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Account'), '1')
     await waitFor(() =>
       expect(calls(mock, '/api/transactions/?account=1')).toHaveLength(1),
@@ -1626,6 +1717,7 @@ describe('transactions search', () => {
     const user = userEvent.setup()
     const search = screen.getByLabelText('Search')
     const submit = screen.getByRole('button', { name: 'Search' })
+    await openFilters(user)
     const end = screen.getByLabelText('End date')
     fireEvent.change(screen.getByLabelText('Start date'), {
       target: { value: '2026-09-09' },
@@ -1657,6 +1749,7 @@ describe('transactions search', () => {
     await screen.findByText('Weekly groceries run')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Account'), '1')
     await waitFor(() =>
       expect(calls(mock, '/api/transactions/?account=1')).toHaveLength(1),
@@ -1930,9 +2023,10 @@ describe('transactions search', () => {
     await waitFor(() =>
       expect(calls(mock, '/api/transactions/?search=roasters')).toHaveLength(1),
     )
-    expect(
-      await screen.findByText('Bank description: Corner Coffee Roasters'),
-    ).toBeInTheDocument()
+    const bankTitle = await screen.findByText('Corner Coffee Roasters')
+    expect(bankTitle).toHaveClass('transactions-title')
+    expect(screen.getByText('Bank description')).toHaveClass('transactions-visually-hidden')
+    expect(screen.getAllByText(/Corner Coffee Roasters/)).toHaveLength(1)
 
     await openEditorFor(user, 0)
     const noteInput = screen.getByLabelText('Edit transaction note')
@@ -2128,6 +2222,7 @@ describe('transaction creation form', () => {
       installFetchMock(authenticatedCreateHandler())
       renderApp('/transactions')
 
+      await openAddTransaction()
       const heading = await screen.findByRole('heading', {
         name: 'Add transaction',
       })
@@ -2189,6 +2284,7 @@ describe('transaction creation form', () => {
     )
     renderApp('/transactions')
 
+    await openAddTransaction()
     const accounts = await screen.findByRole('combobox', { name: 'New transaction account' })
     const categories = screen.getByRole('combobox', { name: 'New transaction category' })
     expect(await within(accounts).findByRole('option', { name: account })).toBeEnabled()
@@ -2236,6 +2332,7 @@ describe('transaction creation form', () => {
     expect(within(item).getByText('Old Card')).toBeInTheDocument()
     expect(within(item).getByText('Old Hobby')).toBeInTheDocument()
 
+    await openAddTransaction()
     const accountOptions = within(
       screen.getByLabelText('New transaction account'),
     ).getAllByRole('option')
@@ -2274,6 +2371,7 @@ describe('transaction creation form', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     const typeSelect = screen.getByLabelText('New transaction type')
     const categorySelect = screen.getByLabelText(
       'New transaction category',
@@ -2309,6 +2407,7 @@ describe('transaction creation form', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, { account: '1', category: '2', amount: input })
     expect(screen.getByLabelText('Amount')).toHaveValue(input)
     await user.click(screen.getByRole('button', { name: 'Create transaction' }))
@@ -2345,6 +2444,7 @@ describe('transaction creation form', () => {
       await screen.findByText(/No transactions yet/)
 
       const user = userEvent.setup()
+      await openAddTransaction(user)
       await fillValidCreateForm(user, {
         account: '1',
         category: '2',
@@ -2392,6 +2492,7 @@ describe('transaction creation form', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -2447,6 +2548,7 @@ describe('transaction creation form', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -2537,6 +2639,7 @@ describe('transaction creation form', () => {
     expect(calls(mock, '/api/accounts/')).toHaveLength(1)
     expect(calls(mock, '/api/categories/')).toHaveLength(1)
 
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -2546,10 +2649,15 @@ describe('transaction creation form', () => {
     })
     await user.click(screen.getByRole('button', { name: 'Create transaction' }))
 
-    expect(await screen.findByText('Transaction created.')).toBeInTheDocument()
+    const notice = await screen.findByText('Transaction created.')
+    expect(notice).toHaveAttribute('role', 'status')
+    expect(notice).toBeVisible()
+    await waitFor(() => expect(notice).toHaveFocus())
+    expect(screen.queryByRole('dialog', { name: 'Add transaction' })).not.toBeInTheDocument()
     expect(await screen.findByText('Dinner')).toBeInTheDocument()
 
     expect(typeFilterButton('Expense')).toHaveAttribute('aria-pressed', 'true')
+    await openAddTransaction(user)
     expect(screen.getByLabelText('New transaction account')).toHaveValue('')
     expect(screen.getByLabelText('New transaction category')).toHaveValue('')
     expect(screen.getByLabelText('New transaction type')).toHaveValue('expense')
@@ -2574,6 +2682,7 @@ describe('transaction creation client validation', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     await userEvent.click(
       screen.getByRole('button', { name: 'Create transaction' }),
     )
@@ -2622,6 +2731,7 @@ describe('transaction creation client validation', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     fireEvent.change(screen.getByLabelText('New transaction account'), {
       target: { value: '999' },
     })
@@ -2679,6 +2789,7 @@ describe('transaction creation client validation', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     fireEvent.change(screen.getByLabelText('New transaction account'), {
       target: { value: '2' },
     })
@@ -2713,6 +2824,7 @@ describe('transaction creation client validation', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     fireEvent.change(screen.getByLabelText('New transaction account'), {
       target: { value: '1' },
     })
@@ -2748,6 +2860,7 @@ describe('transaction creation client validation', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     fireEvent.change(screen.getByLabelText('New transaction type'), {
       target: { value: 'transfer' },
     })
@@ -2773,6 +2886,7 @@ describe('transaction creation client validation', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -2806,6 +2920,7 @@ describe('transaction creation client validation', () => {
       await screen.findByText(/No transactions yet/)
 
       const user = userEvent.setup()
+      await openAddTransaction(user)
       await fillValidCreateForm(user, {
         account: '1',
         category: '2',
@@ -2857,6 +2972,7 @@ describe('transaction creation backend errors', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -2908,6 +3024,7 @@ describe('transaction creation backend errors', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -2952,6 +3069,7 @@ describe('transaction creation backend errors', () => {
       await screen.findByText(/No transactions yet/)
 
       const user = userEvent.setup()
+      await openAddTransaction(user)
       await fillValidCreateForm(user, {
         account: '1',
         category: '2',
@@ -2990,6 +3108,7 @@ describe('transaction creation backend errors', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3027,6 +3146,7 @@ describe('transaction creation session expiry', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3075,6 +3195,7 @@ describe('transaction creation session expiry', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3110,6 +3231,7 @@ describe('transaction creation session expiry', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3126,12 +3248,15 @@ describe('transaction creation session expiry', () => {
     )
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(1)
 
-    const nav = await screen.findByRole('navigation', { name: 'Primary' })
-    await user.click(within(nav).getByRole('link', { name: 'Accounts' }))
-    expect(
-      await screen.findByRole('heading', { name: 'Accounts' }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close Add transaction' })).toBeDisabled()
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: 'Add transaction' })).toBeVisible()
+
+    // Leaving through browser history can still unmount a busy modal.
+    window.history.pushState(null, '', '/accounts')
+    fireEvent(window, new PopStateEvent('popstate'))
     expect(await screen.findAllByText('Everyday Checking')).not.toHaveLength(0)
+    expect(screen.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/accounts')
     expect(calls(mock, '/api/transactions/')).toHaveLength(1)
     expect(calls(mock, '/api/accounts/')).toHaveLength(2)
@@ -3184,6 +3309,7 @@ describe('transaction creation empty states', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     expect(
       await screen.findByText(
         'Create an active account before adding transactions.',
@@ -3211,6 +3337,7 @@ describe('transaction creation empty states', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     expect(screen.getByLabelText('New transaction type')).toHaveValue('expense')
     expect(
       await screen.findByText(
@@ -3253,6 +3380,7 @@ describe('transaction creation pending announcement', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3291,7 +3419,7 @@ describe('transaction creation pending announcement', () => {
 })
 
 describe('transaction creation filtered refresh', () => {
-  it('confirms a saved plan by the add form even if the list fails to refresh', async () => {
+  it('closes the sheet and focuses the saved plan notice even if the list fails to refresh', async () => {
     const plan = transactionFixture({
       date: '2099-12-20', category: 2, note: 'Holiday dinner', is_planned: true,
     })
@@ -3308,17 +3436,23 @@ describe('transaction creation filtered refresh', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1', category: '2', amount: '12.50', date: plan.date, note: plan.note,
     })
     const add = within(screen.getByRole('region', { name: 'Add transaction' }))
     await user.click(add.getByRole('button', { name: 'Create transaction' }))
     const retry = await screen.findByRole('button', { name: 'Retry' })
-    expect(add.getByRole('status')).toHaveTextContent(/Plan saved/)
-    expect(add.getByLabelText('Amount')).toHaveValue('')
+    expect(screen.queryByRole('dialog', { name: 'Add transaction' })).not.toBeInTheDocument()
+    const notice = screen.getByRole('status')
+    expect(notice).toHaveTextContent(/Plan saved/)
+    expect(notice).toBeVisible()
+    await waitFor(() => expect(notice).toHaveFocus())
     await user.click(retry)
     expect(await screen.findByText(plan.note)).toBeVisible()
     expect(screen.getAllByText(/Plan saved/)).toHaveLength(1)
+    const nextEntry = await openAddTransaction(user)
+    expect(within(nextEntry).getByLabelText('Amount')).toHaveValue('')
     expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(1)
   })
 
@@ -3358,6 +3492,7 @@ describe('transaction creation filtered refresh', () => {
       ).toHaveLength(1),
     )
 
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       type: 'income',
       account: '1',
@@ -3434,6 +3569,7 @@ describe('transaction creation refresh race', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3447,6 +3583,7 @@ describe('transaction creation refresh race', () => {
       expect(calls(mock, '/api/transactions/')).toHaveLength(2),
     )
 
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3528,6 +3665,7 @@ describe('transaction creation submit lock', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3575,6 +3713,7 @@ describe('transaction creation field error clearing', () => {
     renderApp('/transactions')
     await screen.findByText(/No transactions yet/)
 
+    await openAddTransaction()
     await userEvent.click(
       screen.getByRole('button', { name: 'Create transaction' }),
     )
@@ -3633,6 +3772,7 @@ describe('transaction creation field error clearing', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3691,6 +3831,7 @@ describe('transaction creation field error clearing', () => {
     await screen.findByText(/No transactions yet/)
 
     const user = userEvent.setup()
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -3767,6 +3908,7 @@ describe('transaction creation pre-create race', () => {
       ).toHaveLength(1),
     )
 
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -5206,6 +5348,7 @@ describe('transaction refunds', () => {
     renderApp('/transactions')
     const user = userEvent.setup()
     await screen.findByText(credit.note)
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Category'), '1')
     await waitFor(() => expect(calls(mock, '/api/transactions/?category=1')).toHaveLength(1))
     await openEditorFor(user)
@@ -5658,6 +5801,7 @@ describe('transaction editing independent review defects', () => {
     await screen.findByText('Groceries')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Account'), '1')
     await waitFor(() =>
       expect(calls(mock, '/api/transactions/?account=1')).toHaveLength(1),
@@ -5713,6 +5857,7 @@ describe('transaction editing independent review defects', () => {
     await screen.findByText('Groceries')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Category'), '2')
     await waitFor(() =>
       expect(calls(mock, '/api/transactions/?category=2')).toHaveLength(1),
@@ -5767,6 +5912,7 @@ describe('transaction editing independent review defects', () => {
     renderApp('/transactions')
     await screen.findByText('Groceries')
 
+    await openFilters()
     fireEvent.change(screen.getByLabelText('Start date'), {
       target: { value: '2026-09-01' },
     })
@@ -5823,6 +5969,7 @@ describe('transaction editing independent review defects', () => {
     await screen.findByText('Groceries')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await openEditorFor(user, 0)
     const noteInput = screen.getByLabelText('Edit transaction note')
     await user.clear(noteInput)
@@ -5839,9 +5986,11 @@ describe('transaction editing independent review defects', () => {
     }
     expect(screen.getByLabelText('Start date')).toBeDisabled()
     expect(screen.getByLabelText('End date')).toBeDisabled()
+    await openAddTransaction(user)
     expect(
       screen.getByRole('button', { name: 'Create transaction' }),
     ).toBeDisabled()
+    await closeAddTransaction(user)
     const listsBefore = transactionRequests(mock)
     fireEvent.click(typeFilterButton('Expense'))
     expect(typeFilterButton('All')).toHaveAttribute('aria-pressed', 'true')
@@ -5893,6 +6042,7 @@ describe('transaction editing independent review defects', () => {
     await screen.findByText('Groceries')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await openEditorFor(user, 0)
     const noteInput = screen.getByLabelText('Edit transaction note')
     await user.clear(noteInput)
@@ -5975,6 +6125,7 @@ describe('transaction editing independent review defects', () => {
 
     expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
 
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Account'), '1')
     await waitFor(() =>
       expect(calls(mock, '/api/transactions/?account=1')).toHaveLength(1),
@@ -6339,21 +6490,26 @@ describe('transaction editing independent review defects', () => {
     renderApp('/transactions')
     await screen.findByText('Groceries')
 
+    await openAddTransaction()
     expect(
       screen.getByRole('button', { name: 'Create transaction' }),
     ).toBeEnabled()
 
     const user = userEvent.setup()
+    await closeAddTransaction(user)
     await openEditorFor(user, 0)
+    await openAddTransaction(user)
     expect(
       screen.getByRole('button', { name: 'Create transaction' }),
     ).toBeDisabled()
 
+    await closeAddTransaction(user)
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     const editButton = await screen.findByRole('button', {
       name: /^Edit transaction /,
     })
     expect(editButton).toHaveAttribute('id', 'transaction-edit-1')
+    await openAddTransaction(user)
     expect(
       screen.getByRole('button', { name: 'Create transaction' }),
     ).toBeEnabled()
@@ -6376,6 +6532,7 @@ describe('transaction editing independent review defects', () => {
     await screen.findByText('Groceries')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await openEditorFor(user, 0)
 
     expect(screen.getByLabelText('Account')).toBeDisabled()
@@ -6448,6 +6605,7 @@ describe('transaction editing independent review defects', () => {
     await screen.findByText('Groceries')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await openEditorFor(user, 0)
     const noteInput = screen.getByLabelText('Edit transaction note')
     await user.clear(noteInput)
@@ -6541,6 +6699,7 @@ describe('transaction editing independent review defects', () => {
     await screen.findByText('Groceries')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await openEditorFor(user, 0)
 
     expect(screen.getByLabelText('Account')).toBeDisabled()
@@ -6592,6 +6751,7 @@ describe('transaction editing independent review defects', () => {
     await user.clear(noteInput)
     await user.type(noteInput, 'Draft under edit')
 
+    await openAddTransaction(user)
     await fillValidCreateForm(user, {
       account: '1',
       category: '2',
@@ -6612,6 +6772,7 @@ describe('transaction editing independent review defects', () => {
 
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
     expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(0)
+    await closeAddTransaction(user)
     expect(calls(mock, '/api/transactions/')).toHaveLength(1)
     expect(
       screen.getByRole('button', { name: 'Save changes' }),
@@ -7026,6 +7187,7 @@ describe('transaction deletion', () => {
     await screen.findByText('Monthly paycheck')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await openDeleteFor(user, 0)
 
     expect(screen.getByLabelText('Account')).toBeDisabled()
@@ -7035,7 +7197,9 @@ describe('transaction deletion', () => {
     }
     expect(screen.getByLabelText('Start date')).toBeDisabled()
     expect(screen.getByLabelText('End date')).toBeDisabled()
+    await openAddTransaction(user)
     expect(screen.getByRole('button', { name: 'Create transaction' })).toBeDisabled()
+    await closeAddTransaction(user)
     expect(screen.getByText(/Finish or cancel your delet/i)).toBeInTheDocument()
     expect(document.querySelector('.transaction-filters')).toHaveAttribute(
       'aria-describedby',
@@ -7455,7 +7619,7 @@ describe('transactions result summary', () => {
     expect(document.querySelector('.transactions-summary-money-out')).toBeNull()
   })
 
-  it('shows the scope caption even when every row is settled', async () => {
+  it('explains which amounts count on demand even when every row is settled', async () => {
     installFetchMock(
       authenticatedTransactionsHandler(
         () => jsonResponse(serverOrderedTransactions()),
@@ -7465,11 +7629,15 @@ describe('transactions result summary', () => {
     renderApp('/transactions')
 
     await screen.findByText('Monthly paycheck')
+    const info = screen.getByRole('button', { name: 'How totals work' })
+    expect(info).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(info)
+    expect(info).toHaveAttribute('aria-expanded', 'true')
     expect(
       screen.getByText(
         'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Refunds count as money in here. Dashboard, Cash Flow, and budgets exclude transfers and subtract refunds from spending.',
       ),
-    ).toBeInTheDocument()
+    ).toBeVisible()
   })
 
   it('sums large money values exactly without floating-point drift', async () => {
@@ -7906,6 +8074,7 @@ describe('transactions filter clearing', () => {
     await screen.findByText('Monthly paycheck')
 
     const user = userEvent.setup()
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Account'), '2')
     await user.selectOptions(screen.getByLabelText('Category'), '3')
     await chooseTypeFilter(user, 'Income')
@@ -7961,6 +8130,7 @@ describe('transactions filter clearing', () => {
     ).not.toBeInTheDocument()
 
     const user = userEvent.setup()
+    await openFilters(user)
     await user.selectOptions(screen.getByLabelText('Account'), '2')
     expect(
       await screen.findByRole('button', { name: 'Clear all filters' }),
@@ -8203,7 +8373,7 @@ describe('transactions CSV export', () => {
 
       await user.keyboard('{Enter}')
       await waitFor(() => expect(screen.queryByText('Weekly groceries run')).not.toBeInTheDocument())
-      expect(screen.getByText('Bank description: Corner Coffee Roasters')).toBeInTheDocument()
+      expect(screen.getByText('Corner Coffee Roasters')).toHaveClass('transactions-title')
       expect(button).toBeEnabled()
       const beforeDownload = mock.mock.calls.length
       await user.click(button)
@@ -8242,6 +8412,7 @@ describe('transactions CSV export', () => {
       await screen.findByText('Monthly paycheck')
 
       const user = userEvent.setup()
+      await openFilters(user)
       await user.selectOptions(screen.getByLabelText('Account'), '2')
 
       expect(exportButton()).toBeDisabled()
@@ -8378,6 +8549,7 @@ describe('transactions CSV export', () => {
     await screen.findByText('Monthly paycheck')
     expect(exportButton()).toBeEnabled()
 
+    await openFilters()
     fireEvent.change(screen.getByLabelText('Start date'), {
       target: { value: '2026-09-30' },
     })

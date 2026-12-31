@@ -128,10 +128,16 @@ function categoriesWithArchived() {
   ]
 }
 
+async function openBudgetSheet(user = userEvent.setup()) {
+  await user.click(await screen.findByRole('link', { name: 'Add budget' }))
+  return screen.getByRole('dialog', { name: 'Add budget' })
+}
+
 async function fillValidCreateForm(
   user: ReturnType<typeof userEvent.setup>,
   overrides: { category?: string; month?: string; budgeted?: string } = {},
 ) {
+  await openBudgetSheet(user)
   if (overrides.category !== undefined) {
     await user.selectOptions(
       screen.getByLabelText('New budget category'),
@@ -235,6 +241,65 @@ describe('budgets list', () => {
     expect(screen.queryByText('30')).not.toBeInTheDocument()
     expect(screen.queryByText('10')).not.toBeInTheDocument()
     expect(screen.queryByText('20')).not.toBeInTheDocument()
+  })
+
+  it('sums exact cents by month, includes archived categories and labels the usage ring', async () => {
+    installFetchMock(
+      authenticatedBudgetsHandler(
+        () => jsonResponse([
+          budgetFixture({ id: 1, budgeted: '10.01', spent: '8.99', remaining: '1.02' }),
+          budgetFixture({ id: 2, category: 4, budgeted: '9.99', spent: '-0.99', remaining: '10.98' }),
+          budgetFixture({ id: 3, month: '2026-08-01', spent: '325.00', remaining: '-25.00' }),
+        ]),
+        { categories: categoriesWithArchived() },
+      ),
+    )
+    renderApp('/budgets')
+
+    const september = within(await screen.findByRole('region', { name: 'September 2026' }))
+    expect(september.getByText('$8.00 spent of $20.00')).toBeInTheDocument()
+    expect(september.getByText('$12.00 left')).toBeInTheDocument()
+    expect(september.getByText('Archived')).toBeInTheDocument()
+    expect(september.getByRole('img', { name: '40% of budget spent' })).toBeInTheDocument()
+    const august = within(screen.getByRole('region', { name: 'August 2026' }))
+    expect(august.getByText('$25.00 over budget')).toBeInTheDocument()
+    expect(august.getByRole('img', { name: '108% of budget spent' })).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Budget month'), { target: { value: '2026-09' } })
+    expect(screen.queryByRole('region', { name: 'August 2026' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'All months' }))
+    expect(screen.getByRole('region', { name: 'August 2026' })).toBeInTheDocument()
+  })
+
+  it('replaces the monthly usage ring with a refund summary for net credits', async () => {
+    installFetchMock(
+      authenticatedBudgetsHandler(() =>
+        jsonResponse([budgetFixture({ spent: '-25.00', remaining: '325.00' })]),
+      ),
+    )
+    renderApp('/budgets')
+
+    const month = within(await screen.findByRole('region', { name: 'September 2026' }))
+    expect(month.getByText('$25.00 net refunds · $300.00 budgeted')).toBeInTheDocument()
+    expect(month.getByText('$325.00 left')).toBeInTheDocument()
+    expect(month.queryByRole('img', { name: /of budget spent/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps rounded usage on the correct side of the budget limit', async () => {
+    installFetchMock(
+      authenticatedBudgetsHandler(() =>
+        jsonResponse([
+          budgetFixture({ id: 1, spent: '299.99', remaining: '0.01' }),
+          budgetFixture({ id: 2, month: '2026-08-01', spent: '300.01', remaining: '-0.01' }),
+          budgetFixture({ id: 3, month: '2026-07-01', spent: '0.01', remaining: '299.99' }),
+        ]),
+      ),
+    )
+    renderApp('/budgets')
+
+    expect(await screen.findByRole('img', { name: '>99% of budget spent' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '>100% of budget spent' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '<1% of budget spent' })).toBeInTheDocument()
   })
 
   it('gives every budget row a compact row hook with category-first identity while keeping exact values and actions', async () => {
@@ -446,10 +511,12 @@ describe('budgets list', () => {
     ).not.toBeInTheDocument()
 
     const user = userEvent.setup()
+    await openBudgetSheet(user)
     fireEvent.change(screen.getByLabelText('Month'), {
       target: { value: '2026-09' },
     })
     await user.type(screen.getByLabelText('Budgeted amount'), '300.00')
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByText(/no budgets exist yet/i)).toBeInTheDocument()
@@ -653,7 +720,9 @@ describe('budget month filter', () => {
     expect(december.getByText('$150.00')).toBeInTheDocument()
     expect(december.getByText('$50.00')).toBeInTheDocument()
 
+    await openBudgetSheet()
     fireEvent.change(draft, { target: { value: '2026-11' } })
+    await userEvent.keyboard('{Escape}')
     fireEvent.change(filter, { target: { value: '2027-01' } })
     const january = within(screen.getByRole('listitem'))
     expect(january.getByText('January 2027')).toBeInTheDocument()
@@ -666,10 +735,12 @@ describe('budget month filter', () => {
     installFetchMock(authenticatedBudgetsHandler(() => jsonResponse([])))
     renderApp('/budgets')
     await screen.findByText(/no budgets exist yet/i)
+    await openBudgetSheet()
     fireEvent.click(screen.getByRole('button', { name: 'Create budget' }))
     const draft = screen.getByLabelText('Month')
     expect(draft).toHaveAttribute('aria-invalid', 'true')
 
+    await userEvent.keyboard('{Escape}')
     fireEvent.change(screen.getByLabelText('Budget month'), {
       target: { value: '2027-02' },
     })
@@ -831,6 +902,9 @@ describe('budgets workspace shell', () => {
     expect(collection).toHaveClass('budgets-collection')
     expect(within(collection).getAllByRole('listitem')).toHaveLength(3)
 
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const sheet = await openBudgetSheet()
+    expect(sheet).toBeVisible()
     const addHeading = screen.getByRole('heading', { name: 'Add budget' })
     expect(addHeading).toHaveAttribute('id', 'budget-create-heading')
     expect(addHeading).toHaveAttribute('tabindex', '-1')
@@ -854,6 +928,7 @@ describe('budget creation form', () => {
     )
     renderApp('/budgets')
 
+    await openBudgetSheet()
     expect(await screen.findByRole('option', { name })).toBeInTheDocument()
     const list = screen.getByRole('region', { name: 'Category budgets' })
     expect(within(list).getByText(name)).toBeInTheDocument()
@@ -867,6 +942,7 @@ describe('budget creation form', () => {
     )
     renderApp('/budgets')
 
+    await openBudgetSheet()
     const heading = await screen.findByRole('heading', { name: 'Add budget' })
     expect(await screen.findByText(/no budgets exist yet/i)).toBeInTheDocument()
     const emptyState = screen.getByText(/no budgets exist yet/i)
@@ -912,6 +988,11 @@ describe('budget creation form', () => {
     renderApp('/budgets')
     await screen.findByText(/no budgets exist yet/i)
 
+    expect(screen.getByRole('link', { name: 'Add an expense category' })).toHaveAttribute(
+      'href',
+      '/categories#add-category-heading',
+    )
+    await openBudgetSheet()
     expect(
       await screen.findByText(
         'Create an active expense category before adding budgets.',
@@ -1016,6 +1097,7 @@ describe('budget creation form', () => {
     renderApp('/budgets')
     await screen.findByText(/no budgets exist yet/i)
 
+    await openBudgetSheet()
     await userEvent.click(screen.getByRole('button', { name: 'Create budget' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Please check the highlighted fields.',
@@ -1070,6 +1152,8 @@ describe('budget creation form', () => {
     await user.click(screen.getByRole('button', { name: 'Create budget' }))
 
     expect(await screen.findByText('Budget created.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add budget' })).toHaveFocus()
     expect(requestLog(mock)).toEqual([
       'GET /api/auth/me/',
       'GET /api/categories/',
@@ -1302,9 +1386,11 @@ describe('budget creation form', () => {
     expect(screen.queryByText('Server exploded.')).not.toBeInTheDocument()
     expect(screen.queryByText('Budget created.')).not.toBeInTheDocument()
     expect(screen.queryByText('Budget updated.')).not.toBeInTheDocument()
+    await openBudgetSheet(user)
     expect(screen.getByRole('button', { name: 'Create budget' })).toBeEnabled()
     expect(calls(mock, '/api/budgets/')).toHaveLength(2)
 
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByText('September 2026')).toBeInTheDocument()
@@ -1640,7 +1726,7 @@ describe('budget inline editing controls', () => {
 
     expect(screen.getByLabelText('Edit budget category')).toHaveValue('4')
     expect(screen.getByLabelText('Edit budget month')).toHaveValue('2026-08')
-    expect(screen.getByLabelText('Edit budget budgeted amount')).toHaveValue(
+    expect(screen.getByLabelText('Edit budget amount')).toHaveValue(
       '9999999999.99',
     )
     const options = within(
@@ -1672,7 +1758,7 @@ describe('budget inline editing controls', () => {
 
     expect(screen.getByLabelText('Edit budget category')).toHaveValue('2')
     expect(screen.getByLabelText('Edit budget month')).toHaveValue('2026-09')
-    expect(screen.getByLabelText('Edit budget budgeted amount')).toHaveValue(
+    expect(screen.getByLabelText('Edit budget amount')).toHaveValue(
       '300.00',
     )
     const options = within(
@@ -1700,6 +1786,7 @@ describe('budget inline editing controls', () => {
     expect(
       budgetActionButton('edit', 20),
     ).toBeDisabled()
+    await openBudgetSheet(user)
     expect(screen.getByRole('button', { name: 'Create budget' })).toBeDisabled()
     expect(
       screen.getByText(
@@ -1876,7 +1963,7 @@ describe('budget edit PATCH bodies', () => {
         return jsonResponse({}, 404)
       }, { categories: defaultCategories() }),
     )
-    const input = screen.getByLabelText('Edit budget budgeted amount')
+    const input = screen.getByLabelText('Edit budget amount')
     await user.clear(input)
     await user.type(input, '450.00')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -1921,7 +2008,7 @@ describe('budget edit PATCH bodies', () => {
     fireEvent.change(screen.getByLabelText('Edit budget month'), {
       target: { value: '2026-10' },
     })
-    const input = screen.getByLabelText('Edit budget budgeted amount')
+    const input = screen.getByLabelText('Edit budget amount')
     await user.clear(input)
     await user.type(input, '450.00')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -1969,7 +2056,7 @@ describe('budget edit PATCH bodies', () => {
     await screen.findByText('August 2026')
     const user = userEvent.setup()
     await user.click(budgetActionButton('edit', 20))
-    const input = screen.getByLabelText('Edit budget budgeted amount')
+    const input = screen.getByLabelText('Edit budget amount')
     await user.clear(input)
     await user.type(input, '100.00')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -2002,7 +2089,7 @@ describe('budget edit PATCH bodies', () => {
     expect(select).toHaveAttribute('aria-invalid', 'true')
     expect(calls(mock, '/api/budgets/20/', 'PATCH')).toHaveLength(0)
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
-    expect(screen.getByLabelText('Edit budget budgeted amount')).toHaveValue(
+    expect(screen.getByLabelText('Edit budget amount')).toHaveValue(
       '9999999999.99',
     )
   })
@@ -2051,7 +2138,7 @@ describe('budget edit validation', () => {
       'aria-invalid',
       'true',
     )
-    expect(screen.getByLabelText('Edit budget budgeted amount')).toHaveValue('300.00')
+    expect(screen.getByLabelText('Edit budget amount')).toHaveValue('300.00')
     expect(calls(mock, '/api/budgets/10/', 'PATCH')).toHaveLength(0)
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
   })
@@ -2073,17 +2160,17 @@ describe('budget edit validation', () => {
     await screen.findByText('September 2026')
     const user = userEvent.setup()
     await user.click(budgetActionButton('edit', 10))
-    fireEvent.change(screen.getByLabelText('Edit budget budgeted amount'), {
+    fireEvent.change(screen.getByLabelText('Edit budget amount'), {
       target: { value: budgeted },
     })
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
     expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(screen.getByLabelText('Edit budget budgeted amount')).toHaveAttribute(
+    expect(screen.getByLabelText('Edit budget amount')).toHaveAttribute(
       'aria-invalid',
       'true',
     )
-    expect(screen.getByLabelText('Edit budget budgeted amount')).toHaveValue(budgeted)
+    expect(screen.getByLabelText('Edit budget amount')).toHaveValue(budgeted)
     expect(calls(mock, '/api/budgets/10/', 'PATCH')).toHaveLength(0)
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
   })
@@ -3042,6 +3129,7 @@ describe('budget permanent deletion', () => {
       document.getElementById('budget-edit-10'),
     ).not.toBeInTheDocument()
     expect(budgetActionButton('delete', 20)).toBeDisabled()
+    await openBudgetSheet(user)
     expect(screen.getByRole('button', { name: 'Create budget' })).toBeDisabled()
     expect(screen.getByLabelText('Budget month')).toBeDisabled()
     expect(
@@ -3552,6 +3640,7 @@ describe('budget permanent deletion', () => {
       'Deleting budget…',
     )
 
+    await openBudgetSheet(user)
     expect(screen.getByRole('button', { name: 'Create budget' })).toBeDisabled()
     expect(budgetActionButton('edit', 20)).toBeDisabled()
     expect(budgetActionButton('delete', 20)).toBeDisabled()
@@ -3569,6 +3658,7 @@ describe('budget permanent deletion', () => {
     expect(calls(mock, '/api/budgets/', 'POST')).toHaveLength(0)
     expect(calls(mock, '/api/budgets/')).toHaveLength(listsBefore)
 
+    await user.keyboard('{Escape}')
     await act(async () => {
       pending.resolve(jsonResponse({ detail: 'Server exploded.' }, 500))
     })

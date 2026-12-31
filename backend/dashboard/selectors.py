@@ -1,8 +1,8 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db.models import Count, DecimalField, Q, Sum
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncMonth
 
 from accounts.selectors import owned_accounts_with_balances
 from budgets.selectors import budgets_with_spending
@@ -50,20 +50,25 @@ def total_balance(user):
     )
 
 
-def _report_totals(rows):
-    return rows.aggregate(
-        income_total=Sum(
+def _owned_report_rows(user):
+    """Exclude mismatched account or category owners, retaining archived links."""
+    return reporting_transactions(user).filter(account__user=user, category__user=user)
+
+
+def _report_aggregates():
+    return {
+        "income": Sum(
             "report_amount",
             filter=Q(report_type=TransactionType.INCOME),
             default=Decimal("0.00"),
         ),
-        expense_total=Sum(
+        "expenses": Sum(
             "report_amount",
             filter=Q(report_type=TransactionType.EXPENSE),
             default=Decimal("0.00"),
         ),
-        transaction_count=Count("id"),
-    )
+        "transaction_count": Count("id"),
+    }
 
 
 def current_month_totals(user, month_start, next_month_start):
@@ -73,12 +78,38 @@ def current_month_totals(user, month_start, next_month_start):
     on not-yet-anchored linked accounts, and user-confirmed transfer legs
     never move month totals.
     """
-    totals = _report_totals(
-        reporting_transactions(user).filter(
-            date__gte=month_start, date__lt=next_month_start
-        )
+    rows = _owned_report_rows(user).filter(
+        date__gte=month_start, date__lt=next_month_start
     )
-    return totals["income_total"], totals["expense_total"]
+    totals = rows.aggregate(**_report_aggregates())
+    return totals["income"], totals["expenses"]
+
+
+def dashboard_trend(user, month_key):
+    """Six cash-flow months through month_key, clipped at January 0001."""
+    last_month, next_month = month_bounds_for_key(month_key)
+    end = next_month - timedelta(days=1) if next_month else date.max
+    months = [last_month]
+    while len(months) < 6 and months[-1] > date.min:
+        months.append((months[-1] - timedelta(days=1)).replace(day=1))
+
+    grouped = (
+        _owned_report_rows(user)
+        .filter(date__range=(months[-1], end))
+        .values(month=TruncMonth("date"))
+        .annotate(**_report_aggregates())
+        .order_by()
+    )
+    totals = {row["month"]: row for row in grouped}
+    empty = {
+        "income": Decimal("0.00"),
+        "expenses": Decimal("0.00"),
+        "transaction_count": 0,
+    }
+    return [
+        {**totals.get(month, empty), "month": month.isoformat()[:7]}
+        for month in reversed(months)
+    ]
 
 
 def budget_totals(user, month_start):
@@ -118,16 +149,10 @@ def cash_flow_summary(user, month_key):
 
     `month_key` is a validated ``YYYY-MM`` string. Applies the shared
     reporting predicate so provider lifecycle rows, rows on not-yet-anchored
-    linked accounts, and user-confirmed transfer legs never count. The
-    category join is restricted to the
-    owner's own categories so a defensively malformed cross-user row can
-    neither move a total nor leak a foreign category name.
+    linked accounts, and user-confirmed transfer legs never count.
     """
     month_start, next_month_start = month_bounds_for_key(month_key)
-    rows = reporting_transactions(user).filter(
-        category__user=user,
-        date__gte=month_start,
-    )
+    rows = _owned_report_rows(user).filter(date__gte=month_start)
     if next_month_start is None:
         rows = rows.filter(
             date__year=month_start.year,
@@ -135,9 +160,9 @@ def cash_flow_summary(user, month_key):
         )
     else:
         rows = rows.filter(date__lt=next_month_start)
-    totals = _report_totals(rows)
-    income_total = totals["income_total"]
-    expense_total = totals["expense_total"]
+    totals = rows.aggregate(**_report_aggregates())
+    income_total = totals["income"]
+    expense_total = totals["expenses"]
 
     grouped = (
         rows.values(

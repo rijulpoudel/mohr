@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PlaidLinkError } from 'react-plaid-link'
+import { Link } from 'react-router-dom'
 import { type AccountType } from '../api/accounts'
 import {
   completePlaidUpdate,
@@ -31,6 +32,7 @@ import {
   type BankLink,
   type InitialLink,
 } from '../api/plaidFlow'
+import styles from './ConnectionsScreen.module.css'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const STILL_IMPORTING_MESSAGE =
@@ -212,21 +214,23 @@ function ConnectionCard({
   }, [confirmingDisconnect])
 
   return (
-    <li className="connection-item">
-      <div className="connection-main">
+    <li className={`sheet ${styles.card}`}>
+      <div className={styles.heading}>
+        <svg className={styles.bank} aria-hidden="true" viewBox="0 0 24 24">
+          <path d="m2 8 10-5 10 5v1H2zM5 12v5m5-5v5m4-5v5m5-5v5M2 20h20" />
+        </svg>
         <h3
-          className="connection-name"
           id={`connection-heading-${connection.id}`}
           tabIndex={-1}
         >
           {connection.institution_name}
         </h3>
-        <span className="connection-status">
+        <span className={styles.status} data-state={connection.status}>
           {CONNECTION_STATUS_LABELS[connection.status]}
         </span>
       </div>
-      <dl className="connection-details">
-        <div className="connection-detail">
+      <dl className={styles.details}>
+        <div>
           <dt>Last sync</dt>
           <dd>
             {connection.last_synced_at === null ? (
@@ -239,190 +243,33 @@ function ConnectionCard({
           </dd>
         </div>
         {syncStatus !== null && (
-          <div className="connection-detail">
+          <div>
             <dt>Sync status</dt>
             <dd>{syncStatus}</dd>
           </div>
         )}
       </dl>
-      {connection.status === 'active' && (
-        <div className="connection-sync">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            aria-label={`Sync now for ${connection.institution_name}`}
-            disabled={locked}
-            onClick={() => onSync(connection.id)}
-          >
-            Sync now
-          </button>
-          {noticeForConnection?.status === 'in-flight' && (
-            <p role="status" className="connection-note">
-              Syncing {connection.institution_name}…
-            </p>
-          )}
-          {noticeForConnection?.status === 'done' && (
-            <p role="status" className="connection-note">
-              {syncSummaryMessage({
-                added: noticeForConnection.added,
-                modified: noticeForConnection.modified,
-                removed: noticeForConnection.removed,
-              })}
-            </p>
-          )}
-          {noticeForConnection?.status === 'processing' && (
-            <p role="status" className="connection-note">
-              {STILL_IMPORTING_MESSAGE}
-            </p>
-          )}
-          {noticeForConnection?.status === 'error' && (
-            <div className="error-summary" role="alert">
-              <p>{noticeForConnection.message}</p>
-              <button
-                type="button"
-                className="btn"
-                aria-label={`Retry sync for ${connection.institution_name}`}
-                disabled={locked}
-                onClick={() => onSync(connection.id)}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      {onReconnect && (canReconnect(connection.status) || reconnectNoticeForConnection) && (
-        <div className="connection-sync">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            aria-label={`Reconnect ${connection.institution_name}`}
-            disabled={locked}
-            onClick={() => onReconnect(connection.id)}
-          >
-            Reconnect
-          </button>
-          {reconnectNoticeForConnection?.status === 'preparing' && (
-            <p role="status" className="connection-note">
-              Preparing {connection.institution_name} for reconnection…
-            </p>
-          )}
-          {reconnectNoticeForConnection?.status === 'linking' && (
-            <p role="status" className="connection-note">
-              Complete the reconnection for {connection.institution_name} in the
-              bank window…
-            </p>
-          )}
-          {reconnectNoticeForConnection?.status === 'completing' && (
-            <p role="status" className="connection-note">
-              {VERIFYING_REPAIRED_MESSAGE}
-            </p>
-          )}
-          {reconnectNoticeForConnection?.status === 'error' && (
-            <div className="error-summary" role="alert">
-              <p>{reconnectNoticeForConnection.message}</p>
-              <button
-                type="button"
-                className="btn"
-                aria-label={`Retry reconnect for ${connection.institution_name}`}
-                disabled={locked}
-                onClick={() => onReconnect(connection.id)}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      {connection.status !== 'disconnected' &&
-        (confirmingDisconnect ? (
-          <div
-            role="group"
-            aria-label={`Disconnect ${connection.institution_name} confirmation`}
-            className="connection-confirm"
-          >
-            <p>
-              Disconnect {connection.institution_name}? Linked Mohr accounts will
-              be archived. Imported history is kept. This connection will stop
-              syncing.
-            </p>
-            {disconnectNoticeForConnection?.status === 'in-flight' && (
-              <p role="status" className="connection-note">
-                Disconnecting {connection.institution_name}…
-              </p>
-            )}
-            {disconnectNoticeForConnection?.status === 'error' && (
-              <div className="error-summary" role="alert">
-                <p>{disconnectNoticeForConnection.message}</p>
-                <button
-                  type="button"
-                  className="btn"
-                  aria-label={`Retry disconnect for ${connection.institution_name}`}
-                  disabled={mutationInFlight !== null}
-                  onClick={() => onRetryDisconnect(connection.id)}
-                >
-                  Retry
-                </button>
-              </div>
-            )}
-            <div className="connection-confirm-actions">
-              <button
-                type="button"
-                className="btn"
-                ref={cancelRef}
-                disabled={mutationInFlight !== null}
-                onClick={() => {
-                  restoreAfterCancelRef.current = true
-                  onCancelDisconnect(connection.id)
-                }}
-              >
-                Cancel
-              </button>
-<button
-                type="button"
-                className="btn btn-danger"
-                disabled={mutationInFlight !== null}
-                onClick={() => onConfirmDisconnect(connection.id)}
-              >
-                Disconnect
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="connection-sync">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              aria-label={`Disconnect ${connection.institution_name}`}
-              ref={disconnectButtonRef}
-              disabled={locked}
-              onClick={() => onOpenDisconnect(connection.id)}
-            >
-              Disconnect
-            </button>
-          </div>
-        ))}
       {connection.status === 'active' && accountPending && (
-        <p className="connection-note">{INITIAL_IMPORT_MESSAGE}</p>
+        <p className={styles.note}>{INITIAL_IMPORT_MESSAGE}</p>
       )}
       {connection.linked_accounts.length > 0 && (
         <ul
-          className="connection-accounts"
+          className={styles.accounts}
           aria-label={`Accounts linked to ${connection.institution_name}`}
         >
           {connection.linked_accounts.map((account) => (
-            <li key={account.id} className="connection-account">
-              <span className="connection-account-name">{account.name}</span>
-              <span className="connection-account-meta">
-                {ACCOUNT_TYPE_LABELS[account.account_type]}
-              </span>
-              {account.mask !== '' && (
-                <span className="connection-account-meta">
-                  Ending in {account.mask}
-                </span>
-              )}
+            <li key={account.id} className={styles.account}>
+              <svg className={styles.symbol} aria-hidden="true" viewBox="0 0 24 24">
+                <rect x="2" y="5" width="20" height="14" rx="3" />
+                <path d="M2 10h20m-16 5h3" />
+              </svg>
+              <div className={styles.accountIdentity}>
+                <strong>{account.name}</strong>
+                <span>{ACCOUNT_TYPE_LABELS[account.account_type]}</span>
+                {account.mask !== '' && <span>Ending in {account.mask}</span>}
+              </div>
               {account.sync_pending && (
-                <span className="connection-account-meta connection-account-pending">
+                <span className={styles.pending}>
                   Balance pending
                 </span>
               )}
@@ -430,6 +277,168 @@ function ConnectionCard({
           ))}
         </ul>
       )}
+      <div className={styles.actions}>
+        {connection.status === 'active' && (
+          <div className={styles.operation}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-label={`Sync now for ${connection.institution_name}`}
+              disabled={locked}
+              onClick={() => onSync(connection.id)}
+            >
+              <svg className={styles.symbol} aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 10a9 9 0 0 1 15-4l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 4l-3-3m0 6v-6h6" />
+              </svg>
+              Sync now
+            </button>
+            {noticeForConnection?.status === 'in-flight' && (
+              <p role="status" className={styles.note}>
+                Syncing {connection.institution_name}…
+              </p>
+            )}
+            {noticeForConnection?.status === 'done' && (
+              <p role="status" className={styles.note}>
+                {syncSummaryMessage({
+                  added: noticeForConnection.added,
+                  modified: noticeForConnection.modified,
+                  removed: noticeForConnection.removed,
+                })}
+              </p>
+            )}
+            {noticeForConnection?.status === 'processing' && (
+              <p role="status" className={styles.note}>
+                {STILL_IMPORTING_MESSAGE}
+              </p>
+            )}
+            {noticeForConnection?.status === 'error' && (
+              <div className="error-summary" role="alert">
+                <p>{noticeForConnection.message}</p>
+                <button
+                  type="button"
+                  className="btn"
+                  aria-label={`Retry sync for ${connection.institution_name}`}
+                  disabled={locked}
+                  onClick={() => onSync(connection.id)}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {onReconnect && (canReconnect(connection.status) || reconnectNoticeForConnection) && (
+          <div className={styles.operation}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-label={`Reconnect ${connection.institution_name}`}
+              disabled={locked}
+              onClick={() => onReconnect(connection.id)}
+            >
+              Reconnect
+            </button>
+            {reconnectNoticeForConnection?.status === 'preparing' && (
+              <p role="status" className={styles.note}>
+                Preparing {connection.institution_name} for reconnection…
+              </p>
+            )}
+            {reconnectNoticeForConnection?.status === 'linking' && (
+              <p role="status" className={styles.note}>
+                Complete the reconnection for {connection.institution_name} in the
+                bank window…
+              </p>
+            )}
+            {reconnectNoticeForConnection?.status === 'completing' && (
+              <p role="status" className={styles.note}>
+                {VERIFYING_REPAIRED_MESSAGE}
+              </p>
+            )}
+            {reconnectNoticeForConnection?.status === 'error' && (
+              <div className="error-summary" role="alert">
+                <p>{reconnectNoticeForConnection.message}</p>
+                <button
+                  type="button"
+                  className="btn"
+                  aria-label={`Retry reconnect for ${connection.institution_name}`}
+                  disabled={locked}
+                  onClick={() => onReconnect(connection.id)}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {connection.status !== 'disconnected' &&
+          (confirmingDisconnect ? (
+            <div
+              role="group"
+              aria-label={`Disconnect ${connection.institution_name} confirmation`}
+              className={styles.confirm}
+            >
+              <p>
+                Disconnect {connection.institution_name}? Linked Mohr accounts will
+                be archived. Imported history is kept. This connection will stop
+                syncing.
+              </p>
+              {disconnectNoticeForConnection?.status === 'in-flight' && (
+                <p role="status" className={styles.note}>
+                  Disconnecting {connection.institution_name}…
+                </p>
+              )}
+              {disconnectNoticeForConnection?.status === 'error' && (
+                <div className="error-summary" role="alert">
+                  <p>{disconnectNoticeForConnection.message}</p>
+                  <button
+                    type="button"
+                    className="btn"
+                    aria-label={`Retry disconnect for ${connection.institution_name}`}
+                    disabled={mutationInFlight !== null}
+                    onClick={() => onRetryDisconnect(connection.id)}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+              <div className={styles.confirmActions}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  ref={cancelRef}
+                  disabled={mutationInFlight !== null}
+                  onClick={() => {
+                    restoreAfterCancelRef.current = true
+                    onCancelDisconnect(connection.id)
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-danger ${styles.danger}`}
+                  disabled={mutationInFlight !== null}
+                  onClick={() => onConfirmDisconnect(connection.id)}
+                >
+                  Disconnect
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className={styles.operation}>
+              <button
+                type="button"
+                className={`btn btn-secondary ${styles.disconnect}`}
+                aria-label={`Disconnect ${connection.institution_name}`}
+                ref={disconnectButtonRef}
+                disabled={locked}
+                onClick={() => onOpenDisconnect(connection.id)}
+              >
+                Disconnect
+              </button>
+            </div>
+          ))}
+      </div>
     </li>
   )
 }
@@ -817,8 +826,12 @@ export function ConnectionsScreen() {
   if (state.status === 'loading') {
     return (
       <div className="screen">
-        <h2>Connections</h2>
-        <p role="status">Loading your connections…</p>
+        <header className="page-heading">
+          <div>
+            <h2>Connections</h2>
+          </div>
+        </header>
+        <p role="status" className="notice">Loading your connections…</p>
       </div>
     )
   }
@@ -826,7 +839,11 @@ export function ConnectionsScreen() {
   if (state.status === 'error') {
     return (
       <div className="screen">
-        <h2>Connections</h2>
+        <header className="page-heading">
+          <div>
+            <h2>Connections</h2>
+          </div>
+        </header>
         <div className="error-summary" role="alert">
           <p>{state.message}</p>
           <button type="button" className="btn" onClick={handleRetry}>
@@ -839,7 +856,7 @@ export function ConnectionsScreen() {
 
   return (
     <div
-      className="screen"
+      className={`screen ${styles.page}`}
       // Capture runs before the child's own click handler, so a user click that
       // starts any mutation (including a keyboard-generated Connect click)
       // discards a pending disconnect focus intent before a handler can re-arm
@@ -848,7 +865,14 @@ export function ConnectionsScreen() {
         disconnectFocusRef.current = null
       }}
     >
-      <h2>Connections</h2>
+      <header className="page-heading">
+        <div>
+          <h2>Connections</h2>
+          {state.connections.length > 0 && (
+            <p className="page-subtitle">Review linked accounts and see when each bank last synced.</p>
+          )}
+        </div>
+      </header>
       <ConnectBankButton
         configuration={state.configuration}
         reconnecting={mutationInFlight?.kind === 'reconnect'}
@@ -866,12 +890,35 @@ export function ConnectionsScreen() {
         />
       )}
       {state.connections.length === 0 ? (
-        <section className="connections-empty" aria-labelledby="connections-empty-title">
+        <section className={`sheet ${styles.empty}`} aria-labelledby="connections-empty-title">
+          <svg className={styles.illustration} aria-hidden="true" viewBox="0 0 152 68">
+            <g transform="rotate(-9 33 34)">
+              <rect x="7" y="9" width="51" height="46" rx="10" />
+              <path d="m20 28 12.5-6L45 28v2H20zM24 34v7m5-7v7m7-7v7m5-7v7M20 45h25" />
+            </g>
+            <path d="M65 34h22" strokeDasharray="1 5" />
+            <g transform="rotate(9 119 34)">
+              <rect x="96" y="6" width="45" height="55" rx="9" />
+              <path d="M107 21h22m-22 9h16m-16 9h20m-20 9h11" />
+            </g>
+          </svg>
           <h3 id="connections-empty-title">No bank connections yet</h3>
-          <p>Linked banks and their last updates will appear here.</p>
+          <p>
+            {state.configuration.can_connect
+              ? 'Link a bank to import transactions or track them yourself.'
+              : 'Linked banks and their latest updates will appear here.'}
+          </p>
+          {state.configuration.can_connect && (
+            <Link className={styles.manual} to="/accounts#account-create-heading">
+              Add an account manually
+              <svg className={styles.symbol} aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 12h16m-6-6 6 6-6 6" />
+              </svg>
+            </Link>
+          )}
         </section>
       ) : (
-        <ul className="connection-list" aria-label="Bank connections">
+        <ul className={styles.list} aria-label="Bank connections">
           {state.connections.map((connection) => (
             <ConnectionCard
               key={connection.id}

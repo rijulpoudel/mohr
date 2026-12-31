@@ -309,7 +309,7 @@ describe('accounts list', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -322,7 +322,7 @@ describe('accounts list', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -555,6 +555,10 @@ describe('accounts summary and sections', () => {
       screen.getByText('Current balances include opening balances and posted transactions.'),
     ).toBeInTheDocument()
 
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create account' })).not.toBeInTheDocument()
+    await userEvent.click(addLink)
+    expect(await screen.findByRole('dialog', { name: 'Add account' })).toBeVisible()
     const createCard = document.getElementById('account-create')
     expect(createCard).not.toBeNull()
     const createHeading = within(createCard as HTMLElement).getByRole('heading', {
@@ -562,6 +566,7 @@ describe('accounts summary and sections', () => {
     })
     expect(createHeading).toHaveAttribute('id', 'account-create-heading')
     expect(createHeading).toHaveAttribute('tabindex', '-1')
+    expect(createHeading).toHaveFocus()
 
     const collection = document.querySelector('.accounts-collection')
     const sidebar = document.querySelector('.accounts-sidebar')
@@ -1651,12 +1656,18 @@ function authenticatedMutationHandler(
   }
 }
 
+async function openCreateForm(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('link', { name: 'Add account' }))
+  return screen.findByRole('dialog', { name: 'Add account' })
+}
+
 async function fillCreateForm(
   user: ReturnType<typeof userEvent.setup>,
   name = 'Travel Fund',
   opening = '250.00',
   accountType = 'savings',
 ) {
+  await openCreateForm(user)
   await user.type(screen.getByLabelText('Name'), name)
   await user.selectOptions(screen.getByLabelText('Account type'), accountType)
   await user.clear(screen.getByLabelText('Opening balance'))
@@ -1679,6 +1690,7 @@ describe('account creation form', () => {
     const page = renderApp('/accounts')
     const user = userEvent.setup()
     const name = 'x'.repeat(99) + '💰'
+    await openCreateForm(user)
     const input = await screen.findByLabelText('Name')
     await user.click(input)
     await user.paste(name)
@@ -1704,6 +1716,7 @@ describe('account creation form', () => {
     installFetchMock(authenticatedHandler(() => jsonResponse([])))
     renderApp('/accounts')
     const user = userEvent.setup()
+    await openCreateForm(user)
     const type = await screen.findByLabelText('Account type')
     const amount = screen.getByLabelText('Opening balance')
     await user.clear(amount)
@@ -1717,11 +1730,32 @@ describe('account creation form', () => {
     expect(amount).toHaveValue('-10.00')
   })
 
-  it('renders the create form card with all four account types and accessible fields', async () => {
+  it('opens a first account from the empty state and keeps an unsaved draft on Escape', async () => {
+    const mock = installFetchMock(authenticatedHandler(() => jsonResponse([])))
+    renderApp('/accounts')
+
+    const user = userEvent.setup()
+    const first = await screen.findByRole('button', { name: 'Add your first account' })
+    await user.click(first)
+    const sheet = await screen.findByRole('dialog', { name: 'Add account' })
+    await user.type(within(sheet).getByLabelText('Name'), 'Emergency savings')
+    await user.selectOptions(within(sheet).getByLabelText('Account type'), 'savings')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(first).toHaveFocus()
+
+    const reopened = await openCreateForm(user)
+    expect(within(reopened).getByLabelText('Name')).toHaveValue('Emergency savings')
+    expect(within(reopened).getByLabelText('Account type')).toHaveValue('savings')
+    expect(calls(mock, '/api/accounts/', 'POST')).toHaveLength(0)
+  })
+
+  it('renders the create sheet with all four account types and accessible fields', async () => {
     installFetchMock(authenticatedHandler(() => jsonResponse([accountFixture()])))
     renderApp('/accounts')
     await screen.findAllByText('Everyday Checking')
 
+    await openCreateForm(userEvent.setup())
     const createCard = screen.getByRole('region', { name: 'Add account' })
     expect(createCard).toHaveAttribute('id', 'account-create')
     expect(
@@ -1803,6 +1837,7 @@ describe('account creation form', () => {
       opening_balance: '250.00',
     })
 
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toHaveValue('')
     expect(screen.getByLabelText('Account type')).toHaveValue('checking')
     expect(screen.getByLabelText('Opening balance')).toHaveValue('0.00')
@@ -1913,6 +1948,7 @@ describe('account creation form', () => {
     await screen.findByText(/No accounts yet/)
 
     const user = userEvent.setup()
+    await openCreateForm(user)
     await user.type(screen.getByLabelText('Name'), name)
     await user.click(screen.getByRole('button', { name: 'Create account' }))
 
@@ -2370,11 +2406,12 @@ describe('account creation lifecycle', () => {
       expect(calls(mock, '/api/accounts/', 'POST')).toHaveLength(1),
     )
 
+    await user.keyboard('{Escape}')
     const nav = screen.getByRole('navigation', { name: 'Primary' })
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -2387,7 +2424,7 @@ describe('account creation lifecycle', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -3035,7 +3072,7 @@ describe('account editing', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -3048,7 +3085,7 @@ describe('account editing', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),
@@ -3429,7 +3466,8 @@ describe('account archiving', () => {
     await user.click(submitButton)
 
     expect(await screen.findByText('Account created.')).toBeInTheDocument()
-    expect(submitButton).toHaveFocus()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add account' })).toHaveFocus()
     expect(
       within(accountItem('Everyday Checking')).getByRole('button', {
         name: 'Edit Everyday Checking',
@@ -3726,7 +3764,7 @@ describe('account archiving', () => {
     await user.click(within(nav).getByRole('link', { name: 'Dashboard' }))
 
     expect(await screen.findByText('$1,234.56')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
 
     await act(async () => {
@@ -3739,7 +3777,7 @@ describe('account archiving', () => {
     })
 
     expect(window.location.pathname).toBe('/')
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('$1,234.56')).toBeInTheDocument()
     expect(
       screen.getByRole('navigation', { name: 'Primary' }),

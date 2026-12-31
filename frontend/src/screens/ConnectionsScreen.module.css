@@ -1,0 +1,259 @@
+.page :global(.connect-bank) {
+  display: grid;
+  gap: .75rem;
+  margin-bottom: var(--gutter);
+}
+
+.list,
+.accounts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  align-items: start;
+  gap: var(--gutter);
+}
+
+.card {
+  display: grid;
+  gap: 1rem;
+  padding: var(--panel-pad);
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+}
+
+.heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .75rem;
+}
+
+.page .heading h3 {
+  margin: 0;
+}
+
+.bank,
+.symbol,
+.illustration {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bank {
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: .625rem;
+  background: var(--color-wash);
+  border-radius: .75rem;
+}
+
+.symbol {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .8125rem;
+  font-weight: 600;
+  color: var(--color-error);
+}
+
+.status::before {
+  content: '';
+  width: .4375rem;
+  height: .4375rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status[data-state='active'] {
+  color: var(--color-positive);
+}
+
+.status[data-state='disconnected'] {
+  color: var(--color-muted);
+}
+
+.details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .75rem;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.details dt,
+.account {
+  font-size: .8125rem;
+  color: var(--color-muted);
+}
+
+.details dd {
+  margin: .25rem 0 0;
+  font-weight: 550;
+}
+
+.account {
+  display: flex;
+  gap: .625rem;
+  align-items: center;
+  border-top: 1px solid var(--color-hairline);
+  padding-block: .75rem;
+}
+
+.account:last-child {
+  padding-bottom: 0;
+}
+
+.accountIdentity {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .125rem .75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.accountIdentity strong {
+  flex-basis: 100%;
+  font-size: .9375rem;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.pending {
+  font-weight: 550;
+  color: var(--color-accent);
+}
+
+.actions,
+.operation,
+.confirmActions {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.actions {
+  justify-content: space-between;
+  border-top: 1px solid var(--color-hairline);
+  padding-top: 1rem;
+}
+
+.actions:empty {
+  display: none;
+}
+
+.page .operation .disconnect {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-muted);
+  box-shadow: none;
+}
+
+.page .operation .disconnect:is(:hover, :focus-visible):enabled {
+  background: var(--color-wash);
+  color: var(--color-error);
+}
+
+.card .note {
+  color: var(--color-muted);
+  font-size: .8125rem;
+  margin: 0;
+}
+
+.confirm {
+  flex: 1 0 100%;
+  display: grid;
+  gap: .75rem;
+  background: var(--color-wash);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+}
+
+.card [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.page .confirm .danger {
+  background: var(--color-error);
+  color: var(--color-surface);
+  border-color: var(--color-error);
+}
+
+.empty {
+  padding: clamp(2rem, 6vw, 4rem) var(--panel-pad);
+  text-align: center;
+}
+
+.illustration {
+  width: 8rem;
+  color: var(--color-accent);
+}
+
+.illustration rect {
+  fill: var(--color-wash);
+  stroke: var(--color-border);
+}
+
+.page .empty h3 {
+  margin: 1rem 0 .375rem;
+}
+
+.page .empty p {
+  max-width: 43ch;
+  margin-inline: auto;
+  color: var(--color-muted);
+  font-size: .875rem;
+}
+
+.manual {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.75rem;
+  margin-top: .75rem;
+  font-size: .875rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.manual:hover {
+  text-decoration: underline;
+  text-underline-offset: .25rem;
+}
+
+@container (max-width: 24rem) {
+  .heading {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: .25rem;
+  }
+
+  .bank {
+    grid-row: span 2;
+  }
+
+  .account {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .pending {
+    grid-column: 2;
+  }
+}

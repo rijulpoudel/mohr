@@ -1,0 +1,168 @@
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  gap: var(--gutter);
+  align-items: start;
+}
+
+.group {
+  container-type: inline-size;
+  padding: var(--panel-pad);
+  padding-bottom: .375rem;
+}
+
+.page .group > h3 {
+  margin: 0;
+  padding-bottom: 1rem;
+}
+
+.group h3 span {
+  color: var(--color-muted);
+  font-size: .875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  column-gap: 2.5rem;
+  align-items: start;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding-block: .75rem;
+  border-top: 1px solid var(--color-hairline);
+}
+
+.identity {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.page .identity h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 620 .9375rem/1.4 var(--font-sans);
+}
+
+.identity span {
+  color: var(--color-muted);
+  font-size: .8125rem;
+}
+
+.tools,
+.actions {
+  display: flex;
+}
+
+.tool {
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+}
+
+.tool:is(:hover, :focus-visible) {
+  color: var(--color-accent);
+  background: var(--color-wash);
+}
+
+.tool svg,
+.empty svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.editor {
+  width: 100%;
+  padding-block: .5rem;
+  overflow-wrap: anywhere;
+}
+
+.page .editor h3 {
+  margin: 0 0 .75rem;
+}
+
+.page .editor form {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+
+.page .editor p {
+  color: var(--color-muted);
+  font-size: .875rem;
+}
+
+.actions {
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.editor > .actions {
+  margin-top: 1rem;
+}
+
+.empty {
+  padding: clamp(2rem, 7vw, 4.5rem) var(--panel-pad);
+  text-align: center;
+}
+
+.empty svg {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: .6875rem;
+  color: var(--color-accent);
+  background: var(--color-primary-container);
+  border-radius: .875rem;
+}
+
+.page .empty h3 {
+  margin: .75rem 0 .375rem;
+}
+
+.page .empty p {
+  max-width: 38ch;
+  margin-inline: auto;
+  color: var(--color-muted);
+  font-size: .875rem;
+}
+
+@container (max-width: 18rem) {
+  .row {
+    gap: .375rem;
+  }
+}
+
+@container (max-width: 14rem) {
+  .row {
+    flex-wrap: wrap;
+  }
+
+  .identity {
+    flex-basis: 55%;
+  }
+
+  .tools {
+    margin-inline-start: auto;
+  }
+}

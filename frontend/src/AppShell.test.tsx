@@ -1,9 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MohrMark } from './components/MohrMark'
 import landingStyles from './screens/LandingScreen.module.css'
 import {
+  deferred,
   emptyResponse,
   installFetchMock,
   jsonResponse,
@@ -34,7 +35,7 @@ function guestHandler(url: string) {
   return jsonResponse({}, 404)
 }
 
-function sessionEndHandler(url: string) {
+function sessionEndHandler(url: string, logout: Promise<Response>) {
   if (url === '/api/auth/me/') {
     return jsonResponse({ id: 1, email: 'student@example.com' })
   }
@@ -55,8 +56,28 @@ function sessionEndHandler(url: string) {
   if (url === '/api/auth/login/') {
     return jsonResponse({ id: 1, email: 'student@example.com' })
   }
-  if (url === '/api/auth/logout/') return emptyResponse(204)
+  if (url === '/api/auth/logout/') return logout
   return jsonResponse({}, 404)
+}
+
+async function signOutWithDrawerOpen() {
+  const logout = deferred<Response>()
+  installFetchMock((url) => sessionEndHandler(url, logout.promise))
+  const user = userEvent.setup()
+  renderApp('/')
+
+  await user.click(await screen.findByRole('button', { name: 'Profile' }))
+  await screen.findByText('Signed in as student@example.com')
+  await user.click(screen.getByRole('button', { name: 'Sign out' }))
+
+  // Open the drawer while sign-out is in flight. Once open, the
+  // drawer makes the rest of the page, including Profile, inert.
+  const toggle = screen.getByRole('button', { name: 'Menu' })
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(document.body.style.overflow).toBe('hidden')
+  await act(async () => logout.resolve(emptyResponse(204)))
+  return user
 }
 
 function installDesktopMediaQuery(initialMatches = false) {
@@ -101,6 +122,13 @@ describe('application shell navigation', () => {
       'Dashboard', 'Transactions', 'Budgets', 'Cash Flow',
       'Accounts', 'Categories', 'Connections', 'Download data',
     ])
+    const overview = within(nav).getByRole('group', { name: 'Overview' })
+    const manage = within(nav).getByRole('group', { name: 'Manage' })
+    const utilities = within(nav).getByRole('group', { name: 'Preferences and data' })
+    expect(within(overview).getAllByRole('link')).toHaveLength(4)
+    expect(within(manage).getAllByRole('link')).toHaveLength(3)
+    expect(within(utilities).getByRole('button', { name: /theme/ })).toBeInTheDocument()
+    expect(within(utilities).getByRole('link', { name: 'Download data' })).toBeInTheDocument()
   })
 
   it('renders the seven authenticated routes with current-page state', async () => {
@@ -377,17 +405,7 @@ describe('application shell navigation', () => {
   })
 
   it('releases the scroll lock when the session ends while the drawer is open', async () => {
-    installFetchMock(sessionEndHandler)
-    const user = userEvent.setup()
-    renderApp('/')
-
-    await screen.findByText('Signed in as student@example.com')
-    const toggle = screen.getByRole('button', { name: 'Menu' })
-    await user.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(document.body.style.overflow).toBe('hidden')
-
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    await signOutWithDrawerOpen()
     // Signed out at `/` now shows the public landing with Sign in links.
     await screen.findAllByRole('link', { name: 'Sign in' })
 
@@ -399,17 +417,7 @@ describe('application shell navigation', () => {
   })
 
   it('keeps the drawer closed when a new session starts after signing out', async () => {
-    installFetchMock(sessionEndHandler)
-    const user = userEvent.setup()
-    renderApp('/')
-
-    await screen.findByText('Signed in as student@example.com')
-    const toggle = screen.getByRole('button', { name: 'Menu' })
-    await user.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(document.body.style.overflow).toBe('hidden')
-
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    const user = await signOutWithDrawerOpen()
     // Follow the landing Sign in link before typing credentials again.
     await user.click(
       (await screen.findAllByRole('link', { name: 'Sign in' }))[0],

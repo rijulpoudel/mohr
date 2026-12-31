@@ -120,6 +120,28 @@ describe('cash flow navigation', () => {
 })
 
 describe('cash flow screen states', () => {
+  it('shows six months of activity alongside a single monthly comparison', async () => {
+    const handler = authenticatedHandler(() => jsonResponse(cashFlowFixture()))
+    const mock = installFetchMock((url, init) => {
+      if (url === '/api/dashboard/trend/?month=2026-09') {
+        const months = ['04', '05', '06', '07', '08', '09'].map((month) => ({
+          month: `2026-${month}`, income: '2000.00', expenses: '500.00', transaction_count: 8,
+        }))
+        return jsonResponse({ months })
+      }
+      return handler(url, init)
+    })
+    renderApp('/cash-flow')
+    const chart = await screen.findByRole('region', { name: 'Income vs spending' })
+    expect(await within(chart).findAllByRole('button')).toHaveLength(6)
+    expect(within(chart).getByRole('button', { name: /April 2026/ })).toBeVisible()
+    expect(within(chart).getByRole('button', { name: /September 2026/ })).toBeVisible()
+    expect(calls(mock, '/api/dashboard/trend/?month=2026-09').length).toBeGreaterThan(0)
+    const comparison = screen.getByRole('region', { name: 'Money in vs money out' })
+    expect(within(comparison).getByText('Net flow')).toBeVisible()
+    expect(within(comparison).getByText('8 transactions')).toBeVisible()
+  })
+
   it('shows an expense category of 100 Unicode code points in Cash Flow', async () => {
     const name = 'x'.repeat(99) + '💰'
     const expense = categoryFixture({
@@ -727,6 +749,15 @@ describe('cash flow money-out composition', () => {
       Number.parseFloat((segment as HTMLElement).style.width),
     )
     expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 1)
+
+    const other = within(expenseRegion).getByRole('button', { name: 'Other (3)' })
+    expect(other).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(other)
+    expect(other).toHaveAttribute('aria-expanded', 'true')
+    for (const name of names.slice(4)) expect(within(items[4]).getByText(name)).toBeVisible()
+    expect(within(items[4]).getByText('$150.00')).toBeVisible()
+    await userEvent.click(other)
+    expect(within(items[4]).queryByText('Books')).not.toBeInTheDocument()
   })
 
   it('keeps a tiny positive category visible and labelled below one percent without inflating it', async () => {

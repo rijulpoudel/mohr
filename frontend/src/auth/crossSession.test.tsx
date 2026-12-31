@@ -72,6 +72,7 @@ async function crossAuthBoundary() {
   renderApp('/')
   await screen.findByText('Signed in as owner-a@example.com')
 
+  await user.click(screen.getByRole('button', { name: 'Profile' }))
   await user.click(screen.getByRole('button', { name: 'Sign out' }))
   // Signing out returns to the public landing at `/`, so follow its Sign in
   // link to reach the login form again.
