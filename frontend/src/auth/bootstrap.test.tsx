@@ -45,6 +45,8 @@ describe('session bootstrap', () => {
     expect(
       await screen.findByText('Signed in as student@example.com'),
     ).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Profile' }))
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
     expect(calls(mock, '/api/auth/me/')).toHaveLength(1)
   })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   fetchDashboardSummary,
@@ -8,9 +8,10 @@ import {
 import { ApiError, userMessage } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { BankSyncNotice } from '../components/BankSyncNotice'
+import { CategoryMark } from '../components/CategoryMark'
+import { FlowTrend } from '../components/FlowTrend'
 import { GoogleSignInButton } from '../components/GoogleSignInButton'
 import { MohrSeal } from '../components/MohrSeal'
-import { MetricCard } from '../components/arc/MetricCard'
 import {
   clampedPercent,
   decimalToCents,
@@ -35,9 +36,13 @@ type SummaryState =
   | { status: 'ready'; summary: DashboardSummary }
   | { status: 'error'; message: string }
 
-function DetailLink({ to, children }: { to: string; children: string }) {
+function DetailLink({ to, children, label }: {
+  to: string
+  children: string
+  label?: string
+}) {
   return (
-    <Link to={to} className={styles.detailLink}>
+    <Link to={to} className={styles.detailLink} aria-label={label}>
       {children}
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
         <path d="M2 8h11m-5-5 5 5-5 5" />
@@ -101,32 +106,30 @@ function Overview({ summary }: { summary: DashboardSummary }) {
     ? formatMonthLabel(summary.reporting_month)
     : 'This month'
   return (
-    <section className={styles.overview} aria-labelledby="overview-title">
-      <div className={styles.balance}>
-        <div className={styles.balanceHeading}>
-          <h3 id="overview-title">Overview</h3>
-          <span>USD</span>
-        </div>
+    <section className={styles.overview} aria-label="Overview">
+      <div className={`sheet ${styles.balance}`}>
         <MohrSeal className={styles.seal} />
         <dl>
-          <MetricCard
-            label="Total balance"
-            value={formatMoney(summary.total_balance)}
-            className={styles.total}
-          />
+          <div>
+            <dt>
+              <span>Total balance</span>
+              <span className={styles.currency}>USD</span>
+            </dt>
+            <dd>{formatMoney(summary.total_balance)}</dd>
+          </div>
         </dl>
         <DetailLink to="/accounts">View accounts</DetailLink>
       </div>
-      <div className={styles.month}>
+      <div className={`sheet ${styles.month}`}>
         <div className={styles.heading}>
-          <span className={styles.period}>
-            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+          <h3 className={styles.period}>
+            <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
               <rect x="2" y="4" width="16" height="14" rx="3" />
               <path d="M6 2v4m8-4v4M2 9h16" />
             </svg>
             {periodLabel}
-          </span>
-          <DetailLink to="/cash-flow">View cash flow</DetailLink>
+          </h3>
+          <DetailLink to="/cash-flow" label="View cash flow">Cash flow</DetailLink>
         </div>
         <CashFlow
           income={summary.current_month_income}
@@ -161,21 +164,13 @@ function BudgetGauge({ budgeted, remaining }: { budgeted: string; remaining: str
       aria-valuenow={percent}
       aria-valuetext={`Remaining ${formatMoney(remaining)} of ${formatMoney(budgeted)} budgeted`}
     >
-      <svg viewBox="-6 -6 212 108" fill="none" strokeWidth="12" aria-hidden="true">
-        <path d="M10 100a90 90 0 0 1 180 0" stroke="var(--color-surface-muted)" />
+      <svg viewBox="0 0 200 102" fill="none" strokeWidth="15" aria-hidden="true">
+        <path d="M10 100a90 90 0 0 1 180 0" stroke="var(--color-hairline)" />
         <path
           d="M10 100a90 90 0 0 1 180 0"
           stroke="currentColor"
           pathLength="100"
           strokeDasharray={`${percent} 100`}
-        />
-        <path
-          d="M0 100a100 100 0 0 1 200 0"
-          stroke="var(--color-copper)"
-          strokeWidth="4"
-          pathLength="100"
-          strokeDasharray=".3 1.7"
-          opacity=".65"
         />
       </svg>
       <div className={styles.gaugeText} aria-hidden="true">
@@ -189,10 +184,10 @@ function BudgetGauge({ budgeted, remaining }: { budgeted: string; remaining: str
 function BudgetCard({ budgeted, remaining }: { budgeted: string; remaining: string }) {
   const hasBudget = decimalToCents(budgeted) > 0n
   return (
-    <section className={styles.budget} aria-labelledby="budget-heading">
+    <section className={`sheet ${styles.budget}`} aria-labelledby="budget-heading">
       <div className={styles.heading}>
         <h3 id="budget-heading">Monthly budget</h3>
-        {hasBudget && <DetailLink to="/budgets">Manage budgets</DetailLink>}
+        {hasBudget && <DetailLink to="/budgets" label="Manage budgets">Manage</DetailLink>}
       </div>
       {hasBudget ? (
         <>
@@ -209,7 +204,7 @@ function BudgetCard({ budgeted, remaining }: { budgeted: string; remaining: stri
               </dd>
             </div>
           </dl>
-          <p className={styles.caption}>Only categories with a budget count here.</p>
+          <p className={styles.caption}>Includes only budgeted categories.</p>
         </>
       ) : (
         <div className={styles.empty}>
@@ -225,13 +220,6 @@ function BudgetCard({ budgeted, remaining }: { budgeted: string; remaining: stri
   )
 }
 
-const transactionArrows = {
-  Income: 'M16 4 4 16m0-9v9h9',
-  Expense: 'M4 16 16 4m-9 0h9v9',
-  Transfer: 'M3 6h14l-3-3m3 11H3l3 3',
-  Refund: 'M8 3 3 8l5 5M3 8h9a4.5 4.5 0 0 1 0 9h-2',
-}
-
 function transactionLabel(transaction: DashboardTransaction) {
   if (transaction.refund_category !== null) return 'Refund'
   if (transaction.is_transfer) return 'Transfer'
@@ -240,24 +228,25 @@ function transactionLabel(transaction: DashboardTransaction) {
 
 function TransactionItem({ transaction }: { transaction: DashboardTransaction }) {
   const type = transactionLabel(transaction)
-  const description = transaction.note || transaction.provider_name
+  const description = transaction.note.trim() || transaction.provider_name.trim()
+  const source = transaction.source === 'plaid' ? 'Bank sync' : 'Manual'
+  const kind = type === 'Refund' ? 'refund'
+    : type === 'Transfer' ? 'transfer'
+    : transaction.transaction_type
   return (
     <li className={styles.entry} data-type={type}>
-      <span className={styles.direction} aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 20 20">
-          <path d={transactionArrows[type]} />
-        </svg>
-      </span>
-      <div className={styles.description}>
-        <span>{description || type}</span>
-        <div className={styles.details}>
-          {description && <span>{type}</span>}
-          <time dateTime={transaction.date}>
-            {postedDate.format(new Date(`${transaction.date}T00:00:00Z`))}
-          </time>
-          {transaction.is_transfer && <span>Other side unverified</span>}
-        </div>
+      <CategoryMark name={description || type} kind={kind} />
+      <span className={styles.description}>{description || type}</span>
+      <div className={styles.details}>
+        {description && <span>{type}</span>}
+        <span>{source}</span>
+        {transaction.is_pending && <span>Pending</span>}
+        {transaction.is_pending_initial_import && <span>Importing</span>}
+        {transaction.is_transfer && <span>Other side unverified</span>}
       </div>
+      <time dateTime={transaction.date}>
+        {postedDate.format(new Date(`${transaction.date}T00:00:00Z`))}
+      </time>
       <strong>{formatSignedMoney(transaction.amount, transaction.transaction_type)}</strong>
     </li>
   )
@@ -265,10 +254,10 @@ function TransactionItem({ transaction }: { transaction: DashboardTransaction })
 
 function RecentTransactionsCard({ transactions }: { transactions: DashboardTransaction[] }) {
   return (
-    <section className={styles.activity} aria-labelledby="recent-transactions-heading">
+    <section className={`sheet ${styles.activity}`} aria-labelledby="recent-transactions-heading">
       <div className={styles.heading}>
         <h3 id="recent-transactions-heading">Recent transactions</h3>
-        <DetailLink to="/transactions">Manage transactions</DetailLink>
+        <DetailLink to="/transactions" label="Manage transactions">Manage</DetailLink>
       </div>
       {transactions.length === 0 ? (
         <div className={styles.empty}>
@@ -277,7 +266,10 @@ function RecentTransactionsCard({ transactions }: { transactions: DashboardTrans
           </svg>
           <p>No posted transactions yet.</p>
           <p className={styles.caption}>Start with a purchase or a paycheck.</p>
-          <DetailLink to={ENTRY_PATH}>Record a transaction</DetailLink>
+          <div className={styles.start}>
+            <DetailLink to="/accounts#account-create-heading">Add an account</DetailLink>
+            <DetailLink to={ENTRY_PATH}>Record a transaction</DetailLink>
+          </div>
         </div>
       ) : (
         <ul>
@@ -320,7 +312,7 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
 
   if (state.status === 'loading') {
     return (
-      <div className={styles.status} role="status">
+      <div className={`sheet ${styles.status}`} role="status">
         <p>Loading your dashboard…</p>
       </div>
     )
@@ -328,10 +320,7 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
 
   if (state.status === 'error') {
     return (
-      <div
-        className={styles.status}
-        role="alert"
-      >
+      <div className={`sheet ${styles.status}`} role="alert">
         <p>{state.message}</p>
         <button type="button" className="btn" onClick={onRetry}>
           Retry
@@ -340,26 +329,52 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
     )
   }
 
+  const { summary } = state
+  const activity = <RecentTransactionsCard transactions={summary.recent_transactions} />
   return (
-    <>
-      <Overview summary={state.summary} />
+    <div className={styles.statement}>
+      <Overview summary={summary} />
       <div className={styles.ledger}>
-        <RecentTransactionsCard transactions={state.summary.recent_transactions} />
-        <BudgetCard
-          budgeted={state.summary.total_budgeted}
-          remaining={state.summary.remaining_budget}
-        />
+        {summary.reporting_month ? <FlowTrend month={summary.reporting_month} /> : activity}
+        <BudgetCard budgeted={summary.total_budgeted} remaining={summary.remaining_budget} />
       </div>
-    </>
+      {summary.reporting_month && activity}
+    </div>
   )
 }
 
-export function DashboardScreen() {
+function Profile() {
   const { user, logout } = useAuth()
   const { state } = useLocation()
   const [pending, setPending] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
+  const linkFailed = state?.googleLinkFailed === true
+  const [open, setOpen] = useState(linkFailed)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const profile = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function closeOutside(event: Event) {
+      if (event.target instanceof Node && !profile.current?.contains(event.target)) {
+        setOpen(false)
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        trigger.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('focusin', closeOutside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
 
   async function handleLogout() {
     if (pending) return
@@ -375,38 +390,63 @@ export function DashboardScreen() {
   }
 
   return (
+    <div ref={profile}>
+      <button
+        type="button"
+        ref={trigger}
+        className={`btn btn-secondary ${styles.profile}`}
+        aria-label="Profile"
+        aria-expanded={open}
+        aria-controls="dashboard-profile"
+        onClick={() => setOpen(!open)}
+      >
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="6" r="3.25" />
+          <path d="M3.5 17c0-6.5 13-6.5 13 0" />
+        </svg>
+        <span>Profile</span>
+        <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="m3 5 4 4 4-4" />
+        </svg>
+      </button>
+      <div id="dashboard-profile" className={`sheet ${styles.popover}`} hidden={!open}>
+        <p>Signed in as {user?.email}</p>
+        <GoogleSignInButton intent="link" linkFailed={linkFailed} />
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={handleLogout}
+          disabled={pending}
+        >
+          {pending ? 'Signing out…' : 'Sign out'}
+        </button>
+        {logoutError !== null && (
+          <div className="error-summary" role="alert">
+            {logoutError}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function DashboardScreen() {
+  const [attempt, setAttempt] = useState(0)
+
+  return (
     <div className={`screen ${styles.dashboard}`}>
-      <header className={styles.header}>
-        <div>
-          <h2>Dashboard</h2>
-          <p className={styles.caption}>Signed in as {user?.email}</p>
-        </div>
+      <header className={`page-heading ${styles.header}`}>
+        <div><h2>Dashboard</h2></div>
         <div className={styles.actions}>
-          <GoogleSignInButton
-            intent="link"
-            linkFailed={state?.googleLinkFailed === true}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleLogout}
-            disabled={pending}
-          >
-            {pending ? 'Signing out…' : 'Sign out'}
-          </button>
-          <Link className={`btn ${styles.add}`} to={ENTRY_PATH}>
+          <Profile />
+          <Link className={`btn ${styles.add}`} to={ENTRY_PATH} aria-label="Add transaction">
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
               <path d="M9 3v12M3 9h12" />
             </svg>
-            Add transaction
+            <span>Add<span className={styles.addLabel}> transaction</span></span>
           </Link>
         </div>
       </header>
-      {logoutError !== null && (
-        <div className="error-summary" role="alert">
-          {logoutError}
-        </div>
-      )}
       <BankSyncNotice />
       <DashboardSummaryPanel
         key={attempt}

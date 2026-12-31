@@ -136,6 +136,7 @@ describe('dashboard summary', () => {
     expect(summaryValue('Remaining budget')).toContain('-$100.10')
     expect(screen.getByText('Signed in as student@example.com')).toBeInTheDocument()
 
+    expect(requestLog(mock).some((request) => request.includes('/dashboard/trend/'))).toBe(false)
     const dashboardCalls = calls(mock, '/api/dashboard/summary/')
     expect(dashboardCalls).toHaveLength(1)
     expect(dashboardCalls[0][1]).toMatchObject({
@@ -322,6 +323,28 @@ describe('recent transaction semantics', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
   })
 
+  it('distinguishes pending and importing bank items from manual entries', async () => {
+    installFetchMock(
+      authenticatedHandler(() =>
+        jsonResponse(
+          summaryFixture({
+            recent_transactions: [
+              transactionFixture({ id: 11, source: 'plaid', is_pending: true }),
+              transactionFixture({ id: 12, source: 'plaid', is_pending_initial_import: true }),
+              transactionFixture({ id: 13, note: 'Lunch' }),
+            ],
+          }),
+        ),
+      ),
+    )
+    renderApp('/')
+
+    const rows = await screen.findAllByRole('listitem')
+    expect(within(rows[0]).getByText('Pending')).toBeVisible()
+    expect(within(rows[1]).getByText('Importing')).toBeVisible()
+    expect(within(rows[2]).getByText('Manual')).toBeVisible()
+  })
+
   it('labels a confirmed transfer as Transfer while keeping the signed amount', async () => {
     installFetchMock(
       authenticatedHandler(() =>
@@ -381,7 +404,16 @@ describe('dashboard statement', () => {
     expect(within(report).getByText('Total balance')).toBeVisible()
     expect(within(report).getByText('USD')).toBeVisible()
     expect(within(report).getByText('$1,234.56')).toBeVisible()
+    const user = userEvent.setup()
+    const profile = screen.getByRole('button', { name: 'Profile' })
+    expect(profile).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
+    await user.click(profile)
+    expect(screen.getByText('Signed in as student@example.com')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Sign out' })).toHaveClass('btn-secondary')
+    await user.keyboard('{Escape}')
+    expect(profile).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
     for (const [name, path] of [
       ['View accounts', '/accounts'],
       ['View cash flow', '/cash-flow'],
@@ -394,7 +426,7 @@ describe('dashboard statement', () => {
   })
 
   it('labels the statement with the month returned for the reporting zone', async () => {
-    installFetchMock(
+    const mock = installFetchMock(
       authenticatedHandler(() => {
         const response = jsonResponse(summaryFixture())
         response.headers.set('X-Mohr-Reporting-Month', '2027-01')
@@ -405,6 +437,11 @@ describe('dashboard statement', () => {
     const report = await screen.findByRole('region', { name: 'Overview' })
     expect(within(report).getByText('January 2027')).toBeVisible()
     expect(within(report).queryByText('This month')).toBeNull()
+    await waitFor(() => {
+      expect(requestLog(mock)).toContain('GET /api/dashboard/trend/?month=2027-01')
+    })
+    expect(await screen.findByRole('button', { name: 'Retry chart' })).toBeVisible()
+    expect(within(report).getByText('$1,234.56')).toBeVisible()
   })
 
   it('presents exact net cash flow apart from the balance and category budget', async () => {
@@ -531,6 +568,8 @@ describe('dashboard statement', () => {
     expect(within(budget).getByRole('link', { name: 'Set a budget' }))
       .toHaveAttribute('href', '/budgets')
     const activity = screen.getByRole('region', { name: 'Recent transactions' })
+    expect(within(activity).getByRole('link', { name: 'Add an account' }))
+      .toHaveAttribute('href', '/accounts#account-create-heading')
     expect(within(activity).getByRole('link', { name: 'Record a transaction' }))
       .toHaveAttribute('href', '/transactions#transaction-create-heading')
     expect(screen.queryByText(/safe to spend/i)).not.toBeInTheDocument()
@@ -743,6 +782,7 @@ describe('logout from the dashboard', () => {
     const user = userEvent.setup()
     renderApp('/')
     await screen.findByText('Signed in as out@example.com')
+    await user.click(screen.getByRole('button', { name: 'Profile' }))
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
 
     // Post-logout lands on the public page; follow its Sign in link.
@@ -783,6 +823,7 @@ describe('logout from the dashboard', () => {
     const user = userEvent.setup()
     renderApp('/')
     await screen.findByText('Signed in as stuck@example.com')
+    await user.click(screen.getByRole('button', { name: 'Profile' }))
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -814,6 +855,7 @@ describe('logout from the dashboard', () => {
     const user = userEvent.setup()
     renderApp('/')
     await screen.findByText('Signed in as stuck@example.com')
+    await user.click(screen.getByRole('button', { name: 'Profile' }))
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -1043,6 +1085,10 @@ describe('bank sync notice', () => {
     expect(screen.getByRole('main')).toHaveFocus()
 
     await user.tab()
+    const profile = screen.getByRole('button', { name: 'Profile' })
+    expect(profile).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await user.tab()
     const signOut = screen.getByRole('button', { name: 'Sign out' })
     expect(signOut).toHaveFocus()
 
@@ -1121,6 +1167,8 @@ describe('bank sync notice', () => {
     })
     renderApp('/')
 
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Profile' }))
     expect(
       await screen.findByRole('button', { name: 'Link Google account' }),
     ).toBeInTheDocument()
@@ -1140,7 +1188,9 @@ describe('bank sync notice', () => {
     })
     renderApp('/')
 
-    expect(await screen.findByText('Google connected')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Profile' }))
+    expect(await screen.findByText('Google connected')).toBeVisible()
     expect(
       screen.queryByRole('button', { name: 'Link Google account' }),
     ).not.toBeInTheDocument()
