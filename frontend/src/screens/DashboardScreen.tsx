@@ -103,7 +103,10 @@ function Overview({ summary }: { summary: DashboardSummary }) {
   return (
     <section className={styles.overview} aria-labelledby="overview-title">
       <div className={styles.balance}>
-        <h3 id="overview-title">Overview</h3>
+        <div className={styles.balanceHeading}>
+          <h3 id="overview-title">Overview</h3>
+          <span>USD</span>
+        </div>
         <MohrSeal className={styles.seal} />
         <dl>
           <MetricCard
@@ -158,13 +161,21 @@ function BudgetGauge({ budgeted, remaining }: { budgeted: string; remaining: str
       aria-valuenow={percent}
       aria-valuetext={`Remaining ${formatMoney(remaining)} of ${formatMoney(budgeted)} budgeted`}
     >
-      <svg viewBox="0 0 200 102" fill="none" strokeWidth="16" aria-hidden="true">
+      <svg viewBox="-6 -6 212 108" fill="none" strokeWidth="12" aria-hidden="true">
         <path d="M10 100a90 90 0 0 1 180 0" stroke="var(--color-surface-muted)" />
         <path
           d="M10 100a90 90 0 0 1 180 0"
           stroke="currentColor"
           pathLength="100"
           strokeDasharray={`${percent} 100`}
+        />
+        <path
+          d="M0 100a100 100 0 0 1 200 0"
+          stroke="var(--color-copper)"
+          strokeWidth="4"
+          pathLength="100"
+          strokeDasharray=".3 1.7"
+          opacity=".65"
         />
       </svg>
       <div className={styles.gaugeText} aria-hidden="true">

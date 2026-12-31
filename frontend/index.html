@@ -8,7 +8,22 @@
       name="description"
       content="Track accounts, review spending and see what remains in each monthly budget with Mohr."
     />
-    <meta name="theme-color" content="#f8f7fc" />
+    <meta name="theme-color" content="#f8f4eb" />
+    <link rel="icon" type="image/svg+xml" href="/mohr.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <script>
+      // Restore the selected palette before the first paint, including deep links.
+      let palette = 'light'
+      try {
+        if (localStorage.getItem('mohr-theme') === 'dark') palette = 'dark'
+      } catch {
+        // Storage can be unavailable in private browsing.
+      }
+      document.documentElement.dataset.theme = palette
+      if (palette === 'dark') {
+        document.querySelector('meta[name="theme-color"]').content = '#181413'
+      }
+    </script>
     <title>Mohr · Personal finance</title>
   </head>
   <body>

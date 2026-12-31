@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
 import { MohrMark } from './components/MohrMark'
+import { ThemeToggle } from './components/ThemeToggle'
 import landingStyles from './screens/LandingScreen.module.css'
 
 const DOWNLOAD_ICON = (
@@ -95,7 +96,20 @@ const DESKTOP_MEDIA_QUERY = '(min-width: 48rem)'
 
 export function AppShell() {
   const { status } = useAuth()
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
+  const navigation = useNavigationType()
+  const lastPath = useRef(pathname)
+
+  useLayoutEffect(() => {
+    const changed = lastPath.current !== pathname
+    lastPath.current = pathname
+    // Let anchors and browser history own their scroll positions.
+    if (!changed || hash || navigation === 'POP') return
+    if (window.scrollX || window.scrollY) {
+      window.scrollTo({ left: 0, top: 0, behavior: 'instant' })
+    }
+  }, [pathname, hash, navigation])
+
   const authenticated = status === 'authenticated'
   // Marketing chrome belongs only on the signed-out landing; every private
   // route, auth form, and not-found screen keeps the standard shell.
@@ -148,7 +162,7 @@ export function AppShell() {
       if (toggleRef.current) items.push(toggleRef.current)
       if (navRef.current) {
         items.push(
-          ...navRef.current.querySelectorAll<HTMLElement>('a[href]'),
+          ...navRef.current.querySelectorAll<HTMLElement>('a[href], button:enabled'),
         )
       }
       return items
@@ -199,7 +213,7 @@ export function AppShell() {
           <div className="site-header-inner">
             <h1 className="brand">
               <Link to="/" onClick={() => setMenuOpen(false)}>
-                <MohrMark size={32} />
+                <MohrMark size={36} />
                 <span>Mohr</span>
               </Link>
             </h1>
@@ -214,6 +228,7 @@ export function AppShell() {
                 <a className={landingStyles.publicNavFeatures} href="#questions">
                   FAQ
                 </a>
+                <ThemeToggle />
                 <Link className={landingStyles.publicNavLink} to="/login">
                   Sign in
                 </Link>
@@ -225,6 +240,7 @@ export function AppShell() {
                 </Link>
               </nav>
             )}
+            {status === 'unauthenticated' && !publicLanding && <ThemeToggle />}
             {authenticated && (
               <button
                 ref={toggleRef}
@@ -291,6 +307,7 @@ export function AppShell() {
                 </NavLink>
               </Fragment>
             ))}
+            <ThemeToggle labeled />
             <a
               className="site-nav-export"
               href="/api/auth/export/"

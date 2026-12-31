@@ -12,7 +12,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@fontsource-variable/figtree": "6.0.1",
+    "@fontsource-variable/fraunces": "6.0.3",
     "motion": "^13.4.6",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

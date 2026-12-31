@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { MohrMark } from '../components/MohrMark'
+import { Mohar } from './Mohar'
 import { MonthlySample } from './MonthlySample'
 import styles from './LandingScreen.module.css'
 
@@ -42,18 +43,28 @@ export function LandingScreen() {
               See where your <em>money went.</em>
             </h2>
             <p>
-              Track your spending, manage your accounts and see what’s left
-              in each budget. One clear view of your month.
+              Bring your accounts, spending and budgets together.
+              Start with one balance and your next purchase.
             </p>
             <div className={styles.actions}>
               <StartLink />
-              <a className={styles.secondaryAction} href="#features">
-                How it works <span aria-hidden="true">↓</span>
+              <a className={styles.secondaryAction} href="#sample">
+                Explore a month <span aria-hidden="true">↓</span>
               </a>
             </div>
           </div>
-          <MonthlySample />
+          <Mohar />
         </div>
+      </section>
+      <section className={styles.demo} aria-labelledby="example-heading">
+        <div className={styles.demoCopy}>
+          <h2 id="example-heading">A month in <em>Mohr.</em></h2>
+          <p>
+            Pick a month and open a category. See the purchases behind the
+            total and how much of the budget is left.
+          </p>
+        </div>
+        <MonthlySample />
       </section>
       <section id="features" className={styles.features} aria-label="What Mohr helps with" tabIndex={-1}>
         {features.map(({ name, detail, icon }) => (
@@ -80,7 +91,7 @@ export function LandingScreen() {
           </details>
           <details>
             <summary>Can I take my data with me?</summary>
-            <p>Yes. Sign in and choose Download data to save your accounts, categories, transactions and budgets in a JSON file. Keep the file private.</p>
+            <p>Yes. Choose Export CSV in Transactions to save the results on screen, or Download data to save your full ledger as JSON. Keep both files private.</p>
           </details>
         </div>
       </section>

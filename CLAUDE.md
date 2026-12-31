@@ -187,10 +187,10 @@ Rijul is learning backend engineering while building Mohr.
 
 `DESIGN.md` is the authoritative visual-system specification.
 
-- Cool, light personal-finance interface with deep navy typography
-- Accessible indigo for primary actions; brighter indigo for brand accents
-- Soft lavender-gray canvas with flat white working surfaces
-- Plus Jakarta Sans typography and tabular financial figures
+- Paper and Ink themes with a warm canvas, clear dividers and legible controls
+- Vermilion actions in Paper and coral actions in Ink
+- A Nepali mohar with eight petals around मो, simplified for small icons
+- Self-hosted Fraunces headings and Figtree text with tabular financial figures
 - Dense but scannable layouts with meaningful, truthfully calculated charts
 - No gradients, neon effects, rainbow charts, glassmorphism, or generic AI-looking dashboards
 - Prefer the restraint of Linear, Apple, and Stripe while preserving Mohr's distinct identity

@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MohrMark } from './components/MohrMark'
 import landingStyles from './screens/LandingScreen.module.css'
 import {
@@ -430,6 +430,118 @@ describe('application shell navigation', () => {
     expect(
       within(nav).getByRole('link', { name: 'Dashboard' }),
     ).not.toHaveFocus()
+  })
+})
+
+describe('route scroll position', () => {
+  function startScrolled() {
+    const scroll = vi.fn()
+    vi.stubGlobal('scrollTo', scroll)
+    vi.stubGlobal('scrollY', 640)
+    return scroll
+  }
+
+  it('opens the destination at the top after a drawer link and leaves Back to the browser', async () => {
+    const scroll = startScrolled()
+    installFetchMock(authenticatedHandler)
+    const user = userEvent.setup()
+    renderApp('/accounts')
+
+    await user.click(await screen.findByRole('button', { name: 'Menu' }))
+    expect(scroll).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('link', { name: 'Dashboard' }))
+    await screen.findByRole('heading', { name: 'Dashboard' })
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 0, behavior: 'instant' })
+
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Accounts' })
+    expect(scroll).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves the Add transaction fragment from Dashboard', async () => {
+    const scroll = startScrolled()
+    installFetchMock(authenticatedHandler)
+    const user = userEvent.setup()
+    renderApp('/')
+
+    await user.click(await screen.findByRole('link', { name: 'Add transaction' }))
+    expect(window.location.hash).toBe('#transaction-create-heading')
+    expect(scroll).not.toHaveBeenCalled()
+  })
+})
+
+describe('appearance', () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.theme
+    document.head.querySelector('meta[name="theme-color"]')?.remove()
+  })
+
+  it('saves an explicit theme locally and keeps it when opening sign in', async () => {
+    const tint = document.createElement('meta')
+    tint.name = 'theme-color'
+    tint.content = '#f8f4eb'
+    document.head.append(tint)
+    installFetchMock(guestHandler)
+    const user = userEvent.setup()
+    renderApp('/')
+
+    const nav = await screen.findByRole('navigation', { name: 'Public' })
+    const toggle = within(nav).getByRole('button', { name: 'Switch to dark theme' })
+    expect(toggle).toHaveAttribute('type', 'button')
+    expect(localStorage.length).toBe(0)
+    await user.click(toggle)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    expect(tint.content).toBe('#181413')
+    expect(localStorage.getItem('mohr-theme')).toBe('dark')
+    expect(localStorage.length).toBe(1)
+    expect(sessionStorage.length).toBe(0)
+
+    await user.click(within(nav).getByRole('link', { name: 'Sign in' }))
+    await screen.findByLabelText('Email')
+    await user.click(screen.getByRole('button', { name: 'Switch to light theme' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    expect(tint.content).toBe('#f8f4eb')
+    expect(localStorage.getItem('mohr-theme')).toBe('light')
+  })
+
+  it('uses the prepaint theme and remains usable when storage is blocked', async () => {
+    document.documentElement.dataset.theme = 'dark'
+    installFetchMock(guestHandler)
+    const user = userEvent.setup()
+    renderApp('/register')
+    await screen.findByLabelText('Email')
+    const toggle = screen.getByRole('button', { name: 'Switch to light theme' })
+    const save = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError')
+    })
+    try {
+      await user.click(toggle)
+      expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+      expect(toggle).toHaveAccessibleName('Switch to dark theme')
+      expect(localStorage.length).toBe(0)
+    } finally {
+      save.mockRestore()
+    }
+  })
+
+  it('keeps the theme action inside the mobile drawer keyboard loop', async () => {
+    installFetchMock(authenticatedHandler)
+    const user = userEvent.setup()
+    renderApp('/accounts')
+    const nav = await screen.findByRole('navigation', { name: 'Primary' })
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    const toggle = within(nav).getByRole('button', { name: 'Switch to dark theme' })
+
+    within(nav).getByRole('link', { name: 'Connections' }).focus()
+    await user.tab()
+    expect(toggle).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAccessibleName('Switch to light theme')
+    expect(toggle).toHaveFocus()
+    await user.tab()
+    expect(within(nav).getByRole('link', { name: 'Download data' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Close menu' })).toHaveFocus()
   })
 })
 

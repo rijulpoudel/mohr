@@ -124,7 +124,7 @@ These features remain out until the core ledger, ownership rules, tests, and dep
 - React
 - TypeScript
 - Vite
-- A minimal dark interface with one accent color: `#5eead4`
+- Paper and Ink themes with an original mohar mark, described in [DESIGN.md](DESIGN.md)
 
 ### Delivery
 
