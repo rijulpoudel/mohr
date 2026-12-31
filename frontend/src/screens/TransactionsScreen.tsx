@@ -16,6 +16,7 @@ import {
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import SegmentedControl from '../components/arc/SegmentedControl'
+import { FuturePlanHint, PlanBadge, PlanPosting } from '../components/PlanPosting'
 import {
   groupByMonth,
   summarizeTransactions,
@@ -53,6 +54,7 @@ const NO_ACTIVE_ACCOUNTS_MESSAGE =
 const NO_ACTIVE_CATEGORIES_MESSAGE =
   'Create an active category for this type before adding transactions.'
 
+const PLAN_SAVED_MESSAGE = 'Plan saved. Choose “Edit plan” to mark it as posted.'
 const NO_CHANGES_MESSAGE = 'Make at least one change before saving.'
 
 const TRANSFER_LABEL = 'Mark as transfer or card payment'
@@ -60,14 +62,14 @@ const TRANSFER_HINT =
   'Only this transaction is marked. The other side is not verified.'
 const TRANSFER_LOCKED_HINT = 'Wait for posting or history import before marking.'
 
-// The two money figures count only rows that have settled: pending and
+// The two money figures count only settled rows. Plans, pending and
 // still-importing bank rows, and every row on an account whose Plaid anchor
 // is still pending (Account.sync_pending), are visible in the list but never
 // counted, so the scope is always stated instead of implied. Confirming a
 // transfer changes reporting only, never account direction, so a marked row
 // still appears in these direction totals.
 const SUMMARY_CAPTION =
-  'Settled account movement in this view, including transfers. Pending/importing rows and accounts are omitted. Marked transfers are excluded from Dashboard, Cash Flow, and budgets.'
+  'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Transfers are excluded from Dashboard, Cash Flow, and budgets.'
 const UNCATEGORIZED_LABEL = 'Uncategorized'
 
 function monthSubtotal(
@@ -403,12 +405,15 @@ function TransactionItem({
   const mark = (categoryName ?? '?').slice(0, 1) || '?'
   const hasNote = transaction.note.trim() !== ''
   const title = hasNote ? transaction.note : categoryName ?? UNCATEGORIZED_LABEL
-  // A marked transfer is neutral regardless of the signed direction it was
-  // entered with, so card payments are never tinted like income. Every tone
-  // is derived from these semantic fields, never from the formatted amount.
-  const tone = transaction.is_transfer
-    ? 'transfer'
-    : transaction.transaction_type
+  // Keep plans and transfers neutral so neither looks like settled income
+  // or spending. The amount retains the direction entered by the user.
+  const tone = transaction.is_planned
+    ? 'planned'
+    : transaction.is_transfer
+      ? 'transfer'
+      : transaction.transaction_type
+  const editLabel = transaction.is_planned ? 'Edit plan' : 'Edit transaction'
+  const deleteLabel = transaction.is_planned ? 'Delete plan' : 'Delete transaction'
   return (
     <li className="transaction-item">
       <div className="transaction-main">
@@ -437,6 +442,7 @@ function TransactionItem({
         {accountName !== undefined && <span>{accountName}</span>}
         {hasNote && <span>{categoryName ?? UNCATEGORIZED_LABEL}</span>}
         {transaction.is_transfer && <span>Other side unverified</span>}
+        {transaction.is_planned && <PlanBadge />}
         {transaction.source === 'plaid' && (
           <span className="transaction-source transactions-badge transactions-badge-synced">
             From your bank
@@ -465,18 +471,18 @@ function TransactionItem({
           type="button"
           id={`transaction-edit-${transaction.id}`}
           className="btn-edit"
-          aria-label={`Edit transaction ${context}`}
+          aria-label={`${editLabel} ${context}`}
           onClick={onEdit}
           disabled={editDisabled}
         >
-          Edit
+          {transaction.is_planned ? 'Edit plan' : 'Edit'}
         </button>
         {transaction.source !== 'plaid' && (
           <button
             type="button"
             id={`transaction-delete-${transaction.id}`}
             className="btn-delete"
-            aria-label={`Delete transaction ${context}`}
+            aria-label={`${deleteLabel} ${context}`}
             onClick={onDelete}
             disabled={deleteDisabled}
           >
@@ -577,6 +583,7 @@ function DeleteTransactionConfirm({
           </span>
           {accountName !== undefined && <span>{accountName}</span>}
           {categoryName !== undefined && <span>{categoryName}</span>}
+          {transaction.is_planned && <PlanBadge />}
         </div>
         <p id={permanenceId}>Deleting is permanent and cannot be undone.</p>
         <div className="transaction-delete-actions">
@@ -616,7 +623,7 @@ function EditTransactionForm({
   accounts: Account[]
   categories: Category[]
   onCancel: () => void
-  onUpdated: (updated: Transaction) => void
+  onUpdated: (updated: Transaction, wasPlanned: boolean) => void
   onPendingChange: (pending: boolean) => void
 }) {
   const { clearSession } = useAuth()
@@ -628,6 +635,7 @@ function EditTransactionForm({
   const [amount, setAmount] = useState(transaction.amount)
   const amountReadOnly = transaction.source === 'plaid'
   const [date, setDate] = useState(transaction.date)
+  const [postPlan, setPostPlan] = useState(false)
   const [note, setNote] = useState(transaction.note)
   const [isTransfer, setIsTransfer] = useState(transaction.is_transfer)
   const [pending, setPending] = useState(false)
@@ -753,6 +761,13 @@ function EditTransactionForm({
       note,
       isTransfer,
     )
+    if (transaction.is_planned && postPlan) {
+      if (date > getLocalToday()) {
+        setFieldErrors({ date: ['Enter today or an earlier date to post this plan.'] })
+        return
+      }
+      patch.is_planned = false
+    }
     if (Object.keys(patch).length === 0) {
       setSubmitError(NO_CHANGES_MESSAGE)
       return
@@ -763,7 +778,7 @@ function EditTransactionForm({
     try {
       const updated = await updateTransaction(transaction.id, patch)
       if (mountedRef.current) {
-        onUpdated(updated)
+        onUpdated(updated, transaction.is_planned)
       }
     } catch (caught) {
       if (!mountedRef.current) return
@@ -817,6 +832,14 @@ function EditTransactionForm({
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
   const base = `edit-transaction-${transaction.id}`
   const bankAmountHint = amountReadOnly ? `${base}-amount-hint` : undefined
+  const today = getLocalToday()
+  const showPlanHint =
+    transaction.source === 'manual' &&
+    !transaction.is_planned &&
+    date !== transaction.date &&
+    dateError === null &&
+    isStrictDate(date) &&
+    date > today
   const isTransferDescriptionId = `${base}-is-transfer-hint`
   const isTransferDescribedBy =
     isTransferError !== null
@@ -971,15 +994,21 @@ function EditTransactionForm({
             value={date}
             onChange={(event) => {
               setDate(event.target.value)
+              setPostPlan(false)
               clearEditFieldError('date')
             }}
             disabled={pending}
             required
             aria-invalid={dateError !== null}
             aria-describedby={
-              dateError !== null ? `${base}-date-error` : undefined
+              dateError !== null
+                ? `${base}-date-error`
+                : showPlanHint
+                  ? `${base}-plan-hint`
+                  : undefined
             }
           />
+          {showPlanHint && <FuturePlanHint id={`${base}-plan-hint`} />}
           {dateError !== null && (
             <ul id={`${base}-date-error`} className="field-errors">
               {fieldErrors?.date?.map((message) => (
@@ -988,6 +1017,15 @@ function EditTransactionForm({
             </ul>
           )}
         </div>
+        {transaction.is_planned && (
+          <PlanPosting
+            id={`${base}-post-hint`}
+            canPost={isStrictDate(date) && date <= today}
+            checked={postPlan}
+            pending={pending}
+            onChange={setPostPlan}
+          />
+        )}
         <div className="form-field">
           <label htmlFor={`${base}-note`}>Edit transaction note</label>
           <input
@@ -1045,7 +1083,11 @@ function EditTransactionForm({
         </div>
         <div className="transaction-edit-actions">
           <button type="submit" className="btn" disabled={pending}>
-            {pending ? 'Updating transaction…' : 'Save changes'}
+            {pending
+              ? 'Updating transaction…'
+              : postPlan
+                ? 'Save and post'
+                : 'Save changes'}
           </button>
           <button
             type="button"
@@ -1071,7 +1113,7 @@ function CreateTransactionForm({
   accounts: Account[]
   categories: Category[]
   setupLoaded: boolean
-  onCreated: () => void
+  onCreated: (saved: Transaction) => void
   submitLocked: boolean
 }) {
   const { clearSession } = useAuth()
@@ -1150,7 +1192,7 @@ function CreateTransactionForm({
     submittingRef.current = true
     setPending(true)
     try {
-      await createTransaction({
+      const saved = await createTransaction({
         account: Number(account),
         category: Number(category),
         transaction_type: transactionType as TransactionType,
@@ -1165,8 +1207,8 @@ function CreateTransactionForm({
         setAmount('')
         setDate(getLocalToday())
         setNote('')
-        setCreated(true)
-        onCreated()
+        setCreated(!saved.is_planned)
+        onCreated(saved)
       }
     } catch (caught) {
       if (!mountedRef.current) return
@@ -1215,6 +1257,8 @@ function CreateTransactionForm({
     dateError !== null ||
     noteError !== null
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
+  const showPlanHint =
+    dateError === null && isStrictDate(date) && date > getLocalToday()
   const hasActiveAccounts = activeAccounts.length > 0
   const hasVisibleCategories = visibleCategories.length > 0
   const submitDisabled =
@@ -1397,9 +1441,14 @@ function CreateTransactionForm({
             required
             aria-invalid={dateError !== null}
             aria-describedby={
-              dateError !== null ? 'create-transaction-date-error' : undefined
+              dateError !== null
+                ? 'create-transaction-date-error'
+                : showPlanHint
+                  ? 'create-transaction-plan-hint'
+                  : undefined
             }
           />
+          {showPlanHint && <FuturePlanHint id="create-transaction-plan-hint" />}
           {dateError !== null && (
             <ul id="create-transaction-date-error" className="field-errors">
               {fieldErrors?.date?.map((message) => (
@@ -1664,8 +1713,8 @@ export function TransactionsScreen() {
     setAttempt((current) => current + 1)
   }, [])
 
-  const handleTransactionCreated = useCallback(() => {
-    setUpdateNotice(null)
+  const handleTransactionCreated = useCallback((saved: Transaction) => {
+    setUpdateNotice(saved.is_planned ? PLAN_SAVED_MESSAGE : null)
     if (stateRef.current.status === 'ready') {
       setRefreshing(true)
     }
@@ -1716,7 +1765,12 @@ export function TransactionsScreen() {
     setUpdateNotice('Transaction deleted.')
   }, [])
 
-  const handleEditUpdated = useCallback((updated: Transaction) => {
+  const handleEditUpdated = useCallback((updated: Transaction, wasPlanned: boolean) => {
+    const notice = updated.is_planned
+      ? PLAN_SAVED_MESSAGE
+      : wasPlanned
+        ? 'Transaction posted.'
+        : 'Transaction updated.'
     const currentFilters = filtersRef.current
     if (currentFilters.search !== undefined) {
       // The browser cannot reproduce the database's collation, so let the
@@ -1726,7 +1780,7 @@ export function TransactionsScreen() {
       setEditingId(null)
       setEditPending(false)
       returnFocusRef.current = { kind: 'heading' }
-      setUpdateNotice('Transaction updated.')
+      setUpdateNotice(notice)
       if (stateRef.current.status === 'ready') {
         setRefreshing(true)
       }
@@ -1758,7 +1812,7 @@ export function TransactionsScreen() {
     returnFocusRef.current = matches
       ? { kind: 'edit', id: updated.id }
       : { kind: 'heading' }
-    setUpdateNotice('Transaction updated.')
+    setUpdateNotice(notice)
   }, [])
 
   const accountById = new Map(accounts.map((account) => [account.id, account]))
@@ -1857,7 +1911,7 @@ export function TransactionsScreen() {
         className="field-hint transactions-export-hint"
       >
         {unappliedSearch && 'Apply your search before exporting. '}
-        Exports only shown results, with pending, import, and transfer flags.
+        Exports only shown results, with planned, pending, import, and transfer flags.
         This file contains private financial data. Store it securely.
       </p>
       {exportError !== null && (
