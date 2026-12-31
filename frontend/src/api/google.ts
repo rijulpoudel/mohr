@@ -58,7 +58,10 @@ export function isTrustedGoogleAuthorizationUrl(
   } catch {
     return false
   }
+  // Require the URL exactly as the server built it. URL parsing can silently
+  // drop an empty userinfo delimiter before the hostname.
   return (
+    parsed.href === value &&
     parsed.protocol === 'https:' &&
     parsed.origin === GOOGLE_AUTHORIZATION_ORIGIN &&
     parsed.pathname === GOOGLE_AUTHORIZATION_PATH &&

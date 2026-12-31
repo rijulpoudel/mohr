@@ -815,6 +815,17 @@ class GoogleSettingsTests(TestCase):
         self.assertIn("ImproperlyConfigured", result.stderr)
         self.assertIn("/api/auth/google/callback/", result.stderr)
 
+    def test_google_enabled_rejects_empty_userinfo(self):
+        env = {
+            **GOOGLE_ENABLED_ENV,
+            "GOOGLE_REDIRECT_URI": "http://@localhost/api/auth/google/callback/",
+        }
+        result = run_settings(env)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ImproperlyConfigured", result.stderr)
+        self.assertIn("GOOGLE_REDIRECT_URI", result.stderr)
+
     def test_google_enabled_rejects_a_fragment_hidden_callback_path(self):
         env = {
             **GOOGLE_ENABLED_ENV,
