@@ -16,6 +16,7 @@ export interface DashboardTransaction {
   note: string
   source: 'manual' | 'plaid'
   provider_name: string
+  is_planned: boolean
   is_pending: boolean
   is_pending_initial_import: boolean
   is_transfer: boolean
@@ -53,6 +54,7 @@ const TRANSACTION_KEYS = [
   'note',
   'source',
   'provider_name',
+  'is_planned',
   'is_pending',
   'is_pending_initial_import',
   'is_transfer',
@@ -107,6 +109,7 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
     note,
     source,
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,
@@ -128,6 +131,8 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
   if (typeof provider_name !== 'string' || provider_name.length > 200) {
     return null
   }
+  // Only posted activity belongs in the dashboard’s recent transactions.
+  if (is_planned !== false) return null
   if (typeof is_pending !== 'boolean') return null
   if (typeof is_pending_initial_import !== 'boolean') return null
   if (typeof is_transfer !== 'boolean') return null
@@ -146,6 +151,7 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
     note,
     source: source as 'manual' | 'plaid',
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,

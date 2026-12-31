@@ -7,7 +7,7 @@ const CRLF = '\r\n'
 
 const HEADER =
   BOM +
-  '"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Pending","Transaction import pending","Account import pending","Transfer"' +
+  '"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Planned","Pending","Transaction import pending","Account import pending","Transfer"' +
   CRLF
 
 const ACCOUNTS = [{ id: 10, name: 'Checking', sync_pending: false }]
@@ -24,6 +24,7 @@ function transaction(overrides: Partial<Transaction> = {}): Transaction {
     note: '',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
@@ -42,7 +43,7 @@ describe('transactionsToCsv', () => {
     const csv = transactionsToCsv([transaction()], ACCOUNTS, CATEGORIES)
     expect(csv).toBe(
       HEADER +
-        '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","no","no","no","no"' +
+        '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","no","no","no","no","no"' +
         CRLF,
     )
     expect(csv.startsWith(BOM)).toBe(true)
@@ -88,6 +89,15 @@ describe('transactionsToCsv', () => {
     expect(rowOf(csv)).toContain('"a""b,c\nd"')
   })
 
+  it('distinguishes a manual plan from a pending bank transaction', () => {
+    const csv = transactionsToCsv(
+      [transaction({ is_planned: true })],
+      ACCOUNTS,
+      CATEGORIES,
+    )
+    expect(rowOf(csv)).toContain('"manual","yes","no","no","no","no"')
+  })
+
   it('marks pending, importing, account-pending and transfer rows', () => {
     const csv = transactionsToCsv(
       [transaction({ is_pending: true, is_transfer: true })],
@@ -95,7 +105,7 @@ describe('transactionsToCsv', () => {
       CATEGORIES,
     )
     expect(rowOf(csv)).toBe(
-      '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","yes","no","yes","yes"' +
+      '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","no","yes","no","yes","yes"' +
         CRLF,
     )
 
@@ -105,7 +115,7 @@ describe('transactionsToCsv', () => {
       CATEGORIES,
     )
     expect(rowOf(importing)).toBe(
-      '"2026-03-04","expense","12.34","Checking","Groceries","","ACME","plaid","no","yes","no","no"' +
+      '"2026-03-04","expense","12.34","Checking","Groceries","","ACME","plaid","no","no","yes","no","no"' +
         CRLF,
     )
   })
@@ -113,7 +123,7 @@ describe('transactionsToCsv', () => {
   it('falls back to a placeholder account and Uncategorized, leaving a missing account import flag blank', () => {
     const csv = transactionsToCsv([transaction()], [], [])
     expect(rowOf(csv)).toBe(
-      '"2026-03-04","expense","12.34","Account #10","Uncategorized","","","manual","no","no","","no"' +
+      '"2026-03-04","expense","12.34","Account #10","Uncategorized","","","manual","no","no","no","","no"' +
         CRLF,
     )
   })

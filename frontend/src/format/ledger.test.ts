@@ -13,6 +13,7 @@ function row(overrides: Partial<LedgerRow>): LedgerRow {
     amount: '0.00',
     date: '2026-09-15',
     transaction_type: 'expense',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     ...overrides,
@@ -64,6 +65,18 @@ describe('summarizeTransactions', () => {
     const summary = summarizeTransactions(rows, new Set())
     expect(summary.shown).toBe(4)
     expect(summary.settled).toBe(2)
+  })
+
+  it('shows plans without counting their money, even after the planned date', () => {
+    const rows = [
+      row({ amount: '850.00', transaction_type: 'income', is_planned: true }),
+      row({ amount: '70.00', is_planned: true, date: '2000-01-01' }),
+      row({ amount: '12.50' }),
+    ]
+
+    expect(summarizeTransactions(rows, new Set())).toEqual({
+      shown: 3, settled: 1, moneyIn: '0.00', moneyOut: '12.50',
+    })
   })
 
   it('excludes a pending row from money figures but includes it in shown', () => {

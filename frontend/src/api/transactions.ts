@@ -18,6 +18,7 @@ export interface Transaction {
   note: string
   source: 'manual' | 'plaid'
   provider_name: string
+  is_planned: boolean
   is_pending: boolean
   is_pending_initial_import: boolean
   is_transfer: boolean
@@ -72,6 +73,7 @@ export interface TransactionPatch {
   amount?: string
   date?: string
   note?: string
+  is_planned?: boolean
   is_transfer?: boolean
 }
 
@@ -86,6 +88,7 @@ const TRANSACTION_KEYS = [
   'note',
   'source',
   'provider_name',
+  'is_planned',
   'is_pending',
   'is_pending_initial_import',
   'is_transfer',
@@ -160,6 +163,7 @@ function parseTransaction(value: unknown): Transaction | null {
     note,
     source,
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,
@@ -183,6 +187,8 @@ function parseTransaction(value: unknown): Transaction | null {
   if (typeof provider_name !== 'string' || Array.from(provider_name).length > 200) {
     return null
   }
+  if (typeof is_planned !== 'boolean') return null
+  if (is_planned && source !== 'manual') return null
   if (typeof is_pending !== 'boolean') return null
   if (typeof is_pending_initial_import !== 'boolean') return null
   if (typeof is_transfer !== 'boolean') return null
@@ -201,6 +207,7 @@ function parseTransaction(value: unknown): Transaction | null {
     note,
     source: source as 'manual' | 'plaid',
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,
@@ -347,6 +354,7 @@ export async function updateTransaction(
   if (patch.amount !== undefined) body.amount = patch.amount
   if (patch.date !== undefined) body.date = patch.date
   if (patch.note !== undefined) body.note = patch.note
+  if (patch.is_planned !== undefined) body.is_planned = patch.is_planned
   if (patch.is_transfer !== undefined) body.is_transfer = patch.is_transfer
   const token = await getCsrfToken()
   return apiFetch(
