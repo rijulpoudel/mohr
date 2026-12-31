@@ -2,6 +2,7 @@ import { isValidBudgetMonth } from '../format/month'
 import { reportingDate } from '../format/reporting'
 import { writeCollection } from './collections'
 import { DemoError } from './model'
+import { matchedPayments, writePayment } from './payments'
 import { paymentHistory, planningSnapshot, seedPlanning, writeBill, writeDismissal, writePlan } from './planning'
 import {
   demoAccounts, demoBudgets, demoCashFlow, demoDashboard, demoTransactions, demoTrend,
@@ -25,9 +26,10 @@ function unavailable(): never {
 }
 
 const dismissalPath = /^\/api\/planning\/dismissals\/(\d+)\/$/
+const paymentPath = /^\/api\/planning\/bills\/(\d+)\/payments\/(\d+)\/$/
 
-function read(path: string, query: URLSearchParams, today: string) {
-  if (dismissalPath.test(path)) throw new DemoError('Method not allowed.', undefined, 405)
+function read(path: string, query: URLSearchParams, today: string, headers?: HeadersInit) {
+  if (dismissalPath.test(path) || paymentPath.test(path)) throw new DemoError('Method not allowed.', undefined, 405)
   switch (path) {
     case '/api/auth/me/':
       return json({ id: 1, email: 'demo@mohr.example' })
@@ -43,8 +45,13 @@ function read(path: string, query: URLSearchParams, today: string) {
       return json(demoBudgets(ledger))
     case '/api/transactions/':
       return json(demoTransactions(ledger, query))
-    case '/api/planning/':
-      return json(planningSnapshot(ledger, planning))
+    case '/api/planning/': {
+      const snapshot = planningSnapshot(ledger, planning)
+      if (new Headers(headers).get('X-Mohr-Payments') === '1') {
+        snapshot.payments = matchedPayments(ledger, planning, today)
+      }
+      return json(snapshot)
+    }
     case '/api/planning/history/':
       return json(paymentHistory(ledger, planning, today))
     case '/api/dashboard/summary/': {
@@ -75,6 +82,12 @@ function fields(body: RequestInit['body']): Record<string, unknown> {
 }
 
 function write(path: string, method: string, body: RequestInit['body'], today: string) {
+  const payment = paymentPath.exec(path)
+  if (payment) {
+    if (method !== 'PUT') throw new DemoError('Method not allowed.', undefined, 405)
+    writePayment(ledger, planning, today, Number(payment[1]), Number(payment[2]), fields(body))
+    return new Response(null, { status: 204 })
+  }
   if (path === '/api/planning/history/') throw new DemoError('Method not allowed.', undefined, 405)
   const dismissal = dismissalPath.exec(path)
   if (dismissal) {
@@ -102,10 +115,18 @@ function write(path: string, method: string, body: RequestInit['body'], today: s
 
   const data = method === 'DELETE' ? {} : fields(body)
   const status = method === 'POST' ? 201 : 200
-  if (resource === 'transactions' || resource === 'planning/bills') {
-    const entry = resource === 'transactions'
-      ? writeTransaction(ledger, method, id, data, today)
-      : writeBill(ledger, planning, method, id, data, today)
+  if (resource === 'transactions') {
+    const entry = writeTransaction(ledger, method, id, data, today)
+    if (entry) {
+      if (method === 'POST') planning.chargeOrder.set(entry.id, ++planning.lastCharge)
+      return json(entry, status)
+    }
+    if (id !== null) {
+      planning.chargeOrder.delete(id)
+      planning.ignored = planning.ignored.filter(item => item.transaction !== id)
+    }
+  } else if (resource === 'planning/bills') {
+    const entry = writeBill(ledger, planning, method, id, data, today)
     if (entry) return json(entry, status)
   } else {
     const saved = writeCollection(ledger, resource, method, id, data)
@@ -120,12 +141,12 @@ function write(path: string, method: string, body: RequestInit['body'], today: s
 
 // Keep the normal response validators and form errors on the demo path.
 // Unknown routes fail here, even when the browser has a real session cookie.
-export function demoRequest(url: string, { method = 'GET', body }: RequestInit = {}): Response {
+export function demoRequest(url: string, { method = 'GET', body, headers }: RequestInit = {}): Response {
   const [path, query] = url.split('?')
   const today = reportingDate()
   try {
     return method === 'GET'
-      ? read(path, new URLSearchParams(query), today)
+      ? read(path, new URLSearchParams(query), today, headers)
       : write(path, method, body, today)
   } catch (error) {
     if (error instanceof SyntaxError) return json({ detail: 'Invalid data.' }, 400)

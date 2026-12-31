@@ -2,16 +2,22 @@ import { isValidAccountOrCategoryName } from '../format/name'
 import { normalizeTransactionAmount } from '../format/transactionAmount'
 import { addDays, isCalendarDate } from '../planning/calendar'
 import { merchant, type Charge } from '../planning/detection'
-import type { Bill, Frequency, PlanningData, SpendPlan } from '../planning/types'
+import type { Bill, Frequency, Payment, PlanningData, SpendPlan } from '../planning/types'
 import { DemoError, nextId, type DemoLedger, type DemoMethod } from './model'
 import { demoAccounts, newestFirst, posted } from './reports'
 
-type DemoPlanning = Pick<PlanningData, 'bills' | 'plan'> & {
+export type DemoPlanning = Pick<PlanningData, 'bills' | 'plan'> & {
   // A review stays with the original account and merchant if a charge changes.
   reviews: Map<string, 'dismissed' | number>
+  ignored: Pick<Payment, 'bill' | 'transaction' | 'due_date'>[]
+  // Use insertion order so even two edits in the same millisecond have a
+  // definite order. All sample charges precede the initial schedules.
+  lastCharge: number
+  chargeOrder: Map<number, number>
+  billOrder: Map<number, number>
 }
 
-function reviewKey(account: number, name: string) {
+export function reviewKey(account: number, name: string) {
   const normalized = merchant(name)
   return normalized && account + ':' + normalized
 }
@@ -38,6 +44,10 @@ export function seedPlanning(today: string): DemoPlanning {
   return {
     bills,
     reviews: new Map(),
+    ignored: [],
+    lastCharge: 0,
+    chargeOrder: new Map(),
+    billOrder: new Map(),
     plan: {
       account, payday: addDays(today, 14), essentials: '360.00', other: '702.79', cushion: '10000.00',
     },
@@ -154,6 +164,8 @@ export function writeBill(
   if (method !== 'POST' && !previous) throw new DemoError('Not found.', undefined, 404)
   if (method === 'DELETE') {
     bills.splice(index, 1)
+    planning.ignored = planning.ignored.filter(item => item.bill !== id)
+    planning.billOrder.delete(previous.id)
     for (const [source, linked] of planning.reviews) {
       if (linked === id) planning.reviews.delete(source)
     }
@@ -193,6 +205,9 @@ export function writeBill(
     planning.reviews.set(charge.key, saved.id)
   }
   if (previous) bills[index] = saved
-  else bills.push(saved)
+  else {
+    planning.billOrder.set(saved.id, planning.lastCharge)
+    bills.push(saved)
+  }
   return saved
 }
