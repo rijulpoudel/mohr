@@ -3,11 +3,39 @@
 ## Try it
 
 Open [Bills](https://mohr-mnws.onrender.com/demo/bills) in the public demo.
-Add a $20 monthly subscription due today on Everyday checking. In
+Choose **Review** next to Canopy Music. Check the six monthly charges and
+set the next date to today. Save the $12.99 subscription. In
 [Safe to spend](https://mohr-mnws.onrender.com/demo/safe-to-spend), the estimate
-drops from $932.82 to $912.82. Type 100 into the purchase preview. The amount
-above the cushion drops to $812.82. The ledger still has 97 transactions.
-Refresh to reset the demo.
+drops from $932.82 to $919.83. The ledger still has 103 transactions.
+Refresh to reset the demo, then try **Dismiss** and **Show dismissed**.
+
+## Detected payments
+
+Opening Bills checks the posted expenses already in Mohr. For a manual
+entry, use a consistent merchant name in the note. For a bank charge, Mohr
+uses the bank description when present. Detection ignores income, refunds,
+transfers, future and planned entries, pending charges, incomplete imports,
+removed or replaced records and archived accounts. It makes no bank calls.
+
+The detector groups similar descriptions on one account, ignoring differences
+such as capitalization and trailing card references. It looks for at least
+three consecutive payments within two days of the same calendar schedule.
+The largest charge in the run can be up to 10% above the smallest. A pattern
+expires when its expected date is more than two days past. Variable utilities,
+changed merchant names and infrequent charges can be missed. A regular purchase
+can also look like a bill.
+
+**Review** shows the actual charges and starts a draft with the latest price
+and an estimated date. Check the name, type, price, frequency and next date
+before saving. The draft stays on the account that paid the charges. If the
+evidence changes while the draft is open, refresh and review again. A saved
+schedule reserves cash under the same rules as one entered manually. Future
+payments still need to be marked handled.
+
+**Dismiss** hides a suggestion for that merchant on that account. Use
+**Show dismissed** to restore it while the pattern still qualifies. The
+same merchant on another account is independent. Paused bills stay tracked.
+Deleting a confirmed schedule lets a matching pattern appear again.
 
 ## Recurring payments
 
@@ -70,7 +98,10 @@ authentication, CSRF protection and ownership checks apply to personal edits.
 
 | Request | Effect |
 | --- | --- |
-| `POST /api/planning/bills/` | Add a schedule and its calendar anchor. |
+| `GET /api/planning/history/` | Read eligible charges and review decisions for the current owner. |
+| `POST /api/planning/dismissals/{transaction_id}/` | Dismiss the merchant on the selected charge's account. |
+| `DELETE /api/planning/dismissals/{transaction_id}/` | Restore that merchant's suggestion. |
+| `POST /api/planning/bills/` | Add a schedule and its calendar anchor. Supply `source_transaction` to confirm a suggestion in the same operation. |
 | `PATCH /api/planning/bills/{id}/` | Change a schedule or its next occurrence index. |
 | `DELETE /api/planning/bills/{id}/` | Remove the schedule. |
 | `PUT /api/planning/plan/` | Save the selected checking account, payday, essentials, other payments and cushion. |
@@ -80,8 +111,13 @@ The [owner download](data-export.md) includes both record types. The public
 demo handles requests in memory. The purchase preview and overlap choices
 never enter the export.
 
-The initial planning migration adds two tables and associated indexes and
-constraints. It needs no data backfill. The existing container startup runs
-migrations before serving requests. Verify both new pages and a guest's
-401 response from the planning endpoint after deployment. To roll back the
-UI, redeploy the previous app and retain the planning tables and user data.
+Migration `planning.0002_bill_review` adds a review table with one decision
+per account and merchant. It stores an account-specific digest of the
+normalized description and an optional bill reference. It leaves existing
+ledger rows untouched. Keep merchant normalization in `planning/history.py`
+and `frontend/src/planning/detection.ts` aligned. A change to either rule
+can affect existing decisions.
+
+Container startup runs migrations before serving requests. Verify the demo
+and a guest's 401 response from both planning reads after deployment. To roll
+back the UI, redeploy the previous app and retain the planning tables and data.

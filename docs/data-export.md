@@ -148,6 +148,8 @@ The download excludes the following data.
 - The Plaid `connection` relation.
 - Provider merchant/description text (`provider_name`) and other raw provider
   payload fields.
+- Suggested payments, dismissal choices and merchant lookup keys. Saved
+  schedules appear in `bills` whether entered manually or confirmed from a suggestion.
 - Any row, ID, name, email, or note belonging to another user.
 
 ## Owner isolation and malformed relations
