@@ -3278,6 +3278,37 @@ describe('transaction creation pending announcement', () => {
 })
 
 describe('transaction creation filtered refresh', () => {
+  it('confirms a saved plan by the add form even if the list fails to refresh', async () => {
+    const plan = transactionFixture({
+      date: '2099-12-20', category: 2, note: 'Holiday dinner', is_planned: true,
+    })
+    let reads = 0
+    const mock = installFetchMock(authenticatedCreateHandler({
+      transactions: (_url, init) => {
+        if (init?.method === 'POST') return jsonResponse(plan, 201)
+        reads += 1
+        if (reads === 1) return jsonResponse([])
+        if (reads === 2) return jsonResponse({}, 500)
+        return jsonResponse([plan])
+      },
+    }))
+    renderApp('/transactions')
+    await screen.findByText(/No transactions yet/)
+    const user = userEvent.setup()
+    await fillValidCreateForm(user, {
+      account: '1', category: '2', amount: '12.50', date: plan.date, note: plan.note,
+    })
+    const add = within(screen.getByRole('region', { name: 'Add transaction' }))
+    await user.click(add.getByRole('button', { name: 'Create transaction' }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(add.getByRole('status')).toHaveTextContent(/Plan saved/)
+    expect(add.getByLabelText('Amount')).toHaveValue('')
+    await user.click(retry)
+    expect(await screen.findByText(plan.note)).toBeVisible()
+    expect(screen.getAllByText(/Plan saved/)).toHaveLength(1)
+    expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(1)
+  })
+
   it('keeps the created row hidden when the authoritative filtered refresh excludes it', async () => {
     const mock = installFetchMock(
       authenticatedCreateHandler({
