@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import {
   createBudget,
   deleteBudget,
@@ -11,9 +12,17 @@ import {
 import { fetchCategories, type Category } from '../api/categories'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import { CategoryMark } from '../components/CategoryMark'
+import { EntrySheet } from '../components/EntrySheet'
 import { formatMonthLabel, isValidBudgetMonth } from '../format/month'
 import { reportingMonth } from '../format/reporting'
-import { clampedPercent, decimalToCents, formatMoney } from '../format/money'
+import {
+  clampedPercent,
+  decimalToCents,
+  formatMoney,
+  sumMoney,
+} from '../format/money'
+import styles from './BudgetsScreen.module.css'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -153,80 +162,165 @@ function firstCreateError(
   return messages !== undefined && messages.length > 0 ? messages[0] : null
 }
 
+function groupByMonth(budgets: Budget[]) {
+  const groups = new Map<string, Budget[]>()
+  for (const budget of budgets) {
+    const rows = groups.get(budget.month)
+    if (rows) rows.push(budget)
+    else groups.set(budget.month, [budget])
+  }
+  return Array.from(groups)
+}
+
+// Keep the label on the correct side of the limit even when rounding cents.
+function usageLabel(spent: bigint, budgeted: bigint) {
+  const rounded = (spent * 100n + budgeted / 2n) / budgeted
+  if (rounded === 0n && spent > 0n) return '<1%'
+  if (rounded === 100n && spent !== budgeted) return spent > budgeted ? '>100%' : '>99%'
+  return rounded > 999n ? '>999%' : `${rounded}%`
+}
+
+function MonthSummary({ month, budgets }: { month: string; budgets: Budget[] }) {
+  const budgeted = sumMoney(budgets.map((row) => row.budgeted))
+  const spent = sumMoney(budgets.map((row) => row.spent))
+  const remaining = sumMoney(budgets.map((row) => row.remaining))
+  const overspent = isOverspent(remaining)
+  const spentCents = decimalToCents(spent)
+  const netRefund = spentCents < 0n
+  const [name, year] = formatMonthLabel(month).split(' ')
+
+  return (
+    <header className={styles.summary} data-overspent={overspent}>
+      {netRefund ? (
+        <div className={styles.refund}>
+          <CategoryMark name="Refund" kind="refund" size={56} />
+        </div>
+      ) : (
+        <UsageRing
+          percent={clampedPercent(spent, budgeted)}
+          label={usageLabel(spentCents, decimalToCents(budgeted))}
+        />
+      )}
+      <div className={styles.period}>
+        <h4 id={`budget-month-${month}`}>{name} <span>{year}</span></h4>
+        <p>
+          {netRefund
+            ? `${formatMoney(spent.slice(1))} net refunds · ${formatMoney(budgeted)} budgeted`
+            : `${formatMoney(spent)} spent of ${formatMoney(budgeted)}`}
+        </p>
+      </div>
+      <p className={styles.balance}>
+        {overspent
+          ? `${formatMoney(remaining.slice(1))} over budget`
+          : `${formatMoney(remaining)} left`}
+      </p>
+    </header>
+  )
+}
+
+function UsageRing({ percent, label }: { percent: number; label: string }) {
+  return (
+    <div className={styles.ring} role="img" aria-label={`${label} of budget spent`}>
+      <svg viewBox="0 0 60 60" fill="none" strokeWidth="5" aria-hidden="true">
+        <circle cx="30" cy="30" r="26" stroke="var(--color-surface-muted)" />
+        <circle
+          cx="30"
+          cy="30"
+          r="26"
+          pathLength="100"
+          stroke="currentColor"
+          strokeDasharray={`${percent} 100`}
+          transform="rotate(-90 30 30)"
+        />
+      </svg>
+      {label}
+    </div>
+  )
+}
+
 function BudgetItem({
   budget,
-  categoryName,
-  editDisabled,
-  deleteDisabled,
+  category,
+  locked,
   onEdit,
   onDelete,
 }: {
   budget: Budget
-  categoryName: string | undefined
-  editDisabled: boolean
-  deleteDisabled: boolean
+  category: Category | undefined
+  locked: boolean
   onEdit: () => void
   onDelete: () => void
 }) {
   const overspent = isOverspent(budget.remaining)
-  const description = describeBudget(budget, categoryName)
+  const description = describeBudget(budget, category?.name)
+  const name = category?.name ?? 'Unknown category'
+  const wideAmounts = [budget.spent, budget.budgeted, budget.remaining].some(
+    (amount) => amount.length > 7,
+  )
   return (
-    <li className="budget-item budget-row">
-      <div className="budget-main">
-        {categoryName !== undefined && (
-          <span className="budget-category">{categoryName}</span>
-        )}
-        <time dateTime={budget.month} className="budget-month">
-          {formatMonthLabel(budget.month)}
-        </time>
+    <li className={`budget-row ${styles.row}`} data-overspent={overspent}>
+      <div className={`budget-main ${styles.identity}`}>
+        <CategoryMark name={name} kind="expense" size={36} />
+        <div>
+          <div className={styles.title}>
+            <span className="budget-category">{name}</span>
+            {category?.is_archived && <span className={styles.archived}>Archived</span>}
+          </div>
+          <time dateTime={budget.month} className={`budget-month ${styles.srOnly}`}>
+            {formatMonthLabel(budget.month)}
+          </time>
+          {decimalToCents(budget.spent) < 0n ? (
+            <p className={styles.refundNote}>Refunds exceeded purchases this month.</p>
+          ) : (
+            <div
+              className={`${styles.bar} budget-use-bar${overspent ? ' budget-use-overspent' : ''}`}
+              aria-hidden="true"
+            >
+              <span style={{ width: `${clampedPercent(budget.spent, budget.budgeted)}%` }} />
+            </div>
+          )}
+        </div>
       </div>
-      <dl className="budget-amounts">
-        <div className="budget-amount">
+      <dl className={styles.amounts} data-wide={wideAmounts}>
+        <div>
           <dt>Budgeted</dt>
           <dd>{formatMoney(budget.budgeted)}</dd>
         </div>
-        <div className="budget-amount">
+        <div>
           <dt>Spent</dt>
           <dd>{formatMoney(budget.spent)}</dd>
         </div>
-        <div className="budget-amount">
-          <dt>Remaining</dt>
-          <dd>
-            {formatMoney(budget.remaining)}{' '}
-            {overspent && <span className="budget-overspent">Overspent</span>}
-          </dd>
+        <div>
+          <dt>
+            {overspent ? 'Overspent' : 'Remaining'}
+          </dt>
+          <dd>{formatMoney(budget.remaining)}</dd>
         </div>
       </dl>
-      {decimalToCents(budget.spent) < 0n ? (
-        <p className="budget-refund-note">Refunds exceeded purchases this month.</p>
-      ) : (
-        <div
-          className={`budget-use-bar${overspent ? ' budget-use-overspent' : ''}`}
-          aria-hidden="true"
-        >
-          <span style={{ width: `${clampedPercent(budget.spent, budget.budgeted)}%` }} />
-        </div>
-      )}
-      <div className="budget-actions">
+      <div className={styles.actions}>
         <button
           type="button"
           id={`budget-edit-${budget.id}`}
-          className="btn-edit"
           aria-label={`Edit budget ${description}`}
+          title="Edit budget"
           onClick={onEdit}
-          disabled={editDisabled}
+          disabled={locked}
         >
-          Edit
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m15 5 4 4M4 16 17 3a2.83 2.83 0 0 1 4 4L8 20l-5 1Z" />
+          </svg>
         </button>
         <button
           type="button"
           id={`budget-delete-${budget.id}`}
-          className="btn-delete"
           aria-label={`Delete budget ${description}`}
+          title="Delete budget"
           onClick={onDelete}
-          disabled={deleteDisabled}
+          disabled={locked}
         >
-          Delete
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7" />
+          </svg>
         </button>
       </div>
     </li>
@@ -298,7 +392,7 @@ function DeleteBudgetConfirm({
   const description = describeBudget(budget, categoryName)
 
   return (
-    <li className="budget-item budget-delete">
+    <li className={styles.change}>
       {pending && (
         <p role="status" className="notice">
           Deleting budget…
@@ -313,25 +407,16 @@ function DeleteBudgetConfirm({
         role="group"
         aria-label={`Delete budget ${description} confirmation`}
       >
-        <div className="budget-main">
-          <time dateTime={budget.month} className="budget-month">
-            {formatMonthLabel(budget.month)}
-          </time>
-          {categoryName !== undefined && (
-            <span className="budget-category">{categoryName}</span>
-          )}
+        <div className={styles.confirmTitle}>
+          <strong>{categoryName ?? 'Unknown category'}</strong>
+          <time dateTime={budget.month}>{formatMonthLabel(budget.month)}</time>
+          <span>Budgeted <strong>{formatMoney(budget.budgeted)}</strong></span>
         </div>
-        <dl className="budget-amounts">
-          <div className="budget-amount">
-            <dt>Budgeted</dt>
-            <dd>{formatMoney(budget.budgeted)}</dd>
-          </div>
-        </dl>
         <p id={permanenceId}>
           Deleting is permanent and cannot be undone. It does not delete the
           category or any transactions.
         </p>
-        <div className="budget-delete-actions">
+        <div className={styles.changeActions}>
           <button
             type="button"
             className="btn"
@@ -498,7 +583,7 @@ function EditBudgetForm({
   const base = `edit-budget-${budget.id}`
 
   return (
-    <li className="budget-item budget-edit">
+    <li className={styles.change}>
       {pending && (
         <p role="status" className="notice">
           Updating budget…
@@ -574,11 +659,12 @@ function EditBudgetForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor={`${base}-budgeted`}>Edit budget budgeted amount</label>
+          <label htmlFor={`${base}-budgeted`}>Edit budget amount</label>
           <input
             id={`${base}-budgeted`}
             className="input"
             type="text"
+            placeholder="0.00"
             inputMode="decimal"
             name="budgeted"
             autoComplete="off"
@@ -602,13 +688,13 @@ function EditBudgetForm({
             </ul>
           )}
         </div>
-        <div className="budget-edit-actions">
+        <div className={styles.changeActions}>
           <button type="submit" className="btn" disabled={pending}>
             {pending ? 'Updating budget…' : 'Save changes'}
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn btn-secondary"
             onClick={onCancel}
             disabled={pending}
           >
@@ -624,7 +710,6 @@ function CreateBudgetForm({
   categories,
   selectedMonth,
   setupLoaded,
-  created,
   submitLocked,
   deleteLocked,
   onCreateStart,
@@ -634,7 +719,6 @@ function CreateBudgetForm({
   categories: Category[]
   selectedMonth: string
   setupLoaded: boolean
-  created: boolean
   submitLocked: boolean
   deleteLocked: boolean
   onCreateStart: () => void
@@ -758,7 +842,7 @@ function CreateBudgetForm({
 
   return (
     <section
-      className="budget-create"
+      className={styles.create}
       aria-labelledby="budget-create-heading"
       aria-describedby={submitLocked ? 'budget-create-locked-hint' : undefined}
     >
@@ -768,11 +852,6 @@ function CreateBudgetForm({
       {submitLocked && (
         <p id="budget-create-locked-hint" className="notice">
           {deleteLocked ? DELETE_LOCKED_HINT : EDIT_LOCKED_HINT}
-        </p>
-      )}
-      {created && (
-        <p role="status" className="notice">
-          Budget created.
         </p>
       )}
       {pending && (
@@ -786,7 +865,10 @@ function CreateBudgetForm({
         </div>
       )}
       {setupLoaded && !hasActiveExpenseCategories && (
-        <p className="notice">{NO_ACTIVE_CATEGORIES_MESSAGE}</p>
+        <div className="notice">
+          <p>{NO_ACTIVE_CATEGORIES_MESSAGE}</p>
+          <Link to="/categories#add-category-heading">Add an expense category</Link>
+        </div>
       )}
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
@@ -856,6 +938,7 @@ function CreateBudgetForm({
             id="create-budget-budgeted"
             className="input"
             type="text"
+            placeholder="0.00"
             inputMode="decimal"
             name="budgeted"
             autoComplete="off"
@@ -894,6 +977,7 @@ export function BudgetsScreen() {
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<BudgetsState>({ status: 'loading' })
   const [categories, setCategories] = useState<Category[]>([])
+  const [createCount, setCreateCount] = useState(0)
   const [createdNotice, setCreatedNotice] = useState(false)
   const [updateNotice, setUpdateNotice] = useState(false)
   const [deletedNotice, setDeletedNotice] = useState(false)
@@ -1027,6 +1111,7 @@ export function BudgetsScreen() {
   }, [])
 
   const handleBudgetCreated = useCallback(() => {
+    setCreateCount((count) => count + 1)
     setCreatedNotice(true)
     setUpdateNotice(false)
     setDeletedNotice(false)
@@ -1121,131 +1206,193 @@ export function BudgetsScreen() {
       ? budgets
       : budgets.filter((budget) => budget.month.slice(0, 7) === selectedMonth)
 
+  const filterLocked = state.status !== 'ready' || rowLocked
+  const months = groupByMonth(visibleBudgets)
+
   return (
-    <div className="screen budgets-screen">
-      <header className="budgets-header">
+    <div className={`screen budgets-screen ${styles.page}`}>
+      <header className="page-heading budgets-header">
         <div>
           <h2 ref={headingRef} tabIndex={-1}>
             Budgets
           </h2>
-          <p className="budgets-scope">
-            Remaining budget is not available cash.
-          </p>
+          <p className="page-subtitle">Remaining budget is not available cash.</p>
         </div>
-        <a className="btn budgets-add-link" href="#budget-create-heading">
-          <span aria-hidden="true">+</span>
+        <a
+          className="btn"
+          href="#budget-create-heading"
+          data-entry-trigger="budget-create-heading"
+        >
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          >
+            <path d="M5 12h14M12 5v14" />
+          </svg>
           Add budget
         </a>
       </header>
-      <div className="budget-filter form-field">
-        <label htmlFor="budget-filter-month">Budget month</label>
-        <input
-          id="budget-filter-month"
-          className="input"
-          type="month"
-          name="budget-month"
-          autoComplete="off"
-          value={selectedMonth}
-          onChange={(event) => setSelectedMonth(event.target.value)}
-          disabled={state.status !== 'ready' || rowLocked}
-          aria-describedby="budget-filter-month-help"
-        />
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => setSelectedMonth(reportingMonth())}
-          disabled={state.status !== 'ready' || rowLocked}
-        >
-          This month
-        </button>
-        <p id="budget-filter-month-help" className="budget-filter-help">
-          {rowLocked
-            ? 'Filtering is paused while a budget change is in progress.'
-            : selectedMonth === ''
-              ? 'Showing all months.'
-              : 'Clear the month to show budgets for all months.'}
-        </p>
-      </div>
-      <div className="budgets-layout">
-        <section
-          className="budgets-collection"
-          aria-labelledby="budgets-collection-heading"
-        >
-          <h3 id="budgets-collection-heading" className="budgets-collection-heading">
-            Category budgets
-          </h3>
-          {updateNotice && state.status !== 'error' && (
-            <p role="status" className="notice">
-              Budget updated.
-            </p>
-          )}
-          {deletedNotice && state.status !== 'error' && (
-            <p role="status" className="notice">
-              Budget deleted.
-            </p>
-          )}
-          {state.status === 'loading' && (
-            <p role="status">Loading your budgets…</p>
-          )}
-          {refreshing && state.status === 'ready' && (
-            <p role="status">Updating budgets…</p>
-          )}
-          {state.status === 'error' && (
-            <div className="error-summary" role="alert">
-              <p>{state.message}</p>
-              <button type="button" className="btn" onClick={handleRetry}>
-                Retry
-              </button>
+      <section
+        className={`budgets-collection ${styles.collection}`}
+        aria-labelledby="budgets-collection-heading"
+      >
+        <div className={styles.toolbar}>
+          <h3 id="budgets-collection-heading">Category budgets</h3>
+          <div className={styles.filters}>
+            <label className={styles.srOnly} htmlFor="budget-filter-month">Budget month</label>
+            <div className={styles.picker}>
+              <input
+                id="budget-filter-month"
+                className="input"
+                type="month"
+                name="budget-month"
+                autoComplete="off"
+                placeholder="YYYY-MM"
+                value={selectedMonth}
+                onChange={(event) => setSelectedMonth(event.target.value)}
+                disabled={filterLocked}
+                aria-describedby="budget-filter-month-help"
+              />
+              {!selectedMonth && <span aria-hidden="true">All months</span>}
             </div>
-          )}
-          {state.status === 'ready' &&
-            (visibleBudgets.length === 0 ? (
-              <p className="empty-state">
-                {selectedMonth === ''
-                  ? 'No budgets exist yet. Budgets you create will appear here.'
-                  : `No budgets for ${formatMonthLabel(selectedMonth)}.`}
-              </p>
+            <button
+              type="button"
+              className={styles.shortcut}
+              onClick={() => setSelectedMonth(reportingMonth())}
+              disabled={filterLocked}
+            >
+              This month
+            </button>
+            {selectedMonth && (
+              <button
+                type="button"
+                className={styles.shortcut}
+                onClick={() => setSelectedMonth('')}
+                disabled={filterLocked}
+              >
+                All months
+              </button>
+            )}
+            <p id="budget-filter-month-help" className={styles.srOnly}>
+              {rowLocked
+                ? 'Filtering is paused while a budget change is in progress.'
+                : selectedMonth === ''
+                  ? 'Showing all months.'
+                  : 'Clear the month to show budgets for all months.'}
+            </p>
+          </div>
+        </div>
+        {createdNotice && state.status !== 'error' && (
+          <p role="status" className="notice">Budget created.</p>
+        )}
+        {updateNotice && state.status !== 'error' && (
+          <p role="status" className="notice">Budget updated.</p>
+        )}
+        {deletedNotice && state.status !== 'error' && (
+          <p role="status" className="notice">Budget deleted.</p>
+        )}
+        {state.status === 'loading' && (
+          <p className={`sheet ${styles.empty}`} role="status">Loading your budgets…</p>
+        )}
+        {refreshing && state.status === 'ready' && (
+          <p role="status">Updating budgets…</p>
+        )}
+        {state.status === 'error' && (
+          <div className="error-summary" role="alert">
+            <p>{state.message}</p>
+            <button type="button" className="btn" onClick={handleRetry}>
+              Retry
+            </button>
+          </div>
+        )}
+        {state.status === 'ready' && months.length === 0 && (
+          <div className={`sheet ${styles.empty}`}>
+            <svg
+              width="44"
+              height="44"
+              viewBox="0 0 44 44"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M19 5a17 17 0 1 0 20 20H19z" />
+              <path d="M25 4v15h15A17 17 0 0 0 25 4Z" />
+            </svg>
+            <p>
+              {selectedMonth
+                ? `No budgets for ${formatMonthLabel(selectedMonth)}.`
+                : 'No budgets exist yet.'}
+            </p>
+            {categories.some((item) => !item.is_archived && item.category_type === 'expense') ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                data-entry-trigger="budget-create-heading"
+              >
+                Set a category budget
+              </button>
             ) : (
-              <ul className="budget-list">
-                {visibleBudgets.map((budget) =>
-                  editingId === budget.id ? (
-                    <EditBudgetForm
-                      key={budget.id}
-                      budget={budget}
-                      categories={categories}
-                      onCancel={() => handleEditCancel(budget.id)}
-                      onUpdated={handleEditUpdated}
-                      onPendingChange={handleEditPendingChange}
-                    />
-                  ) : deletingId === budget.id ? (
-                    <DeleteBudgetConfirm
-                      key={budget.id}
-                      budget={budget}
-                      categoryName={categoryById.get(budget.category)?.name}
-                      onCancel={() => handleDeleteCancel(budget.id)}
-                      onDeleted={handleDeleteDeleted}
-                      onPendingChange={handleDeletePendingChange}
-                    />
-                  ) : (
-                    <BudgetItem
-                      key={budget.id}
-                      budget={budget}
-                      categoryName={categoryById.get(budget.category)?.name}
-                      editDisabled={rowLocked}
-                      deleteDisabled={rowLocked}
-                      onEdit={() => handleEditOpen(budget.id)}
-                      onDelete={() => handleDeleteOpen(budget.id)}
-                    />
-                  ),
-                )}
-              </ul>
-            ))}
-        </section>
+              <Link className="btn btn-secondary" to="/categories#add-category-heading">
+                Add an expense category
+              </Link>
+            )}
+          </div>
+        )}
+        {months.map(([month, rows]) => (
+          <section
+            className={`sheet ${styles.month}`}
+            aria-labelledby={`budget-month-${month}`}
+            key={month}
+          >
+            <MonthSummary month={month} budgets={rows} />
+            <ul className={styles.rows}>
+              {rows.map((budget) =>
+                editingId === budget.id ? (
+                  <EditBudgetForm
+                    key={budget.id}
+                    budget={budget}
+                    categories={categories}
+                    onCancel={() => handleEditCancel(budget.id)}
+                    onUpdated={handleEditUpdated}
+                    onPendingChange={handleEditPendingChange}
+                  />
+                ) : deletingId === budget.id ? (
+                  <DeleteBudgetConfirm
+                    key={budget.id}
+                    budget={budget}
+                    categoryName={categoryById.get(budget.category)?.name}
+                    onCancel={() => handleDeleteCancel(budget.id)}
+                    onDeleted={handleDeleteDeleted}
+                    onPendingChange={handleDeletePendingChange}
+                  />
+                ) : (
+                  <BudgetItem
+                    key={budget.id}
+                    budget={budget}
+                    category={categoryById.get(budget.category)}
+                    locked={rowLocked}
+                    onEdit={() => handleEditOpen(budget.id)}
+                    onDelete={() => handleDeleteOpen(budget.id)}
+                  />
+                ),
+              )}
+            </ul>
+          </section>
+        ))}
+      </section>
+      <EntrySheet headingId="budget-create-heading" label="Add budget" completeKey={createCount}>
         <CreateBudgetForm
           categories={categories}
           selectedMonth={selectedMonth}
           setupLoaded={state.status === 'ready'}
-          created={createdNotice}
           submitLocked={
             editingId !== null ||
             editPending ||
@@ -1257,7 +1404,7 @@ export function BudgetsScreen() {
           onCreated={handleBudgetCreated}
           onPendingChange={handleCreatePendingChange}
         />
-      </div>
+      </EntrySheet>
     </div>
   )
 }
