@@ -1,123 +1,93 @@
 import { Link } from 'react-router-dom'
 import { MohrMark } from '../components/MohrMark'
+import { MonthlySample } from './MonthlySample'
 import styles from './LandingScreen.module.css'
+
+function StartLink() {
+  return (
+    <Link className={styles.primaryAction} to="/register">
+      Get started
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20">
+        <path d="M3 10h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="1.65" fill="none" />
+      </svg>
+    </Link>
+  )
+}
+
+const features = [
+  {
+    name: 'Track your accounts',
+    icon: 'M3 7.5 12 3l9 4.5V9H3Zm2 5v5m5-5v5m4-5v5m5-5v5M3 21h18',
+    detail: 'Keep checking, savings, cash and credit cards together. See how each purchase changes your balance.',
+  },
+  {
+    name: 'Follow the money',
+    icon: 'M4 18V9m5 9V4m6 14v-6m5 6V7M2 21h20',
+    detail: 'Compare income with spending by month. Mark transfers and card payments to keep them out of your spending totals.',
+  },
+  {
+    name: 'Set a monthly budget',
+    icon: 'M10 3a9 9 0 1 0 11 11H10ZM14 2v8h8a9 9 0 0 0-8-8Z',
+    detail: 'Choose a limit for each category, from groceries to going out. Check what’s left before your next purchase.',
+  },
+]
 
 export function LandingScreen() {
   return (
     <div className={styles.landing}>
       <section className={styles.hero} aria-labelledby="landing-headline">
-        <div className={styles.heroCopy}>
-          <h2 id="landing-headline" className={styles.headline}>
-            Where your money went.
-            <br />A <em className={styles.headlineItalic}>clearer view</em> of
-            your month.
-          </h2>
-          <p className={styles.supporting}>
-            Mohr brings your accounts, transactions, and monthly budgets into
-            one clear view.
-          </p>
-          <div className={styles.actions}>
-            <Link className={styles.primaryAction} to="/register">
-              Get started
-            </Link>
-            <Link className={styles.secondaryAction} to="/login">
-              Sign in
-            </Link>
-          </div>
-        </div>
-
-        <figure className={styles.preview}>
-          <figcaption className={styles.previewCaption}>
-            Sample data · a preview of your monthly view
-          </figcaption>
-          <div className={styles.previewSurface} aria-hidden="true">
-            <div className={styles.previewHeader}>
-              <span className={styles.previewBrand}>
-                <MohrMark size={16} />
-                Mohr
-              </span>
-              <span className={styles.previewMonth}>This month</span>
+        <div className={styles.heroInner}>
+          <div className={styles.heroCopy}>
+            <h2 id="landing-headline">
+              See where your <em>money went.</em>
+            </h2>
+            <p>
+              Track your spending, manage your accounts and see what’s left
+              in each budget. One clear view of your month.
+            </p>
+            <div className={styles.actions}>
+              <StartLink />
+              <a className={styles.secondaryAction} href="#features">
+                How it works <span aria-hidden="true">↓</span>
+              </a>
             </div>
-            <dl className={styles.previewMetrics}>
-              <div className={styles.previewMetric}>
-                <dt>Total balance</dt>
-                <dd>$2,480.00</dd>
-              </div>
-              <div className={styles.previewMetric}>
-                <dt>Income this month</dt>
-                <dd>$2,000.00</dd>
-              </div>
-              <div className={styles.previewMetric}>
-                <dt>Spending this month</dt>
-                <dd>$748.20</dd>
-              </div>
-              <div className={styles.previewMetric}>
-                <dt>Budget remaining</dt>
-                <dd>$751.80</dd>
-              </div>
-            </dl>
-            <ul className={styles.previewRows}>
-              <li className={styles.previewRowsCaption}>
-                Recent transactions · sample
-              </li>
-              <li>
-                <span>Rent</span>
-                <span>-$650.00</span>
-              </li>
-              <li>
-                <span>Groceries</span>
-                <span>-$98.20</span>
-              </li>
-              <li>
-                <span>Paycheck</span>
-                <span>+$2,000.00</span>
-              </li>
-            </ul>
           </div>
-        </figure>
-      </section>
-
-      <section
-        id="features"
-        className={styles.benefits}
-        aria-label="What Mohr helps with"
-        tabIndex={-1}
-      >
-        <article className={styles.benefit}>
-          <h2>Accounts</h2>
-          <p>
-            Keep checking, savings, and cash in one place with a current
-            balance.
-          </p>
-        </article>
-        <article className={styles.benefit}>
-          <h2>Transactions</h2>
-          <p>
-            Record income and expenses with the date, note, and category that
-            give each one meaning.
-          </p>
-        </article>
-        <article className={styles.benefit}>
-          <h2>Monthly budgets</h2>
-          <p>
-            Set a spending limit per category and see what is spent and what
-            remains before the month ends.
-          </p>
-        </article>
-      </section>
-
-      <section className={styles.closing} aria-labelledby="landing-closing">
-        <h2 id="landing-closing">Understand your month at a glance</h2>
-        <p>Start tracking your accounts, transactions, and budgets today.</p>
-        <div className={styles.actions}>
-          <Link className={styles.primaryAction} to="/register">
-            Get started
-          </Link>
-          <Link className={styles.secondaryAction} to="/login">
-            Sign in
-          </Link>
+          <MonthlySample />
         </div>
       </section>
+      <section id="features" className={styles.features} aria-label="What Mohr helps with" tabIndex={-1}>
+        {features.map(({ name, detail, icon }) => (
+          <article key={name}>
+            <svg viewBox="0 0 24 24" width="27" height="27" aria-hidden="true"
+              stroke="currentColor" fill="none" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round">
+              <path d={icon} />
+            </svg>
+            <h2>{name}</h2>
+            <p>{detail}</p>
+          </article>
+        ))}
+      </section>
+      <section id="questions" className={styles.questions} aria-labelledby="questions-heading">
+        <h2 id="questions-heading">Before you start</h2>
+        <div>
+          <details>
+            <summary>Do I need to connect a bank?</summary>
+            <p>No. Enter an opening balance, then record purchases and income yourself. You can start with a single account.</p>
+          </details>
+          <details>
+            <summary>What does my remaining budget mean?</summary>
+            <p>It’s the amount left in the categories you’ve budgeted for this month. Check your account balance and upcoming bills separately.</p>
+          </details>
+          <details>
+            <summary>Can I take my data with me?</summary>
+            <p>Yes. Sign in and choose Download data to save your accounts, categories, transactions and budgets in a JSON file. Keep the file private.</p>
+          </details>
+        </div>
+      </section>
+      <footer className={styles.footer}>
+        <div><MohrMark size={30} /> Mohr</div>
+        <StartLink />
+      </footer>
     </div>
   )
 }
