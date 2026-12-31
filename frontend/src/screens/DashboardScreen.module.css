@@ -375,6 +375,10 @@
   color: var(--color-error);
 }
 
+.entry[data-type='Refund'] :is(.direction, .details > span, strong) {
+  color: var(--color-info);
+}
+
 .entry .direction {
   background: color-mix(in srgb, currentColor 8%, var(--color-surface));
 }

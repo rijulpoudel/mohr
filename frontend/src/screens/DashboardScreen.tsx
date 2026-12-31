@@ -18,6 +18,7 @@ import {
   formatSignedMoney,
   sumMoney,
 } from '../format/money'
+import { formatMonthLabel } from '../format/month'
 import styles from './DashboardScreen.module.css'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
@@ -96,7 +97,9 @@ function CashFlow({ income, expenses }: { income: string; expenses: string }) {
 }
 
 function Overview({ summary }: { summary: DashboardSummary }) {
-  const periodLabel = 'This month'
+  const periodLabel = summary.reporting_month
+    ? formatMonthLabel(summary.reporting_month)
+    : 'This month'
   return (
     <section className={styles.overview} aria-labelledby="overview-title">
       <div className={styles.balance}>
@@ -213,21 +216,27 @@ function BudgetCard({ budgeted, remaining }: { budgeted: string; remaining: stri
   )
 }
 
+const transactionArrows = {
+  Income: 'M16 4 4 16m0-9v9h9',
+  Expense: 'M4 16 16 4m-9 0h9v9',
+  Transfer: 'M3 6h14l-3-3m3 11H3l3 3',
+  Refund: 'M8 3 3 8l5 5M3 8h9a4.5 4.5 0 0 1 0 9h-2',
+}
+
+function transactionLabel(transaction: DashboardTransaction) {
+  if (transaction.refund_category !== null) return 'Refund'
+  if (transaction.is_transfer) return 'Transfer'
+  return transaction.transaction_type === 'income' ? 'Income' : 'Expense'
+}
+
 function TransactionItem({ transaction }: { transaction: DashboardTransaction }) {
-  const type = transaction.is_transfer
-    ? 'Transfer'
-    : transaction.transaction_type === 'income' ? 'Income' : 'Expense'
+  const type = transactionLabel(transaction)
   const description = transaction.note || transaction.provider_name
-  const arrows = {
-    Income: 'M16 4 4 16m0-9v9h9',
-    Expense: 'M4 16 16 4m-9 0h9v9',
-    Transfer: 'M3 6h14l-3-3m3 11H3l3 3',
-  }
   return (
     <li className={styles.entry} data-type={type}>
       <span className={styles.direction} aria-hidden="true">
         <svg width="18" height="18" viewBox="0 0 20 20">
-          <path d={arrows[type]} />
+          <path d={transactionArrows[type]} />
         </svg>
       </span>
       <div className={styles.description}>

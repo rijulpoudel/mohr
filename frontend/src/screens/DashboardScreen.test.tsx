@@ -392,6 +392,20 @@ describe('dashboard statement', () => {
     }
   })
 
+  it('labels the statement with the month returned for the reporting zone', async () => {
+    installFetchMock(
+      authenticatedHandler(() => {
+        const response = jsonResponse(summaryFixture())
+        response.headers.set('X-Mohr-Reporting-Month', '2027-01')
+        return response
+      }),
+    )
+    renderApp('/')
+    const report = await screen.findByRole('region', { name: 'Overview' })
+    expect(within(report).getByText('January 2027')).toBeVisible()
+    expect(within(report).queryByText('This month')).toBeNull()
+  })
+
   it('presents exact net cash flow apart from the balance and category budget', async () => {
     showSummary({ total_balance: '550.00', remaining_budget: '200.00' })
     const report = await screen.findByRole('region', { name: 'Overview' })
@@ -440,6 +454,19 @@ describe('dashboard statement', () => {
     expect(within(chart).getByText('-$12.35')).toBeVisible()
     expect(summaryValue('Net cash flow')).toContain('+$42.35')
     expect(chart.querySelector('[data-amount]')).toBeNull()
+  })
+
+  it.each(['Returned shoes', ''])('labels a posted credit with note "%s" as a refund', async (note) => {
+    showSummary({
+      recent_transactions: [
+        transactionFixture({ transaction_type: 'income', refund_category: 3, note }),
+      ],
+    })
+    const row = await screen.findByRole('listitem')
+    expect(within(row).getByText('Refund')).toBeVisible()
+    expect(within(row).getByText('+$25.50')).toBeVisible()
+    expect(within(row).queryByText('Income')).toBeNull()
+    if (note) expect(within(row).getByText(note)).toBeVisible()
   })
 
   it('uses a bank description only when the user left the note empty', async () => {
