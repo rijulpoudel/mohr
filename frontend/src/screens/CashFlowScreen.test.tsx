@@ -120,6 +120,22 @@ describe('cash flow navigation', () => {
 })
 
 describe('cash flow screen states', () => {
+  it('shows an expense category of 100 Unicode code points in Cash Flow', async () => {
+    const name = 'x'.repeat(99) + '💰'
+    const expense = categoryFixture({
+      category_id: 3,
+      category_name: name,
+      amount: '500.00',
+      transaction_count: 6,
+    })
+    const summary = cashFlowFixture({ expense_categories: [expense] })
+    installFetchMock(authenticatedHandler(() => jsonResponse(summary)))
+    renderApp('/cash-flow')
+
+    const spending = await screen.findByRole('region', { name: 'Money out by category' })
+    expect(within(spending).getByText(name)).toBeInTheDocument()
+  })
+
   it('flags a broken bank connection beside the saved cash-flow numbers', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/auth/me/') {

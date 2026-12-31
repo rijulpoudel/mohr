@@ -186,6 +186,10 @@ describe('fetchCashFlowSummary', () => {
     ['a string category_id', summaryFixture({ income_categories: [categoryFixture({ category_id: '1' })] })],
     ['an empty category_name', summaryFixture({ income_categories: [categoryFixture({ category_name: '' })] })],
     ['a blank category_name', summaryFixture({ income_categories: [categoryFixture({ category_name: '   ' })] })],
+    [
+      'a category name with 101 code points',
+      summaryFixture({ income_categories: [categoryFixture({ category_name: '💰'.repeat(101) })] }),
+    ],
     ['a numeric category_name', summaryFixture({ income_categories: [categoryFixture({ category_name: 42 })] })],
     ['a numeric category amount', summaryFixture({ income_categories: [categoryFixture({ amount: 1000.0 })] })],
     ['a negative category amount', summaryFixture({ income_categories: [categoryFixture({ amount: '-100.00' })] })],

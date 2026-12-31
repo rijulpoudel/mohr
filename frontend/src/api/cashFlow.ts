@@ -1,6 +1,7 @@
 // Shared month-key validator reused from the budget module.
 import { isValidBudgetMonth } from '../format/month'
 import { isDecimalString } from '../format/money'
+import { isValidAccountOrCategoryName } from '../format/name'
 import { apiFetch } from './client'
 import { ApiError } from './types'
 
@@ -77,11 +78,7 @@ function parseCategory(value: unknown, side: 'income' | 'expense'): CashFlowCate
   if (!isRecord(value) || !hasExactKeys(value, CATEGORY_KEYS)) return null
   const { category_id, category_name, amount, transaction_count } = value
   if (!isPositiveInteger(category_id)) return null
-  if (typeof category_name !== 'string' || category_name.length === 0) {
-    return null
-  }
-  if (category_name.length > 100) return null
-  if (category_name.trim().length === 0) return null
+  if (!isValidAccountOrCategoryName(category_name)) return null
   if (!isDecimalString(amount)) return null
   if (side === 'income' && amount.startsWith('-')) return null
   if (!isNonNegativeInteger(transaction_count)) return null

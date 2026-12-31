@@ -15,6 +15,7 @@ import {
   isDecimalString,
   sumMoney,
 } from '../format/money'
+import { isValidAccountOrCategoryName } from '../format/name'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -74,7 +75,7 @@ function validateAccountFields(
   const errors: FieldErrors = {}
   if (name === '') {
     errors.name = [NAME_ERROR_BLANK]
-  } else if (name.length > 100) {
+  } else if (!isValidAccountOrCategoryName(name)) {
     errors.name = [NAME_ERROR_LONG]
   }
   if (!isAccountType(accountType)) {

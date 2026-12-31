@@ -1,3 +1,4 @@
+import { isValidAccountOrCategoryName } from '../format/name'
 import { type AccountType } from './accounts'
 import { getCsrfToken } from './auth'
 import { apiFetch, decodeNoContent } from './client'
@@ -11,7 +12,6 @@ const INVALID_CONNECTION_ID_MESSAGE = 'Invalid connection id.'
 const PUBLIC_TOKEN_MAX_LENGTH = 200
 const LINK_TOKEN_MAX_LENGTH = 8192
 const INSTITUTION_NAME_MAX_LENGTH = 200
-const ACCOUNT_NAME_MAX_LENGTH = 100
 const MASK_MAX_LENGTH = 4
 const EXCHANGE_HANDLE_PATTERN = /^[A-Za-z0-9_-]{43}$/
 const FLOW_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -197,8 +197,7 @@ function parseLinkedAccount(value: unknown): PlaidLinkedAccount | null {
   if (!isRecord(value) || !hasExactKeys(value, LINKED_ACCOUNT_KEYS)) return null
   const { id, name, account_type, mask, sync_pending } = value
   if (!isPositiveInteger(id)) return null
-  if (!isBoundedNonemptyString(name, ACCOUNT_NAME_MAX_LENGTH)) return null
-  if (name.trim().length === 0) return null
+  if (!isValidAccountOrCategoryName(name)) return null
   if (typeof account_type !== 'string' || !ACCOUNT_TYPES.has(account_type)) {
     return null
   }
