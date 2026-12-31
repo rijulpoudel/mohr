@@ -304,6 +304,23 @@ describe('application shell navigation', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('closes the mobile drawer when the brand takes you home', async () => {
+    installFetchMock(authenticatedHandler)
+    const user = userEvent.setup()
+    renderApp('/accounts')
+
+    const toggle = await screen.findByRole('button', { name: 'Menu' })
+    await user.click(toggle)
+    expect(screen.getByRole('main')).toHaveAttribute('inert')
+    await user.click(screen.getByRole('link', { name: 'Mohr' }))
+
+    await screen.findByRole('heading', { name: 'Dashboard' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('main')).not.toHaveAttribute('inert')
+    expect(document.body.style.overflow).toBe('')
+    expect(toggle).toHaveFocus()
+  })
+
   it('locks background scroll and makes main content inert while the drawer is open', async () => {
     installFetchMock(authenticatedHandler)
     const user = userEvent.setup()
