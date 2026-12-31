@@ -29,9 +29,14 @@ def _run_command(name, timeout):
 
 def on_starting(server):
     """Provision the owner after migrations and before binding any socket."""
-    if environ.Env().bool("MOHR_PRIVATE_PILOT", default=False):
+    env = environ.Env()
+    if env.bool("MOHR_PRIVATE_PILOT", default=False):
         if not _run_command("bootstrap_pilot", timeout=60):
             raise RuntimeError("Private owner setup failed. Check the pilot settings.")
+        if env.bool("PLAID_ENABLED", default=False) and not _run_command(
+            "plaid_preflight", timeout=60
+        ):
+            raise RuntimeError("Private Plaid preflight failed. Check pilot readiness.")
 
 
 def when_ready(server):

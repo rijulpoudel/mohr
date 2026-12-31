@@ -49,6 +49,17 @@ class SchedulerTests(TestCase):
         self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
 
     @patch("subprocess.run")
+    def test_enabled_private_site_must_pass_local_preflight_before_listening(self, run):
+        os.environ.update(MOHR_PRIVATE_PILOT="True", PLAID_ENABLED="True")
+        run.side_effect = [SimpleNamespace(returncode=0), SimpleNamespace(returncode=1)]
+        with self.assertRaisesRegex(RuntimeError, "preflight"):
+            scheduler.on_starting(self.server)
+        self.assertEqual(
+            [call.args[0][-1] for call in run.call_args_list],
+            ["bootstrap_pilot", "plaid_preflight"],
+        )
+
+    @patch("subprocess.run")
     def test_bootstrap_failure_stops_boot_without_child_output(self, run):
         os.environ["MOHR_PRIVATE_PILOT"] = "True"
         run.return_value.returncode = 1
