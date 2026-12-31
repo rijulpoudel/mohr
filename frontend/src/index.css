@@ -366,36 +366,6 @@ a {
   cursor: not-allowed;
 }
 
-.accounts-header {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-end: var(--space-4);
-}
-
-.accounts-eyebrow {
-  margin: 0;
-  color: var(--color-accent);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-}
-
-.accounts-header h2 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.accounts-subtitle {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 0.875rem;
-}
-
-.accounts-add-link {
-  justify-self: start;
-  margin-block-start: var(--space-2);
-}
-
 .screen {
   padding-block: var(--space-6);
 }
@@ -1407,26 +1377,20 @@ a {
 
 .accounts-summary {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-  margin-block-end: var(--space-6);
-  padding: var(--space-4) var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
-  background: var(--color-surface);
 }
 
 .accounts-summary-heading {
   margin: 0;
   font-size: 1rem;
-  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .accounts-chart {
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  gap: var(--space-4) var(--space-6);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
 }
 
 .accounts-doughnut-figure {
@@ -1475,7 +1439,7 @@ a {
   overflow-wrap: anywhere;
 }
 
-.accounts-doughnut-total-below {
+.accounts-summary .accounts-doughnut-total-below {
   margin: 0;
   font-size: 0.9375rem;
   text-align: center;
@@ -1492,52 +1456,39 @@ a {
 .accounts-legend {
   list-style: none;
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .accounts-legend-item {
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
   align-items: baseline;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
 }
 
 .accounts-legend-swatch {
   align-self: center;
   width: 0.625rem;
   height: 0.625rem;
-  border-radius: 9999px;
+  border-radius: 50%;
   background: var(--account-seg);
 }
 
-.accounts-legend-name {
-  flex: 1 1 6rem;
-  min-width: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
 .accounts-legend-amount {
-  margin-inline-start: auto;
-  font-variant-numeric: tabular-nums;
+  max-width: 8rem;
+  text-align: end;
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 .accounts-legend-percent {
   color: var(--color-muted);
-  font-size: 0.8125rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.accounts-chart-empty {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 0.875rem;
+  text-align: end;
+  min-width: 3rem;
 }
 
 /* A small, restrained palette of existing tokens with no gradients: indigo,
@@ -1564,34 +1515,136 @@ a {
   --account-seg: var(--color-muted);
 }
 
-.accounts-layout {
+/* The navigation rail can change the available space without a viewport
+   change. Size the work areas and each list to their own columns. */
+.accounts-screen,
+.categories-screen {
+  container: workspace / inline-size;
+  --panel-padding: clamp(1rem, 2vw, 1.5rem);
+}
+
+.accounts-header,
+.categories-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  margin-block-end: var(--space-6);
+}
+
+.accounts-header > div,
+.categories-header > div {
+  flex: 1 1 18rem;
+}
+
+.accounts-header h2,
+.categories-header h2 {
+  margin: 0;
+}
+
+.accounts-header p,
+.categories-header p {
+  margin: var(--space-1) 0 0;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.accounts-add-link,
+.categories-add-link {
+  gap: var(--space-2);
+}
+
+.accounts-add-link span,
+.categories-add-link span {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.accounts-layout,
+.categories-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   align-items: start;
 }
 
-.accounts-collection {
+@container workspace (min-width: 53rem) {
+  .accounts-layout,
+  .categories-workspace {
+    grid-template-columns: minmax(0, 1fr) clamp(20rem, 30%, 22rem);
+  }
+}
+
+.accounts-collection,
+.accounts-sidebar,
+.categories-collection,
+.category-groups {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
 }
 
-.accounts-sidebar {
+.accounts-section,
+.category-group,
+.accounts-summary,
+.accounts-create-card,
+.category-create,
+.accounts-collection .accounts-empty,
+.categories-collection .empty-state {
   min-width: 0;
-  display: grid;
-  gap: var(--space-6);
-  align-content: start;
+  padding: var(--panel-padding);
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: var(--color-surface);
 }
 
-.accounts-sidebar .accounts-summary {
+.accounts-section,
+.category-group {
+  container: collection / inline-size;
+  padding-block-end: 0;
+}
+
+.accounts-create-card h3,
+.category-create h3 {
+  margin: 0 0 var(--space-4);
+  font-size: 1rem;
+  scroll-margin-top: calc(var(--shell-header-height) + var(--space-4));
+}
+
+.accounts-screen .form,
+.categories-screen .form {
+  grid-template-columns: minmax(0, 1fr);
   margin-block-end: 0;
 }
 
-/* The sidebar keeps the composition chart and the create form in one narrow
-   column, so the doughnut stacks above its legend instead of splitting. */
-.accounts-sidebar .accounts-chart {
-  grid-template-columns: 1fr;
+.accounts-screen .form-field,
+.categories-screen .form-field {
+  min-width: 0;
+}
+
+.accounts-screen .field-hint {
+  margin: var(--space-1) 0 0;
+  font-size: 0.8125rem;
+}
+
+.accounts-collection .accounts-empty,
+.categories-collection .empty-state,
+.accounts-section .accounts-empty-inline,
+.accounts-summary .accounts-chart-empty {
+  max-width: none;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.accounts-section .accounts-empty-inline {
+  padding-block: var(--space-4);
+}
+
+.categories-collection .notice {
+  margin-block-end: 0;
 }
 
 .accounts-section-head {
@@ -1600,431 +1653,219 @@ a {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2) var(--space-4);
-  margin-block-end: var(--space-3);
+}
+
+.accounts-section-head,
+.category-group > h3 {
+  margin: 0;
+  padding-block-end: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .accounts-section-head h3 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: inherit;
 }
 
-.accounts-section-count {
+.accounts-section-head .accounts-section-count {
   margin: 0;
   color: var(--color-muted);
   font-size: 0.8125rem;
-  font-variant-numeric: tabular-nums;
 }
 
-.accounts-list {
+.accounts-list,
+.category-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: var(--space-3);
 }
 
 .accounts-item {
-  min-width: 0;
+  padding-block: var(--space-4);
+  scroll-margin-top: calc(var(--shell-header-height) + var(--space-4));
 }
 
-.accounts-card {
-  min-width: 0;
+.accounts-item + .accounts-item,
+.category-item + .category-item {
+  border-top: 1px solid var(--color-border);
+}
+
+.accounts-card,
+.category-item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
-  background: var(--color-surface);
+  align-items: center;
 }
 
 .accounts-card-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
 }
 
 .accounts-type-mark {
-  display: inline-flex;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  border-radius: var(--radius-1);
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-md);
   background: var(--color-primary-container);
   color: var(--color-accent);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
 }
 
-.accounts-identity {
+.accounts-identity,
+.accounts-balances {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 
-.accounts-name {
+.accounts-name,
+.category-name {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: 0.9375rem;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.accounts-meta {
+.accounts-card .accounts-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-1);
   margin: 0;
   color: var(--color-muted);
-  font-size: 0.875rem;
-}
-
-.accounts-status {
-  flex-shrink: 0;
-  color: var(--color-muted);
   font-size: 0.8125rem;
-  font-weight: 600;
 }
 
 .accounts-status-pending {
   color: var(--color-accent);
+  font-weight: 600;
 }
 
 .accounts-balances {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: var(--space-2) var(--space-4);
   margin: 0;
-}
-
-.accounts-balance {
-  min-width: 0;
-  display: grid;
-  gap: var(--space-1);
-  text-align: end;
-}
-
-.accounts-balance dt {
   color: var(--color-muted);
   font-size: 0.8125rem;
 }
 
+.accounts-balance {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
 .accounts-balance-value {
-  min-width: 0;
   margin: 0;
+  text-align: end;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.accounts-balance-value-negative {
-  color: var(--color-error);
-}
-
-/* Keep the opening balance visible as context, not a competing headline. */
 .accounts-balance-current .accounts-balance-value {
-  font-size: 1.125rem;
+  color: var(--color-text);
+  font-size: 1rem;
   font-weight: 700;
 }
 
-.accounts-balance-current dt {
-  color: var(--color-text);
-  font-weight: 600;
-}
-
-.accounts-balance:not(.accounts-balance-current) .accounts-balance-value {
-  font-size: 0.875rem;
-}
-
-.accounts-pending-note {
+.accounts-card .accounts-pending-note {
+  grid-column: 1 / -1;
   margin: 0;
   color: var(--color-muted);
   font-size: 0.875rem;
 }
 
-.accounts-actions {
+.accounts-actions,
+.accounts-edit-actions,
+.accounts-archive-actions,
+.category-actions,
+.category-edit-actions,
+.category-archive-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
-.accounts-edit h3 {
+.accounts-edit h3,
+.category-edit h3,
+.accounts-archive h3,
+.category-archive h3 {
   margin: 0 0 var(--space-3);
   font-size: 1rem;
+  overflow-wrap: anywhere;
 }
 
-.accounts-edit .form {
-  margin-block-end: 0;
-}
-
-.accounts-edit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.accounts-archive h3 {
-  margin: 0 0 var(--space-2);
-  font-size: 1rem;
-}
-
-.accounts-archive p {
-  margin: 0 0 var(--space-2);
+.accounts-archive p,
+.category-archive p {
+  margin: 0 0 var(--space-3);
   font-size: 0.875rem;
-}
-
-.accounts-archive-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block-start: var(--space-3);
-}
-
-.accounts-empty {
-  margin: 0;
-  padding: var(--space-4);
-  border: 1px dashed var(--color-border);
-  border-radius: 0.75rem;
-  color: var(--color-muted);
-}
-
-.accounts-empty-inline {
-  margin: 0;
-  padding: var(--space-4);
-  border: 1px dashed var(--color-border);
-  border-radius: 0.75rem;
-  color: var(--color-muted);
-}
-
-.accounts-create-card {
-  min-width: 0;
-  padding: var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
-  background: var(--color-surface);
-}
-
-.accounts-create-card h3 {
-  margin: 0 0 var(--space-4);
-  font-size: 1rem;
-  /* The header link scrolls to this heading, so the offset belongs here rather
-     than on the card, where the shell header could cover the heading. */
-  scroll-margin-top: calc(var(--shell-header-height) + var(--space-4));
-}
-
-.accounts-create-card .form {
-  margin-block-end: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (min-width: 75rem) {
-  .accounts-layout {
-    grid-template-columns: minmax(0, 1fr) 20rem;
-  }
-
-  .accounts-card {
-    grid-template-columns: minmax(13rem, 1.4fr) minmax(14rem, 1fr) auto;
-    align-items: center;
-  }
-
-  .accounts-card-head {
-    flex-wrap: nowrap;
-    align-items: center;
-  }
-
-  .accounts-actions {
-    grid-column: 3;
-    grid-row: 1;
-    flex-wrap: nowrap;
-    justify-content: flex-end;
-  }
-
-  .accounts-pending-note {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-
   .transactions-layout {
     grid-template-columns: minmax(0, 1fr) 20rem;
   }
 }
 
-@media (max-width: 48rem) {
-  .accounts-summary {
-    padding: var(--space-4);
-  }
-}
-
-@media (max-width: 34rem) {
-  .accounts-chart {
-    grid-template-columns: 1fr;
-  }
-}
-
-.categories-header {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-end: var(--space-4);
-}
-
-.categories-header h2 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.categories-add-link {
-  justify-self: start;
-  margin-block-start: var(--space-2);
-}
-
-.categories-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-6);
-  align-items: start;
-}
-
-.categories-collection {
-  min-width: 0;
-  display: grid;
-  gap: var(--space-6);
-}
-
-.categories-collection .notice {
-  margin-block-end: 0;
-}
-
-.category-create {
-  min-width: 0;
-  padding: var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
-  background: var(--color-surface);
-}
-
-.category-create h3 {
-  margin: 0 0 var(--space-4);
-  font-size: 1rem;
-  /* Keep the header-link target clear of the sticky shell header. */
-  scroll-margin-top: calc(var(--shell-header-height) + var(--space-4));
-}
-
-.category-create .form {
-  margin-block-end: 0;
-}
-
-.category-group + .category-group {
-  margin-block-start: var(--space-6);
-}
-
-.category-group h3 {
-  margin: 0 0 var(--space-3);
-  font-size: 1rem;
-  color: var(--color-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.category-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--color-border);
-}
-
 .category-item {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
   padding-block: var(--space-3);
-  border-bottom: 1px solid var(--color-border);
 }
 
 .category-main {
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
 }
 
-.category-name {
-  min-width: 0;
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+.category-main svg {
+  color: var(--color-muted);
+}
+
+.category-main[data-type='income'] svg,
+.category-main[data-type='income'] .category-type {
+  color: var(--color-positive);
 }
 
 .category-type {
-  flex-shrink: 0;
-  margin: 0;
   color: var(--color-muted);
   font-size: 0.8125rem;
 }
 
-.category-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.category-edit {
-  min-width: 0;
-}
-
-.category-edit h3 {
-  margin: 0 0 var(--space-3);
-  font-size: 1rem;
-}
-
-.category-edit form {
-  margin-block-end: 0;
-}
-
-.category-edit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.category-archive {
-  min-width: 0;
-}
-
-.category-archive h3 {
-  margin: 0 0 var(--space-2);
-  font-size: 1rem;
-}
-
-.category-archive p {
-  margin: 0 0 var(--space-2);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-}
-
-.category-archive-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block-start: var(--space-3);
-}
-
-@media (min-width: 75rem) {
-  .categories-workspace {
-    grid-template-columns: minmax(0, 1fr) 20rem;
+@container collection (min-width: 28rem) {
+  .accounts-card {
+    grid-template-columns: minmax(0, 1fr) minmax(13rem, 1fr);
   }
 
   .category-item {
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-4);
+    gap: var(--space-8);
   }
 
-  .category-actions {
+  .category-edit,
+  .category-archive {
+    grid-column: 1 / -1;
+  }
+
+  .category-main {
+    grid-template-columns: auto minmax(0, 1fr) 4rem;
+  }
+}
+
+@container collection (min-width: 37rem) {
+  .accounts-card {
+    grid-template-columns: minmax(0, 1fr) minmax(13rem, 0.9fr) auto;
+    gap: var(--space-3) var(--space-6);
+  }
+
+  .accounts-actions {
+    grid-column: 3;
+    grid-row: 1;
     justify-content: flex-end;
   }
 }

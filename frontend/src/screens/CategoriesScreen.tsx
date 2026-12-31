@@ -483,7 +483,22 @@ function CategoryItem({
   }
   return (
     <li className="category-item">
-      <div className="category-main">
+      <div className="category-main" data-type={category.category_type}>
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d={category.category_type === 'income'
+            ? 'M19 5 5 19m0-11v11h11'
+            : 'M5 19 19 5M8 5h11v11'} />
+        </svg>
         <h4 className="category-name">{category.name}</h4>
         <span className="category-type">
           {CATEGORY_TYPE_LABELS[category.category_type]}
@@ -672,8 +687,12 @@ export function CategoriesScreen() {
   return (
     <div className="screen categories-screen">
       <header className="categories-header">
-        <h2>Categories</h2>
+        <div>
+          <h2>Categories</h2>
+          <p>Use expense categories to set monthly budgets.</p>
+        </div>
         <a className="btn categories-add-link" href="#add-category-heading">
+          <span aria-hidden="true">+</span>
           Add category
         </a>
       </header>

@@ -547,12 +547,12 @@ describe('accounts summary and sections', () => {
     const addLink = screen.getByRole('link', { name: 'Add account' })
     expect(addLink).toHaveAttribute('href', '#account-create-heading')
     expect(addLink.closest('header')).not.toBeNull()
-    expect(screen.getByText('ACCOUNTS')).toBeInTheDocument()
+    expect(screen.queryByText('ACCOUNTS')).not.toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: 'Accounts' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Your current balances, without the guesswork.'),
+      screen.getByText('Current balances include opening balances and posted transactions.'),
     ).toBeInTheDocument()
 
     const createCard = document.getElementById('account-create')
@@ -1664,6 +1664,23 @@ async function fillCreateForm(
 }
 
 describe('account creation form', () => {
+  it('explains how to enter a card balance without changing the entered amount', async () => {
+    installFetchMock(authenticatedHandler(() => jsonResponse([])))
+    renderApp('/accounts')
+    const user = userEvent.setup()
+    const type = await screen.findByLabelText('Account type')
+    const amount = screen.getByLabelText('Opening balance')
+    await user.clear(amount)
+    await user.type(amount, '-10.00')
+
+    await user.selectOptions(type, 'credit_card')
+    expect(amount).toHaveAccessibleDescription('Enter what you owe as a negative amount.')
+    expect(amount).toHaveValue('-10.00')
+    await user.selectOptions(type, 'checking')
+    expect(amount).not.toHaveAccessibleDescription()
+    expect(amount).toHaveValue('-10.00')
+  })
+
   it('renders the create form card with all four account types and accessible fields', async () => {
     installFetchMock(authenticatedHandler(() => jsonResponse([accountFixture()])))
     renderApp('/accounts')
@@ -2503,6 +2520,9 @@ describe('account editing', () => {
     )
     expect(within(switched).getByLabelText('Opening balance')).toHaveValue(
       '-50.00',
+    )
+    expect(within(switched).getByLabelText('Opening balance')).toHaveAccessibleDescription(
+      'Enter what you owe as a negative amount.',
     )
     expect(screen.getAllByRole('form', { name: 'Edit account' })).toHaveLength(1)
   })
