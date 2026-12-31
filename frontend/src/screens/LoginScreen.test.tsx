@@ -253,6 +253,69 @@ describe('login', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    ['/accounts', '/accounts'],
+    ['/accounts/', '/'],
+  ])('uses the password return rules for Google from %s', async (route, next) => {
+    const user = userEvent.setup()
+    const mock = installFetchMock((url) => {
+      if (url === '/api/auth/me/') return jsonResponse({}, 401)
+      if (url === '/api/auth/google/config/') {
+        return jsonResponse({ enabled: true, linked: false })
+      }
+      if (url === '/api/auth/csrf/') {
+        setCsrfCookie()
+        return jsonResponse({ detail: 'CSRF cookie set.' })
+      }
+      if (url === '/api/auth/google/start/') return jsonResponse({}, 503)
+      return jsonResponse({}, 404)
+    })
+    renderApp(route)
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Continue with Google' }),
+    )
+    const requests = calls(mock, '/api/auth/google/start/', 'POST')
+    expect(requests).toHaveLength(1)
+    expect(requests[0][1]?.body).toBe(
+      JSON.stringify({ intent: 'sign-in', next }),
+    )
+  })
+
+  it('shows a failed Google link where the signed-in user can retry it', async () => {
+    const mock = installFetchMock((url) => {
+      if (url === '/api/auth/me/') {
+        return jsonResponse({ id: 1, email: 'owner@example.com' })
+      }
+      if (url === '/api/auth/google/config/') {
+        return jsonResponse({ enabled: true, linked: false })
+      }
+      if (url === '/api/dashboard/summary/') {
+        return jsonResponse({
+          total_balance: '0.00',
+          current_month_income: '0.00',
+          current_month_expenses: '0.00',
+          total_budgeted: '0.00',
+          remaining_budget: '0.00',
+          recent_transactions: [],
+        })
+      }
+      return jsonResponse({}, 404)
+    })
+    renderApp('/login?google=failed')
+
+    expect(
+      await screen.findByRole('button', { name: 'Link Google account' }),
+    ).toBeEnabled()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not link Google. Try again.',
+    )
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.search).toBe('')
+    expect(calls(mock, '/api/auth/google/start/', 'POST')).toHaveLength(0)
+  })
+
   it('shows the failure notice from the callback redirect', async () => {
     installFetchMock((url) => {
       if (url === '/api/auth/me/') return jsonResponse({}, 401)

@@ -13,17 +13,21 @@ const SESSION_EXPIRED_MESSAGE = 'Your session expired. Please sign in again.'
 interface GoogleSignInButtonProps {
   intent: GoogleIntent
   next?: string
+  linkFailed?: boolean
   onAuthorize?: (url: string) => void
 }
 
 export function GoogleSignInButton({
   intent,
   next = '/',
+  linkFailed = false,
   onAuthorize,
 }: GoogleSignInButtonProps) {
   const [config, setConfig] = useState<GoogleConfig | null>(null)
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(
+    intent === 'link' && linkFailed ? 'Could not link Google. Try again.' : null,
+  )
   // A ref is the synchronous duplicate lock: two same-tick activations both
   // observe ``pending === false`` before React re-renders.
   const inFlightRef = useRef(false)

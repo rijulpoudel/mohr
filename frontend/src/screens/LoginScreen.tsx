@@ -134,10 +134,7 @@ export function LoginScreen() {
           {pending ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-      <GoogleSignInButton
-        intent="sign-in"
-        next={state.from?.pathname ?? '/'}
-      />
+      <GoogleSignInButton intent="sign-in" next={privateDestination(state)} />
       <p className="screen-alt">
         New to Mohr? <Link to="/register">Create an account</Link>
       </p>

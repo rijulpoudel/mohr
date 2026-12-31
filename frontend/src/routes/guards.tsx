@@ -99,7 +99,17 @@ export function GuestRoute({ children }: { children: ReactNode }) {
     // A signed-in visitor never sees the guest form. ProtectedRoute records
     // the intended destination in location.state.from; redirect there when it
     // is a known private path, otherwise fall back to the dashboard.
-    return <Navigate to={privateDestination(location.state)} replace />
+    // A failed Google link returns here with the original session intact.
+    // Carry only a fixed flag to the retry control, never URL parameters.
+    const linkFailed =
+      location.pathname === '/login' && location.search === '?google=failed'
+    return (
+      <Navigate
+        to={privateDestination(location.state)}
+        state={linkFailed ? { googleLinkFailed: true } : null}
+        replace
+      />
+    )
   }
   if (status === 'restore-error') {
     return <RestoreError message={restoreError} onRetry={retryRestore} />

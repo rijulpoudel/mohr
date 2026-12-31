@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
   fetchDashboardSummary,
   type DashboardSummary,
@@ -338,6 +338,7 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
 
 export function DashboardScreen() {
   const { user, logout } = useAuth()
+  const { state } = useLocation()
   const [pending, setPending] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -366,7 +367,10 @@ export function DashboardScreen() {
           <p className="dashboard-user">Signed in as {user?.email}</p>
         </div>
         <div className="dashboard-header-actions">
-          <GoogleSignInButton intent="link" next="/" />
+          <GoogleSignInButton
+            intent="link"
+            linkFailed={state?.googleLinkFailed === true}
+          />
           <button
             type="button"
             className="btn btn-secondary"
