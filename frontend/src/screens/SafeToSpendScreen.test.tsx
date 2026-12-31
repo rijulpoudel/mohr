@@ -16,7 +16,7 @@ function data(): PlanningData {
     bills: [{ id: 1, kind: 'bill', name: 'Transit', start_date: date, amount: '50.00',
       frequency: 'monthly', next_index: 0, account: 2, paused: false }],
     plan: { account: 2, payday: date, essentials: '25.00', other: '10.00', cushion: '35.00' },
-    expenses: [],
+    expenses: [], payments: [],
   }
 }
 
@@ -52,6 +52,25 @@ it('keeps signed-out visitors out of planning data', async () => {
   expect(requestLog(fetch)).not.toContain('GET /api/planning/')
 })
 
+it('explains a newly posted bill and keeps spending room unchanged after a fresh review', async () => {
+  const ledger = data()
+  ledger.bills[0].start_date = today
+  const { user } = start(ledger)
+  const confirm = await button('Confirm and calculate')
+  ledger.accounts[0].current_balance = '150.00'
+  ledger.payments = [{
+    bill: 1, transaction: 77, index: 0, date: today, due_date: today,
+    amount: '50.00', name: 'Transit', ignored: false,
+  }]
+  await user.click(confirm)
+  expect(await screen.findByText(/already in your posted balance/i)).toBeVisible()
+  expect(screen.getByText(/No scheduled bills/)).toBeVisible()
+  expect(screen.queryByText('$80.00')).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Review matched payments' })).toHaveAttribute('href', '/bills#matched-payments')
+  await user.click(await button('Confirm and calculate'))
+  expect(await estimateCard().findByText('$80.00')).toBeInTheDocument()
+})
+
 it('shows the breakdown, requires fresh review and previews a purchase without a write', async () => {
   const { user, fetch } = start(data())
   const confirm = await button('Confirm and calculate')
@@ -62,6 +81,24 @@ it('shows the breakdown, requires fresh review and previews a purchase without a
   await user.type(screen.getByLabelText('Purchase amount'), '125')
   expect(screen.getByText(/\$10.00.*short/i)).toBeInTheDocument()
   expect(requestLog(fetch).every(entry => entry.startsWith('GET '))).toBe(true)
+})
+
+it('picks up new payments when returning to the plan without discarding an open form', async () => {
+  const ledger = data()
+  ledger.bills[0].start_date = today
+  const { user } = start(ledger)
+  await button('Confirm and calculate')
+  ledger.accounts[0].current_balance = '150.00'
+  ledger.payments = [{
+    bill: 1, transaction: 77, index: 0, date: today, due_date: today,
+    amount: '50.00', name: 'Transit', ignored: false,
+  }]
+  act(() => document.dispatchEvent(new Event('visibilitychange')))
+  expect(await screen.findByText(/already in your posted balance/i)).toBeVisible()
+  await user.click(await button('Edit plan'))
+  const field = await screen.findByLabelText('Next payday')
+  act(() => document.dispatchEvent(new Event('visibilitychange')))
+  expect(field).toBeVisible()
 })
 
 it('refuses to confirm a changed balance until it has been reviewed again', async () => {
