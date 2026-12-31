@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MohrMark } from './components/MohrMark'
@@ -399,11 +399,9 @@ describe('application shell navigation', () => {
     expect(document.body.style.overflow).toBe('hidden')
     expect(desktop.listenerCount()).toBe(1)
 
-    desktop.fireChange(true)
-
-    await waitFor(() =>
-      expect(toggle).toHaveAttribute('aria-expanded', 'false'),
-    )
+    // Flush the scroll lock cleanup as well as the drawer's DOM update.
+    await act(async () => desktop.fireChange(true))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('main')).not.toHaveAttribute('inert')
     expect(document.body.style.overflow).toBe('')
     expect(
@@ -620,11 +618,8 @@ describe('mobile drawer keyboard focus', () => {
     const toggle = await screen.findByRole('button', { name: 'Menu' })
     await user.click(toggle)
 
-    desktop.fireChange(true)
-
-    await waitFor(() =>
-      expect(toggle).toHaveAttribute('aria-expanded', 'false'),
-    )
+    await act(async () => desktop.fireChange(true))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).not.toHaveFocus()
     expect(document.activeElement).toBe(
       within(nav).getByRole('link', { name: 'Dashboard' }),
