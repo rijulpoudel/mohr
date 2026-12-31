@@ -201,16 +201,10 @@
   width: min(50%, 14.5rem);
   inset: 65% -11% auto auto;
   transform: translateY(-50%);
-  color: var(--foil);
+  height: auto;
   opacity: .28;
   pointer-events: none;
   z-index: -1;
-}
-
-.seal svg {
-  display: block;
-  width: 100%;
-  height: auto;
 }
 
 .balance .detailLink {

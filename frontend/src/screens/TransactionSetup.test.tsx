@@ -64,7 +64,8 @@ describe('first transaction setup', () => {
     expect(main).toHaveFocus()
     await act(async () => { accounts.resolve(jsonResponse([])) })
     await screen.findByLabelText('Opening balance')
-    expect(screen.getByRole('heading', { name: 'Add transaction' })).toHaveFocus()
+    const heading = screen.getByRole('heading', { name: 'Add transaction' })
+    await waitFor(() => expect(heading).toHaveFocus())
   })
 
   it('creates checking, saves a chosen category, then returns to the same draft', async () => {
