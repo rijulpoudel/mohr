@@ -11,6 +11,15 @@ _INVALID = (
 )
 
 
+def request_matches_redirect(request, redirect_uri):
+    """Only the origin registered with Plaid can start or resume this flow."""
+    parts = urlsplit(redirect_uri)
+    port = ":443" if parts.scheme == "https" else ":80"
+    return request.scheme == parts.scheme and request.get_host().lower().removesuffix(
+        port
+    ) == parts.netloc.lower().removesuffix(port)
+
+
 def validate_redirect_uri(value, allowed_hosts, *, require_public_https):
     """Validate without normalizing or echoing a malformed configuration."""
     if (

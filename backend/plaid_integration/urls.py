@@ -7,6 +7,8 @@ from plaid_integration.views import (
     connection_sync,
     connection_update_complete,
     exchange,
+    link_cancel,
+    link_resume,
     link_token,
     plaid_configuration,
     webhook_transactions,
@@ -15,6 +17,8 @@ from plaid_integration.views import (
 urlpatterns = [
     path("configuration/", plaid_configuration, name="plaid-configuration"),
     path("link-token/", link_token, name="plaid-link-token"),
+    path("link-resume/", link_resume, name="plaid-link-resume"),
+    path("link-cancel/", link_cancel, name="plaid-link-cancel"),
     path("exchange/", exchange, name="plaid-exchange"),
     path("connections/", connection_list, name="plaid-connections"),
     path(

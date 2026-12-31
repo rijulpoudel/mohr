@@ -73,6 +73,7 @@ from plaid_integration.models import (
     PlaidEnvironment,
     PlaidExchangeHandle,
     PlaidItemRemovalRequest,
+    PlaidLinkContinuation,
     PlaidWebhookEvent,
     TransactionsUpdateStatus,
 )
@@ -298,6 +299,15 @@ def plaid_client_user_id(user):
     ).hexdigest()
 
 
+def exchange_handle_digest(raw_handle):
+    return hashlib.sha256(raw_handle.encode("ascii")).hexdigest()
+
+
+def new_exchange_handle():
+    raw_handle = secrets.token_urlsafe(32)
+    return raw_handle, exchange_handle_digest(raw_handle)
+
+
 def issue_exchange_handle(user, link_token_expiration, environment=ENV_SANDBOX):
     """Issue a single-use exchange handle and persist only its digest.
 
@@ -306,8 +316,7 @@ def issue_exchange_handle(user, link_token_expiration, environment=ENV_SANDBOX):
     never stored; the row is bound to ``user`` and stamped with the live
     ``environment`` so a claim can never cross environments.
     """
-    raw_handle = secrets.token_urlsafe(32)
-    digest = hashlib.sha256(raw_handle.encode("ascii")).hexdigest()
+    raw_handle, digest = new_exchange_handle()
     expires_at = min(timezone.now() + EXCHANGE_HANDLE_LIFETIME, link_token_expiration)
     PlaidExchangeHandle.objects.create(
         user=user,
@@ -318,6 +327,7 @@ def issue_exchange_handle(user, link_token_expiration, environment=ENV_SANDBOX):
     return raw_handle
 
 
+@transaction.atomic
 def claim_exchange_handle(user, raw_handle, environment=ENV_SANDBOX):
     """Atomically consume a single-use exchange handle owned by ``user``.
 
@@ -329,7 +339,7 @@ def claim_exchange_handle(user, raw_handle, environment=ENV_SANDBOX):
     the conditional UPDATE is the concurrency primitive that lets exactly
     one of several concurrent or replayed requests win.
     """
-    digest = hashlib.sha256(raw_handle.encode("ascii")).hexdigest()
+    digest = exchange_handle_digest(raw_handle)
     now = timezone.now()
     updated = PlaidExchangeHandle.objects.filter(
         user=user,
@@ -338,7 +348,10 @@ def claim_exchange_handle(user, raw_handle, environment=ENV_SANDBOX):
         consumed_at__isnull=True,
         expires_at__gt=now,
     ).update(consumed_at=now)
-    return updated == 1
+    if updated == 1:
+        PlaidLinkContinuation.objects.filter(handle__digest=digest).delete()
+        return True
+    return False
 
 
 def _constraint_name(integrity_error):
@@ -1843,6 +1856,7 @@ def complete_connection_update(connection, *, gateway=None):
             update_fields.append("last_sync_error")
         if update_fields:
             conn.save(update_fields=update_fields)
+        PlaidLinkContinuation.objects.filter(connection=conn).delete()
         connection_id = conn.pk
     return UpdateCompleteResult(connection_id=connection_id)
 
@@ -1860,7 +1874,7 @@ class PlaidStateCleanupResult:
 
 
 def cleanup_plaid_state(batch_size, now=None):
-    """Bound the webhook inbox and purge expired handles in one invocation.
+    """Bound the webhook inbox and purge expired handles and continuations.
 
     Runs the ``cleanup_plaid_state`` management command's work with a
     deterministic injected ``now`` (defaults to the current time). In one
@@ -1908,9 +1922,15 @@ def cleanup_plaid_state(batch_size, now=None):
             .values_list("pk", flat=True)[:batch_size]
         )
         if spent_pks:
-            handles_deleted += PlaidExchangeHandle.objects.filter(
-                pk__in=spent_pks
-            ).delete()[0]
+            _, counts = PlaidExchangeHandle.objects.filter(pk__in=spent_pks).delete()
+            handles_deleted = counts.get(PlaidExchangeHandle._meta.label, 0)
+        expired_flows = list(
+            PlaidLinkContinuation.objects.filter(expires_at__lte=now)
+            .order_by("expires_at", "id")
+            .values_list("pk", flat=True)[:batch_size]
+        )
+        if expired_flows:
+            PlaidLinkContinuation.objects.filter(pk__in=expired_flows).delete()
         overflow = PlaidWebhookEvent.objects.count() - cap
         if overflow > 0:
             extra_pks = list(
@@ -2025,6 +2045,7 @@ def disconnect_connection(connection, *, gateway=None):
             conn.access_token_encrypted = None
             conn.encryption_key_id = None
         conn.status = PlaidConnectionStatus.DISCONNECTED
+        PlaidLinkContinuation.objects.filter(connection=conn).delete()
         if token_moved:
             conn.save(
                 update_fields=[

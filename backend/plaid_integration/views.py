@@ -34,6 +34,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
 from rest_framework.decorators import (
@@ -42,6 +43,7 @@ from rest_framework.decorators import (
     permission_classes,
     throttle_classes,
 )
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
@@ -52,7 +54,14 @@ from plaid_integration.gateway import (
     PlaidGateway,
     PlaidGatewayError,
 )
+from plaid_integration.link_flow import (
+    finish_flow,
+    flow_digest,
+    record_initial_link,
+    record_update_link,
+)
 from plaid_integration.models import PlaidConnection
+from plaid_integration.redirect import request_matches_redirect
 from plaid_integration.serializers import (
     EXCHANGE_INVALID_DETAIL,
     ConnectionSerializer,
@@ -78,7 +87,6 @@ from plaid_integration.services import (
     disconnect_connection,
     environment_data_consistent,
     has_open_exchange_handle,
-    issue_exchange_handle,
     perform_sync,
     persist_exchange_connection,
     persist_verified_item_webhook,
@@ -442,15 +450,6 @@ def _configured_redirect_uri_or_none():
     return None
 
 
-def _request_origin_matches_redirect(request, redirect_uri):
-    from urllib.parse import urlsplit
-
-    parts = urlsplit(redirect_uri)
-    return request.scheme == parts.scheme and request.get_host().lower().removesuffix(
-        ":443"
-    ) == parts.netloc.lower().removesuffix(":443")
-
-
 def _webhook_url_from_redirect(redirect_uri):
     from urllib.parse import urlsplit, urlunsplit
 
@@ -471,14 +470,13 @@ def _production_link_token(request):
     the single-pilot deployment, never a general-purpose lock).
     """
     redirect_uri = _configured_redirect_uri_or_none()
-    if redirect_uri is None or not _request_origin_matches_redirect(
-        request, redirect_uri
-    ):
+    if redirect_uri is None or not request_matches_redirect(request, redirect_uri):
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     webhook_url = _webhook_url_from_redirect(redirect_uri)
+    digest = flow_digest(request, ENV_PRODUCTION)
     user_model = get_user_model()
     try:
         with transaction.atomic():
@@ -499,8 +497,8 @@ def _production_link_token(request):
                 webhook_url,
                 redirect_uri=redirect_uri,
             )
-            exchange_handle = issue_exchange_handle(
-                user, response.expiration, ENV_PRODUCTION
+            exchange_handle = record_initial_link(
+                user, ENV_PRODUCTION, digest, response
             )
     except PlaidGatewayError:
         return Response(
@@ -521,6 +519,7 @@ def _production_link_token(request):
     )
 
 
+@never_cache
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def link_token(request):
@@ -556,6 +555,7 @@ def link_token(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     webhook_url = request.build_absolute_uri(reverse("plaid-webhook-transactions"))
+    digest = flow_digest(request, ENV_SANDBOX)
     try:
         gateway = PlaidGateway.from_settings()
         response = gateway.create_link_token(
@@ -569,9 +569,7 @@ def link_token(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    exchange_handle = issue_exchange_handle(
-        request.user, response.expiration, ENV_SANDBOX
-    )
+    exchange_handle = record_initial_link(request.user, ENV_SANDBOX, digest, response)
     return Response(
         {
             "link_token": response.link_token,
@@ -579,6 +577,31 @@ def link_token(request):
             "exchange_handle": exchange_handle,
         }
     )
+
+
+@never_cache
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def link_resume(request):
+    """Return a pending Link to its original browser session exactly once."""
+    environment = active_environment()
+    if not settings.PLAID_ENABLED or not environment:
+        return Response({"detail": PLAID_UNAVAILABLE_DETAIL}, status=503)
+    return Response(finish_flow(request, environment))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def link_cancel(request):
+    """Allow Link exit to release a matching initial lease even after resume."""
+    environment = active_environment()
+    if not settings.PLAID_ENABLED or not environment:
+        return Response({"detail": PLAID_UNAVAILABLE_DETAIL}, status=503)
+    try:
+        finish_flow(request, environment, cancel=True)
+    except NotFound:
+        pass
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @api_view(["POST"])
@@ -770,6 +793,7 @@ def connection_list(request):
     return Response(serializer.data)
 
 
+@never_cache
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def connection_link_token(request, pk):
@@ -789,8 +813,8 @@ def connection_link_token(request, pk):
     request reuses the stored token with the same Mohr client settings and
     no ``products`` or Transactions-days window. The response is exactly
     ``200 {link_token, expiration}`` with no exchange handle, and issuing
-    the token changes no database row: status, cursor, links, history, and
-    user overrides stay intact.
+    the token preserves status, cursor, links, history, and user overrides.
+    A tab nonce enables a separate encrypted, short-lived OAuth return.
     """
     if not settings.PLAID_ENABLED or active_environment() is None:
         return Response(
@@ -802,14 +826,14 @@ def connection_link_token(request, pk):
         _owned_connections(request.user),
         pk=pk,
     )
-    if (
-        connection.environment == ENV_PRODUCTION
-        and not _request_origin_matches_redirect(request, settings.PLAID_REDIRECT_URI)
+    if connection.environment == ENV_PRODUCTION and not request_matches_redirect(
+        request, settings.PLAID_REDIRECT_URI
     ):
         return Response(
             {"detail": PLAID_UNAVAILABLE_DETAIL},
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
+    digest = flow_digest(request, connection.environment)
     access_token = decrypt_connection_access_token(connection)
     if access_token is None:
         return Response(
@@ -830,6 +854,7 @@ def connection_link_token(request, pk):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
+    record_update_link(connection, digest, response)
     return Response(
         {
             "link_token": response.link_token,

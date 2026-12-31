@@ -214,6 +214,35 @@ class PlaidExchangeHandle(models.Model):
         return f"<PlaidExchangeHandle id={self.pk} user_id={self.user_id}>"
 
 
+class PlaidLinkContinuation(models.Model):
+    """Short-lived OAuth return for an initial Link or a repair.
+
+    Only a digest binds the browser session and tab to this row. After an
+    initial resume, erase the token but retain the lease for cancellation.
+    """
+
+    digest = models.CharField(max_length=64, unique=True)
+    handle = models.OneToOneField(
+        PlaidExchangeHandle, null=True, on_delete=models.CASCADE
+    )
+    connection = models.ForeignKey(PlaidConnection, null=True, on_delete=models.CASCADE)
+    link_token_encrypted = models.TextField(null=True)
+    encryption_key_id = models.CharField(max_length=64, null=True)
+    provider_expiration = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(handle__isnull=False, connection__isnull=True)
+                    | models.Q(handle__isnull=True, connection__isnull=False)
+                ),
+                name="plaid_link_one_target",
+            ),
+        ]
+
+
 class PlaidAccountLink(models.Model):
     connection = models.ForeignKey(
         "PlaidConnection",

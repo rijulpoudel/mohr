@@ -3,7 +3,8 @@
 One invocation bounds the durable inbox: at most ``--batch-size`` processed
 webhook rows older than ``PLAID_WEBHOOK_PROCESSED_RETENTION_DAYS`` are
 deleted (oldest first), at most ``--batch-size`` expired or consumed exchange
-handles are deleted (oldest first), and at most ``--batch-size`` additional
+handles and expired OAuth returns are deleted per kind (oldest first).
+At most ``--batch-size`` additional
 oldest processed webhook rows are evicted when the table remains above
 ``PLAID_WEBHOOK_INBOX_CAP``. Unprocessed matched webhook rows and active
 handles are never deleted, and the output prints counts only.
@@ -20,7 +21,7 @@ MAX_BATCH_SIZE = 5000
 class Command(BaseCommand):
     help = (
         "Bound Plaid webhook inbox growth and purge expired or consumed "
-        "exchange handles."
+        "exchange handles and expired OAuth returns."
     )
 
     def add_arguments(self, parser):
