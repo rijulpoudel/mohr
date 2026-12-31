@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Q
 from rest_framework import mixins, status, viewsets
 from rest_framework.permissions import IsAuthenticated
@@ -28,7 +29,16 @@ class TransactionViewSet(
         # Owner-scoped rows, annotated for serialization. Provider-removed
         # and superseded audit rows stay reachable by exact ID so detail,
         # PATCH, and DELETE keep their contract; only list() hides them.
-        return owned_transactions(self.request.user)
+        rows = owned_transactions(self.request.user)
+        if self.action == "partial_update":
+            return rows.select_for_update(of=("self",))
+        return rows
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        # Hold the row lock through validation and save. Concurrent edits
+        # must see any posting, classification or provider state change.
+        return super().partial_update(request, *args, **kwargs)
 
     def list(self, request, *args, **kwargs):
         queryset = visible_transactions(request.user)
