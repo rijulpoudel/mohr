@@ -9,241 +9,260 @@ import { ApiError, userMessage } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { BankSyncNotice } from '../components/BankSyncNotice'
 import { GoogleSignInButton } from '../components/GoogleSignInButton'
+import { MohrMark } from '../components/MohrMark'
 import { MetricCard } from '../components/arc/MetricCard'
 import {
   clampedPercent,
   decimalToCents,
   formatMoney,
   formatSignedMoney,
+  sumMoney,
 } from '../format/money'
+import styles from './DashboardScreen.module.css'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const LOGOUT_ERROR_MESSAGE = 'Could not sign out. Please try again.'
+const ENTRY_PATH = '/transactions#transaction-create-heading'
 
-const MONTH_ABBREVIATIONS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const
-
-type MetricKey = keyof Pick<
-  DashboardSummary,
-  | 'total_balance'
-  | 'current_month_income'
-  | 'current_month_expenses'
-  | 'remaining_budget'
->
-
-const METRIC_FIELDS: ReadonlyArray<{ key: MetricKey; label: string }> = [
-  { key: 'total_balance', label: 'Total balance' },
-  { key: 'current_month_income', label: 'Income this month' },
-  { key: 'current_month_expenses', label: 'Spending this month' },
-  { key: 'remaining_budget', label: 'Budget remaining' },
-]
+const postedDate = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeZone: 'UTC',
+})
 
 type SummaryState =
   | { status: 'loading' }
   | { status: 'ready'; summary: DashboardSummary }
   | { status: 'error'; message: string }
 
-function metricCardClassName(key: MetricKey): string {
-  return key === 'total_balance'
-    ? 'dashboard-metric-card dashboard-metric-card-total'
-    : 'dashboard-metric-card'
-}
-
-function metricValueClassName(
-  key: MetricKey,
-  remainingBudget: string,
-): string | undefined {
-  switch (key) {
-    case 'current_month_income':
-      return 'dashboard-metric-value-income'
-    case 'current_month_expenses':
-      return 'dashboard-metric-value-expense'
-    case 'remaining_budget':
-      return remainingBudget.startsWith('-')
-        ? 'dashboard-metric-value-remaining'
-        : undefined
-    default:
-      return undefined
-  }
-}
-
-function formatUtcDate(date: string): string {
-  const [year, month, day] = date.split('-')
-  const monthIndex = Number(month) - 1
-  return `${MONTH_ABBREVIATIONS[monthIndex]} ${Number(day)}, ${year}`
-}
-
-function TransactionItem({
-  transaction,
-}: {
-  transaction: DashboardTransaction
-}) {
-  const typeLabel = transaction.is_transfer
-    ? 'Transfer'
-    : transaction.transaction_type === 'income'
-      ? 'Income'
-      : 'Expense'
-  const hasNote = transaction.note !== ''
+function DetailLink({ to, children }: { to: string; children: string }) {
   return (
-    <li className="transaction-item">
-      <div className="transaction-main">
-        <span className="transaction-mark" aria-hidden="true">
-          {transaction.transaction_type === 'income' ? '↑' : '↓'}
-        </span>
-        <span className="transaction-body">
-          {hasNote ? (
-            <span className="transaction-title">{transaction.note}</span>
-          ) : (
-            <span className="transaction-type">{typeLabel}</span>
-          )}
-          <span className="transaction-meta">
-            {hasNote && <span className="transaction-type">{typeLabel}</span>}
-            <time dateTime={transaction.date}>
-              {formatUtcDate(transaction.date)}
-            </time>
-            {transaction.is_transfer && <span>Other side unverified</span>}
-          </span>
-        </span>
-        <span className="transaction-amount">
-          {formatSignedMoney(transaction.amount, transaction.transaction_type)}
-        </span>
-      </div>
-    </li>
+    <Link to={to} className={styles.detailLink}>
+      {children}
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 8h11m-5-5 5 5-5 5" />
+      </svg>
+    </Link>
   )
 }
 
-function compareFillClassName(value: string): string {
-  return decimalToCents(value) > 0n
-    ? 'dashboard-compare-column-fill dashboard-compare-column-fill-positive'
-    : 'dashboard-compare-column-fill'
+function FlowAmount({
+  label,
+  amount,
+  maximum,
+}: {
+  label: string
+  amount: string
+  maximum: string | null
+}) {
+  return (
+    <div className={styles.flowRow}>
+      <dt>{label}</dt>
+      <dd>{formatMoney(amount)}</dd>
+      {maximum !== null && (
+        <dd className={styles.track} aria-hidden="true">
+          <span
+            data-amount={decimalToCents(amount) > 0n ? 'positive' : 'zero'}
+            style={{ width: `${clampedPercent(amount, maximum)}%` }}
+          />
+        </dd>
+      )}
+    </div>
+  )
 }
 
-function ComparisonCard({
-  income,
-  expenses,
-}: {
-  income: string
-  expenses: string
-}) {
-  const larger =
-    decimalToCents(income) >= decimalToCents(expenses) ? income : expenses
-  const incomeHeight = clampedPercent(income, larger)
-  const expenseHeight = clampedPercent(expenses, larger)
+function CashFlow({ income, expenses }: { income: string; expenses: string }) {
+  const spent = decimalToCents(expenses)
+  // Both bars use the larger amount as their common scale. A net refund is
+  // already signed in the ledger and can't share a positive outflow scale.
+  const larger = decimalToCents(income) >= spent ? income : expenses
+  const maximum = spent < 0n ? null : larger
+  const net = sumMoney([income, expenses.startsWith('-') ? expenses.slice(1) : `-${expenses}`])
+  const positive = decimalToCents(net) > 0n
   return (
-    <section
-      className="dashboard-card dashboard-compare-card"
-      aria-labelledby="compare-heading"
-    >
-      <h3 id="compare-heading">Income vs spending this month</h3>
-      <dl className="dashboard-compare-chart">
-        <div className="dashboard-compare-column dashboard-compare-column-income">
-          <dt>Money in</dt>
-          <dd className="dashboard-compare-value">{formatMoney(income)}</dd>
-          <dd className="dashboard-compare-column-track" aria-hidden="true">
-            <span
-              className={compareFillClassName(income)}
-              style={{ height: `${incomeHeight}%` }}
-            />
-          </dd>
-        </div>
-        <div className="dashboard-compare-column dashboard-compare-column-expense">
-          <dt>Money out</dt>
-          <dd className="dashboard-compare-value">{formatMoney(expenses)}</dd>
-          <dd className="dashboard-compare-column-track" aria-hidden="true">
-            <span
-              className={compareFillClassName(expenses)}
-              style={{ height: `${expenseHeight}%` }}
-            />
+    <section className={styles.flow} aria-label="Income vs spending this month">
+      <dl>
+        <FlowAmount label="Income this month" amount={income} maximum={maximum} />
+        <FlowAmount label="Spending this month" amount={expenses} maximum={maximum} />
+        <div className={styles.net}>
+          <dt>Net cash flow</dt>
+          <dd className={positive ? styles.positive : undefined}>
+            {positive ? '+' : ''}{formatMoney(net)}
           </dd>
         </div>
       </dl>
+      {spent < 0n && <p className={styles.caption}>Refunds exceeded purchases.</p>}
     </section>
   )
 }
 
-function BudgetCard({
-  budgeted,
-  remaining,
-}: {
-  budgeted: string
-  remaining: string
-}) {
-  const remainingPercent = clampedPercent(remaining, budgeted)
+function Overview({ summary }: { summary: DashboardSummary }) {
+  const periodLabel = 'This month'
   return (
-    <section
-      className="dashboard-card budget-card"
-      aria-labelledby="budget-heading"
-    >
-      <h3 id="budget-heading">Monthly budget</h3>
-      <dl className="dashboard-budget-amounts">
-        <div className="dashboard-budget-amount dashboard-budget-amount-primary">
-          <dt>Remaining budget</dt>
-          <dd>{formatMoney(remaining)}</dd>
+    <section className={styles.overview} aria-labelledby="overview-title">
+      <div className={styles.balance}>
+        <h3 id="overview-title">Overview</h3>
+        <div className={styles.seal} aria-hidden="true">
+          <MohrMark size={68} />
         </div>
-        <div className="dashboard-budget-amount dashboard-budget-amount-secondary">
-          <dt>Budgeted this month</dt>
-          <dd>{formatMoney(budgeted)}</dd>
-        </div>
-      </dl>
-      {decimalToCents(budgeted) > 0n ? (
-        <div
-          className="dashboard-budget-progress"
-          role="progressbar"
-          aria-label="Remaining budget"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={remainingPercent}
-          aria-valuetext={`Remaining ${formatMoney(remaining)} of ${formatMoney(budgeted)} budgeted`}
-        >
-          <span className="dashboard-budget-progress-track" aria-hidden="true">
-            <span
-              className="dashboard-budget-progress-fill"
-              style={{ width: `${remainingPercent}%` }}
-            />
+        <dl>
+          <MetricCard
+            label="Total balance"
+            value={formatMoney(summary.total_balance)}
+            className={styles.total}
+          />
+        </dl>
+        <DetailLink to="/accounts">View accounts</DetailLink>
+      </div>
+      <div className={styles.month}>
+        <div className={styles.heading}>
+          <span className={styles.period}>
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="2" y="4" width="16" height="14" rx="3" />
+              <path d="M6 2v4m8-4v4M2 9h16" />
+            </svg>
+            {periodLabel}
           </span>
+          <DetailLink to="/cash-flow">View cash flow</DetailLink>
         </div>
+        <CashFlow
+          income={summary.current_month_income}
+          expenses={summary.current_month_expenses}
+        />
+      </div>
+    </section>
+  )
+}
+
+function BudgetGauge({ budgeted, remaining }: { budgeted: string; remaining: string }) {
+  const percent = clampedPercent(remaining, budgeted)
+  const left = decimalToCents(remaining)
+  const limit = decimalToCents(budgeted)
+  // Do not round the last few cents of a budget to "0%" or "100%".
+  function label() {
+    if (left < 0n) return 'Over budget'
+    if (left > limit) return '>100%'
+    if (left > 0n && percent === 0) return '<1%'
+    if (left < limit && percent === 100) return '>99%'
+    return `${percent}%`
+  }
+
+  return (
+    <div
+      className={styles.gauge}
+      data-over={left < 0n}
+      role="progressbar"
+      aria-label="Remaining budget"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-valuetext={`Remaining ${formatMoney(remaining)} of ${formatMoney(budgeted)} budgeted`}
+    >
+      <svg viewBox="0 0 200 102" fill="none" strokeWidth="16" aria-hidden="true">
+        <path d="M10 100a90 90 0 0 1 180 0" stroke="var(--color-surface-muted)" />
+        <path
+          d="M10 100a90 90 0 0 1 180 0"
+          stroke="currentColor"
+          pathLength="100"
+          strokeDasharray={`${percent} 100`}
+        />
+      </svg>
+      <div className={styles.gaugeText} aria-hidden="true">
+        <span>{label()}</span>
+        {left >= 0n && <small>left</small>}
+      </div>
+    </div>
+  )
+}
+
+function BudgetCard({ budgeted, remaining }: { budgeted: string; remaining: string }) {
+  const hasBudget = decimalToCents(budgeted) > 0n
+  return (
+    <section className={styles.budget} aria-labelledby="budget-heading">
+      <div className={styles.heading}>
+        <h3 id="budget-heading">Monthly budget</h3>
+        {hasBudget && <DetailLink to="/budgets">Manage budgets</DetailLink>}
+      </div>
+      {hasBudget ? (
+        <>
+          <BudgetGauge budgeted={budgeted} remaining={remaining} />
+          <dl>
+            <div>
+              <dt>Budgeted this month</dt>
+              <dd>{formatMoney(budgeted)}</dd>
+            </div>
+            <div>
+              <dt>Remaining budget</dt>
+              <dd className={decimalToCents(remaining) < 0n ? styles.over : undefined}>
+                {formatMoney(remaining)}
+              </dd>
+            </div>
+          </dl>
+          <p className={styles.caption}>Only categories with a budget count here.</p>
+        </>
       ) : (
-        <p className="dashboard-budget-none">No budget set for this month.</p>
+        <div className={styles.empty}>
+          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M13 4a12 12 0 1 0 15 15H13zM18 3v11h11A12 12 0 0 0 18 3Z" />
+          </svg>
+          <p>No budget set for this month.</p>
+          <p className={styles.caption}>Choose a category and set a spending limit.</p>
+          <DetailLink to="/budgets">Set a budget</DetailLink>
+        </div>
       )}
     </section>
   )
 }
 
-function RecentTransactionsCard({
-  transactions,
-}: {
-  transactions: DashboardTransaction[]
-}) {
+function TransactionItem({ transaction }: { transaction: DashboardTransaction }) {
+  const type = transaction.is_transfer
+    ? 'Transfer'
+    : transaction.transaction_type === 'income' ? 'Income' : 'Expense'
+  const description = transaction.note || transaction.provider_name
+  const arrows = {
+    Income: 'M16 4 4 16m0-9v9h9',
+    Expense: 'M4 16 16 4m-9 0h9v9',
+    Transfer: 'M3 6h14l-3-3m3 11H3l3 3',
+  }
   return (
-    <section
-      className="dashboard-card dashboard-recent-card"
-      aria-labelledby="recent-transactions-heading"
-    >
-      <div className="dashboard-card-heading-row">
+    <li className={styles.entry} data-type={type}>
+      <span className={styles.direction} aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 20 20">
+          <path d={arrows[type]} />
+        </svg>
+      </span>
+      <div className={styles.description}>
+        <span>{description || type}</span>
+        <div className={styles.details}>
+          {description && <span>{type}</span>}
+          <time dateTime={transaction.date}>
+            {postedDate.format(new Date(`${transaction.date}T00:00:00Z`))}
+          </time>
+          {transaction.is_transfer && <span>Other side unverified</span>}
+        </div>
+      </div>
+      <strong>{formatSignedMoney(transaction.amount, transaction.transaction_type)}</strong>
+    </li>
+  )
+}
+
+function RecentTransactionsCard({ transactions }: { transactions: DashboardTransaction[] }) {
+  return (
+    <section className={styles.activity} aria-labelledby="recent-transactions-heading">
+      <div className={styles.heading}>
         <h3 id="recent-transactions-heading">Recent transactions</h3>
-        <Link to="/transactions" className="dashboard-card-link">
-          Manage transactions
-        </Link>
+        <DetailLink to="/transactions">Manage transactions</DetailLink>
       </div>
       {transactions.length === 0 ? (
-        <p className="empty-state">
-          No transactions yet. Your five most recent transactions will appear
-          here.
-        </p>
+        <div className={styles.empty}>
+          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M6 28V4h20v24l-5-3-5 3-5-3zM11 11h10m-10 6h6" />
+          </svg>
+          <p>No posted transactions yet.</p>
+          <p className={styles.caption}>Start with a purchase or a paycheck.</p>
+          <DetailLink to={ENTRY_PATH}>Record a transaction</DetailLink>
+        </div>
       ) : (
-        <ul className="transaction-list">
+        <ul>
           {transactions.map((transaction) => (
             <TransactionItem key={transaction.id} transaction={transaction} />
           ))}
@@ -283,7 +302,7 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
 
   if (state.status === 'loading') {
     return (
-      <div className="dashboard-card dashboard-status" role="status">
+      <div className={styles.status} role="status">
         <p>Loading your dashboard…</p>
       </div>
     )
@@ -292,7 +311,7 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
   if (state.status === 'error') {
     return (
       <div
-        className="dashboard-card dashboard-status dashboard-error"
+        className={styles.status}
         role="alert"
       >
         <p>{state.message}</p>
@@ -305,33 +324,14 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
 
   return (
     <>
-      <dl className="dashboard-metrics-grid" aria-label="Financial summary">
-        {METRIC_FIELDS.map(({ key, label }) => (
-          <MetricCard
-            key={key}
-            label={label}
-            value={formatMoney(state.summary[key])}
-            className={metricCardClassName(key)}
-            valueClassName={metricValueClassName(
-              key,
-              state.summary.remaining_budget,
-            )}
-          />
-        ))}
-      </dl>
-      <div className="dashboard-secondary-grid">
-        <ComparisonCard
-          income={state.summary.current_month_income}
-          expenses={state.summary.current_month_expenses}
-        />
+      <Overview summary={state.summary} />
+      <div className={styles.ledger}>
+        <RecentTransactionsCard transactions={state.summary.recent_transactions} />
         <BudgetCard
           budgeted={state.summary.total_budgeted}
           remaining={state.summary.remaining_budget}
         />
       </div>
-      <RecentTransactionsCard
-        transactions={state.summary.recent_transactions}
-      />
     </>
   )
 }
@@ -357,16 +357,13 @@ export function DashboardScreen() {
   }
 
   return (
-    <div className="screen">
-      <div className="dashboard-header">
+    <div className={`screen ${styles.dashboard}`}>
+      <header className={styles.header}>
         <div>
-          <h2>Overview</h2>
-          <p className="dashboard-subtitle">
-            Your money this month, without the noise.
-          </p>
-          <p className="dashboard-user">Signed in as {user?.email}</p>
+          <h2>Dashboard</h2>
+          <p className={styles.caption}>Signed in as {user?.email}</p>
         </div>
-        <div className="dashboard-header-actions">
+        <div className={styles.actions}>
           <GoogleSignInButton
             intent="link"
             linkFailed={state?.googleLinkFailed === true}
@@ -379,8 +376,14 @@ export function DashboardScreen() {
           >
             {pending ? 'Signing out…' : 'Sign out'}
           </button>
+          <Link className={`btn ${styles.add}`} to={ENTRY_PATH}>
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M9 3v12M3 9h12" />
+            </svg>
+            Add transaction
+          </Link>
         </div>
-      </div>
+      </header>
       {logoutError !== null && (
         <div className="error-summary" role="alert">
           {logoutError}
