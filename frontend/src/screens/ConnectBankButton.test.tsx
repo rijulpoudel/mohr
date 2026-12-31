@@ -117,6 +117,9 @@ function authenticatedHandler(
   }> = {},
 ) {
   return (url: string, init?: RequestInit) => {
+    if (url === '/api/plaid/configuration/') {
+      return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
+    }
     if (url === '/api/auth/me/') {
       return jsonResponse({ id: 1, email: 'student@example.com' })
     }

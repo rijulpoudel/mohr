@@ -56,7 +56,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     return <RestoreError message={restoreError} onRetry={retryRestore} />
   }
   if (status === 'unauthenticated') {
-    return <Navigate to="/login" replace state={{ from: location }} />
+    return <Navigate to="/login" replace state={{ from: { pathname: location.pathname } }} />
   }
   return children
 }

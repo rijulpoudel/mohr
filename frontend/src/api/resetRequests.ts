@@ -5,6 +5,7 @@ import { resetCashFlowRequest } from './cashFlow'
 import { resetCategoriesRequest } from './categories'
 import { resetDashboardRequest } from './dashboard'
 import { resetPlaidConnectionsRequest } from './plaid'
+import { forgetFlow } from './plaidFlow'
 import { resetTransactionsRequest } from './transactions'
 
 export function resetApiRequests(): void {
@@ -15,5 +16,6 @@ export function resetApiRequests(): void {
   resetCategoriesRequest()
   resetDashboardRequest()
   resetPlaidConnectionsRequest()
+  forgetFlow()
   resetTransactionsRequest()
 }
