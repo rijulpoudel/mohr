@@ -113,11 +113,11 @@ The product promise controls the hierarchy: help students and young professional
 
 - **Action indigo (`#4338CA`)** is the accessible high-emphasis interaction color. Use it for one primary action per region, active navigation details, and critical chart emphasis.
 - **Brand indigo (`#6366F1`)** is a brand and illustration color. Do not place normal-size white text on it.
-- **Emerald (`#006C49`)** communicates positive financial outcomes such as income, remaining funds, and healthy progress. Never rely on color alone.
+- **Emerald (`#006C49`)** communicates actual income and positive financial outcomes such as remaining funds and healthy progress. In the transaction ledger it colors income amounts, income marks, and the Money in summary. Never rely on color alone.
 - **Blue (`#006194`)** identifies neutral analytical information. It is not a second call-to-action color.
 - **Deep navy (`#0F172A`)** is the primary text color and anchors the identity.
 - Cool lavender-gray backgrounds separate the application canvas from flat white working surfaces.
-- Error red is reserved for destructive actions, invalid input, and overspending. Do not use indigo as an error color.
+- **Error red (`#BA1A1A`)** marks individual expense rows in the transaction ledger—the outflow amount, expense mark, and Expense label—alongside destructive actions and invalid input. The Transactions **Money out** figure is the settled account outflow for the view and includes marked transfers, so it is not a true expense-only total even though it carries the same red; each marked transfer's own mark, type, and amount stay neutral (`#596175`) rather than green or red. Red does not mean every negative figure everywhere—credit balances and other liabilities are not expenses. Do not use indigo as an error color.
 
 Charts use the smallest meaningful palette. Categories must also have labels or direct values so color is never the only key.
 
@@ -155,6 +155,34 @@ The ornamental Mohr seal may appear in full on onboarding or marketing surfaces.
 - Metric cards explain period and meaning. They never relabel `total_balance` as historical net worth.
 - Charts require a title phrased as a financial question or a label that clearly states the measure and period.
 - Tables retain visible focus, keyboard operation, aligned amounts, and responsive alternatives rather than hiding required columns without explanation.
+
+## Public marketing surface exception
+
+The signed-out landing page (`/` for unauthenticated visitors) is the one
+marketing surface and may step outside the authenticated finance system in
+exactly two bounded ways:
+
+- **Natural photography.** A real sky photograph may back the hero. It is a
+  bundled local asset, not a hotlink, and it carries one uniform flat blue tint
+  (`rgba(0, 70, 110, 0.80)` over a `#075986` fallback) — never a CSS gradient,
+  blur, or glassmorphism. Ordinary white text lands at 5.81:1, the supporting
+  copy (white at 0.92) at 5.21:1, and the preview caption (white at 0.86) at
+  4.78:1 over the brightest cloud pixel; all pass 4.5:1. The floating header
+  uses the same hue at `rgba(0, 70, 110, 0.42)`; because the header paints above
+  the hero tint (z-index 6 over the hero overlay), its effective alpha compounds
+  to 0.884, so the header is darker than the hero behind it and needs no
+  opaque fill.
+- **Editorial serif.** The hero and closing headings may use a native serif
+  stack (Georgia / Times New Roman / Times) for a large editorial voice.
+
+Everything else holds: no gradients, no invented financial claims, no fake
+graphs, no price promotions, and every interactive target stays at least
+44 × 44px with visible focus. The product preview remains honest, sample
+labeled data.
+
+The exception is scoped to that public landing only. Login, registration, the
+dashboard, and every other authenticated screen keep the flat Plus Jakarta Sans
+system, lavender-gray canvas, and white working surfaces described above.
 
 ## Do's and Don'ts
 
