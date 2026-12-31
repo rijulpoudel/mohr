@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
+import { AuthFrame, PasswordInput } from '../components/AuthFrame'
 import { useAuth } from '../auth/AuthContext'
 import { GoogleSignInButton } from '../components/GoogleSignInButton'
 import { privateDestination } from '../routes/guards'
@@ -59,7 +60,7 @@ export function LoginScreen() {
       : null)
 
   return (
-    <div className="screen screen-narrow">
+    <AuthFrame>
       <h2>Sign in</h2>
       {state.notice !== undefined && (
         <p className="notice" role="status">
@@ -106,10 +107,9 @@ export function LoginScreen() {
         </div>
         <div className="form-field">
           <label htmlFor="login-password">Password</label>
-          <input
+          <PasswordInput
             id="login-password"
             className="input"
-            type="password"
             name="password"
             autoComplete="current-password"
             required
@@ -141,6 +141,6 @@ export function LoginScreen() {
       <p className="screen-alt">
         New to Mohr? <Link to="/register">Create an account</Link>
       </p>
-    </div>
+    </AuthFrame>
   )
 }
