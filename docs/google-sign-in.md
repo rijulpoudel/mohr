@@ -36,8 +36,11 @@ a real Google sign-in without that operator setup.
    from Mohr's own private paths. It stores a one-time `state`, `nonce`,
    intended destination, and (for linking) the current actor in the database
    session, then returns the fixed Google authorization URL.
-3. Google redirects back to `GET /api/auth/google/callback/` with a one-time
-   `code` and the `state`.
+3. Google redirects back to `GET /api/auth/google/callback/` with the
+   `state` and a one-time `code` or an error. Canceling consent ends the
+   matching attempt. Mohr skips the exchange if an error is present, even
+   when a code also arrives. A mismatched state leaves the valid attempt
+   available.
 4. The callback atomically claims and deletes the stored flow from the locked
    session row **before** any network call, then exchanges the code, fetches
    Google's JWKS, and verifies the RS256 ID token against the fixed Google
