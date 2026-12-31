@@ -23,6 +23,7 @@ import {
 } from '../format/ledger'
 import { decimalToCents, formatMoney, formatSignedMoney } from '../format/money'
 import { formatMonthLabel } from '../format/month'
+import { normalizeTransactionAmount } from '../format/transactionAmount'
 import { transactionsToCsv } from '../format/transactionsCsv'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
@@ -37,8 +38,6 @@ const SEARCH_HINT = 'Search notes and bank descriptions.'
 const SEARCH_HINT_ID = 'transactions-search-hint'
 const SEARCH_ERROR_ID = 'transactions-search-error'
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-const AMOUNT_PATTERN = /^\d+\.\d{2}$/
-const ZERO_AMOUNT_PATTERN = /^0+\.00$/
 
 const CREATE_ACCOUNT_REQUIRED = 'Choose an account.'
 const CREATE_ACCOUNT_INVALID = 'Choose an active account.'
@@ -47,7 +46,7 @@ const CREATE_CATEGORY_INVALID =
   'Choose an active category matching the transaction type.'
 const CREATE_TYPE_REQUIRED = 'Choose a transaction type.'
 const CREATE_AMOUNT_ERROR =
-  'Enter an amount with exactly 2 decimals and at most 12 digits.'
+  'Enter a positive amount with up to 10 whole digits and up to 2 decimal places.'
 const CREATE_DATE_ERROR = 'Enter a real date in YYYY-MM-DD format.'
 const NO_ACTIVE_ACCOUNTS_MESSAGE =
   'Create an active account before adding transactions.'
@@ -183,17 +182,11 @@ function getLocalToday(): string {
   return `${year}-${month}-${day}`
 }
 
-function isValidCreateAmount(value: string): boolean {
-  if (!AMOUNT_PATTERN.test(value)) return false
-  if (ZERO_AMOUNT_PATTERN.test(value)) return false
-  return value.length - 1 <= 12
-}
-
 function validateCreateFields(
   account: string,
   category: string,
   transactionType: string,
-  amount: string,
+  amount: string | null,
   date: string,
   accounts: Account[],
   categories: Category[],
@@ -227,7 +220,7 @@ function validateCreateFields(
       errors.category = [CREATE_CATEGORY_INVALID]
     }
   }
-  if (!isValidCreateAmount(amount)) {
+  if (amount === null) {
     errors.amount = [CREATE_AMOUNT_ERROR]
   }
   if (!isStrictDate(date)) {
@@ -248,7 +241,7 @@ function validateEditFields(
   account: string,
   category: string,
   transactionType: string,
-  amount: string,
+  amount: string | null,
   date: string,
   accounts: Account[],
   categories: Category[],
@@ -301,7 +294,7 @@ function validateEditFields(
       errors.category = [CREATE_CATEGORY_INVALID]
     }
   }
-  if (!isValidCreateAmount(amount)) {
+  if (amount === null) {
     errors.amount = [CREATE_AMOUNT_ERROR]
   }
   if (!isStrictDate(date)) {
@@ -633,6 +626,7 @@ function EditTransactionForm({
     transaction.transaction_type,
   )
   const [amount, setAmount] = useState(transaction.amount)
+  const amountReadOnly = transaction.source === 'plaid'
   const [date, setDate] = useState(transaction.date)
   const [note, setNote] = useState(transaction.note)
   const [isTransfer, setIsTransfer] = useState(transaction.is_transfer)
@@ -728,11 +722,14 @@ function EditTransactionForm({
     if (pending) return
     setSubmitError(null)
 
+    const normalizedAmount = amountReadOnly
+      ? transaction.amount
+      : normalizeTransactionAmount(amount)
     const clientErrors = validateEditFields(
       account,
       category,
       transactionType,
-      amount,
+      normalizedAmount,
       date,
       accounts,
       categories,
@@ -740,7 +737,7 @@ function EditTransactionForm({
       accountDirtyRef.current,
       categoryDirtyRef.current,
     )
-    if (Object.keys(clientErrors).length > 0) {
+    if (normalizedAmount === null || Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors)
       return
     }
@@ -751,7 +748,7 @@ function EditTransactionForm({
       account,
       category,
       transactionType,
-      amount,
+      normalizedAmount,
       date,
       note,
       isTransfer,
@@ -819,6 +816,7 @@ function EditTransactionForm({
     isTransferError !== null
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
   const base = `edit-transaction-${transaction.id}`
+  const bankAmountHint = amountReadOnly ? `${base}-amount-hint` : undefined
   const isTransferDescriptionId = `${base}-is-transfer-hint`
   const isTransferDescribedBy =
     isTransferError !== null
@@ -936,6 +934,7 @@ function EditTransactionForm({
             type="text"
             inputMode="decimal"
             name="amount"
+            readOnly={amountReadOnly}
             autoComplete="off"
             value={amount}
             onChange={(event) => {
@@ -943,12 +942,17 @@ function EditTransactionForm({
               clearEditFieldError('amount')
             }}
             disabled={pending}
-            required
+            required={!amountReadOnly}
             aria-invalid={amountError !== null}
             aria-describedby={
-              amountError !== null ? `${base}-amount-error` : undefined
+              amountError !== null ? `${base}-amount-error` : bankAmountHint
             }
           />
+          {amountReadOnly && (
+            <p id={bankAmountHint} className="field-hint">
+              Your bank provides this amount.
+            </p>
+          )}
           {amountError !== null && (
             <ul id={`${base}-amount-error`} className="field-errors">
               {fieldErrors?.amount?.map((message) => (
@@ -1127,16 +1131,17 @@ function CreateTransactionForm({
     setSubmitError(null)
     setCreated(false)
 
+    const normalizedAmount = normalizeTransactionAmount(amount)
     const clientErrors = validateCreateFields(
       account,
       category,
       transactionType,
-      amount,
+      normalizedAmount,
       date,
       accounts,
       categories,
     )
-    if (Object.keys(clientErrors).length > 0) {
+    if (normalizedAmount === null || Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors)
       return
     }
@@ -1149,7 +1154,7 @@ function CreateTransactionForm({
         account: Number(account),
         category: Number(category),
         transaction_type: transactionType as TransactionType,
-        amount,
+        amount: normalizedAmount,
         date,
         note,
       })
