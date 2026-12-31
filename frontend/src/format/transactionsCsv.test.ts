@@ -7,7 +7,7 @@ const CRLF = '\r\n'
 
 const HEADER =
   BOM +
-  '"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Planned","Pending","Transaction import pending","Account import pending","Transfer"' +
+  '"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Planned","Pending","Transaction import pending","Account import pending","Transfer","Refund category"' +
   CRLF
 
 const ACCOUNTS = [{ id: 10, name: 'Checking', sync_pending: false }]
@@ -44,7 +44,7 @@ describe('transactionsToCsv', () => {
     const csv = transactionsToCsv([transaction()], ACCOUNTS, CATEGORIES)
     expect(csv).toBe(
       HEADER +
-        '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","no","no","no","no","no"' +
+        '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","no","no","no","no","no",""' +
         CRLF,
     )
     expect(csv.startsWith(BOM)).toBe(true)
@@ -69,6 +69,21 @@ describe('transactionsToCsv', () => {
     )
     expect(rowOf(csv)).toContain('"income"')
     expect(rowOf(csv)).toContain('"plaid"')
+  })
+
+  it('retains the original inflow and identifies the expense category for refunds', () => {
+    const rows = [
+      transaction({ transaction_type: 'income', category: 21, refund_category: 20 }),
+    ]
+    const csv = transactionsToCsv(rows, ACCOUNTS, [
+      ...CATEGORIES,
+      { id: 21, name: 'Other income' },
+    ])
+    expect(rowOf(csv)).toContain('"income","12.34","Checking","Other income"')
+    expect(rowOf(csv)).toContain('"no","Groceries"' + CRLF)
+    expect(rowOf(transactionsToCsv(rows, ACCOUNTS, []))).toContain(
+      '"no","Category #20"' + CRLF,
+    )
   })
 
   it('preserves Unicode text after the BOM', () => {
@@ -106,7 +121,7 @@ describe('transactionsToCsv', () => {
       CATEGORIES,
     )
     expect(rowOf(csv)).toBe(
-      '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","no","yes","no","yes","yes"' +
+      '"2026-03-04","expense","12.34","Checking","Groceries","","","manual","no","yes","no","yes","yes",""' +
         CRLF,
     )
 
@@ -116,7 +131,7 @@ describe('transactionsToCsv', () => {
       CATEGORIES,
     )
     expect(rowOf(importing)).toBe(
-      '"2026-03-04","expense","12.34","Checking","Groceries","","ACME","plaid","no","no","yes","no","no"' +
+      '"2026-03-04","expense","12.34","Checking","Groceries","","ACME","plaid","no","no","yes","no","no",""' +
         CRLF,
     )
   })
@@ -124,7 +139,7 @@ describe('transactionsToCsv', () => {
   it('falls back to a placeholder account and Uncategorized, leaving a missing account import flag blank', () => {
     const csv = transactionsToCsv([transaction()], [], [])
     expect(rowOf(csv)).toBe(
-      '"2026-03-04","expense","12.34","Account #10","Uncategorized","","","manual","no","no","no","","no"' +
+      '"2026-03-04","expense","12.34","Account #10","Uncategorized","","","manual","no","no","no","","no",""' +
         CRLF,
     )
   })
@@ -168,7 +183,7 @@ const DANGEROUS = [
   '\u0001 \u0002 =1+1',
 ] as const
 
-type UntrustedColumn = 'account' | 'category' | 'note' | 'provider_name'
+type UntrustedColumn = 'account' | 'category' | 'note' | 'provider_name' | 'refund_category'
 
 function render(column: UntrustedColumn, value: string): string {
   if (column === 'account') {
@@ -184,6 +199,13 @@ function render(column: UntrustedColumn, value: string): string {
   if (column === 'note') {
     return transactionsToCsv([transaction({ note: value })], ACCOUNTS, CATEGORIES)
   }
+  if (column === 'refund_category') {
+    return transactionsToCsv(
+      [transaction({ transaction_type: 'income', category: 21, refund_category: 20 })],
+      ACCOUNTS,
+      [{ id: 20, name: value }],
+    )
+  }
   return transactionsToCsv(
     [transaction({ provider_name: value })],
     ACCOUNTS,
@@ -191,7 +213,7 @@ function render(column: UntrustedColumn, value: string): string {
   )
 }
 
-describe.each<UntrustedColumn>(['account', 'category', 'note', 'provider_name'])(
+describe.each<UntrustedColumn>(['account', 'category', 'note', 'provider_name', 'refund_category'])(
   'spreadsheet formula mitigation in the %s column',
   (column) => {
     it.each(DANGEROUS)('prefixes a tab before %j', (value) => {
