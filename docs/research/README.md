@@ -1,6 +1,6 @@
 # Before payday · Facilitator guide
 
-**Decision for [#68](https://github.com/rijulpoudel/mohr/issues/68) — hold the spending estimate.** We have observed **0 of 5** people. There are no participant findings to rank. The rules below are a proposal to test. Keep the example outside Mohr’s public pages and private accounts.
+**Study status for [#68](https://github.com/rijulpoudel/mohr/issues/68)** — We have observed **0 of 5** people. There are no participant findings to rank. The separate [planning release](../planning.md) adds a user-reviewed estimate under #153. It has not been validated by this study. Keep the study example outside Mohr’s public pages and private accounts.
 
 ## Prepare a 15-minute session
 

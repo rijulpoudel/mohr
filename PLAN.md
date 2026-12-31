@@ -4,6 +4,10 @@
 
 ## Status
 
+- The [planning release](docs/planning.md) adds manual recurring bills,
+  subscription tracking and a checking estimate through payday under #153.
+  It works independently of the private bank pilot.
+
 - v0.1 (manual tracking MVP) is complete and preserved unchanged below as
   the historical contract. The live preview runbook is in
   `docs/deployment.md`.
@@ -371,9 +375,20 @@ the private deployment, verified provider settings and explicit owner consent.
 Additional owners, banks, Plaid products, household budgets, multiple currencies,
 AI advice, billing and self-host packaging remain outside this pilot.
 
+## Bills and payday planning (#153)
+
+- Track recurring bills and subscriptions manually. Show the next 30 days
+  and overdue items. Handle, undo, pause and edit schedules independently
+  of posted transactions. Exclude payment initiation and automatic posting.
+- Offer an opt-in estimate for one checking account through payday.
+  Require a review of posted cash and upcoming debits. Show the calculation,
+  unresolved overlaps, a cushion gap or a projected checking shortfall.
+- Include the same interactions in the fictional demo. Keep the study in
+  [#68](https://github.com/rijulpoudel/mohr/issues/68) open to evaluate comprehension.
+  See the [planning contract](docs/planning.md).
+
 ## After v0.3 (planned)
 
 Evaluate the private pilot before expanding bank access. The ledger work
 above and optional Google sign-in remain separate from Plaid consent.
-Safe-to-spend and other product expansions require a dedicated issue and
-an updated plan.
+Future product expansions require a dedicated issue and an updated plan.
