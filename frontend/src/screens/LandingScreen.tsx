@@ -44,7 +44,7 @@ export function LandingScreen() {
             </h2>
             <p>
               Bring your accounts, spending and budgets together.
-              Try seven months of sample data without signing up.
+              Explore seven months of sample data without signing up.
             </p>
             <div className={styles.actions}>
               <StartLink />
@@ -90,7 +90,11 @@ export function LandingScreen() {
           </details>
           <details>
             <summary>What does my remaining budget mean?</summary>
-            <p>It’s the amount left in the categories you’ve budgeted for this month. Check your account balance and upcoming bills separately.</p>
+            <p>It’s the amount left in the categories you’ve budgeted for this month. For a checking account estimate, open Safe to spend.</p>
+          </details>
+          <details>
+            <summary>Can I see what’s left before payday?</summary>
+            <p>Yes. Track recurring bills and subscriptions, then set your next payday and cash cushion. Safe to spend shows your estimate and lets you try a purchase without recording it.</p>
           </details>
           <details>
             <summary>Can I take my data with me?</summary>

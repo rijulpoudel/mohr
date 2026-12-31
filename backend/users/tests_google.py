@@ -385,6 +385,19 @@ class GoogleStartTests(APITestCase):
                 )
                 self.assertNotIn(google.FLOW_SESSION_KEY, self.client.session)
 
+    def test_start_keeps_the_selected_planning_page(self):
+        for path in ("/bills", "/safe-to-spend"):
+            with self.subTest(path=path):
+                response = self.client.post(
+                    reverse("auth-google-start"),
+                    {"intent": "sign-in", "next": path},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(
+                    self.client.session[google.FLOW_SESSION_KEY]["next"], path
+                )
+
     def test_start_rejects_an_unlisted_next_path(self):
         response = self.client.post(
             reverse("auth-google-start"),

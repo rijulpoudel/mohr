@@ -120,18 +120,22 @@ describe('application shell navigation', () => {
     const nav = await screen.findByRole('navigation', { name: 'Primary' })
     expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
       'Dashboard', 'Transactions', 'Budgets', 'Cash Flow',
+      'Bills', 'Safe to spend',
       'Accounts', 'Categories', 'Connections', 'Download data',
     ])
     const overview = within(nav).getByRole('group', { name: 'Overview' })
     const manage = within(nav).getByRole('group', { name: 'Manage' })
     const utilities = within(nav).getByRole('group', { name: 'Preferences and data' })
     expect(within(overview).getAllByRole('link')).toHaveLength(4)
+    const planning = within(nav).getByRole('group', { name: 'Planning' })
+    expect(within(planning).getByRole('link', { name: 'Bills' })).toHaveAttribute('href', '/bills')
+    expect(within(planning).getByRole('link', { name: 'Safe to spend' })).toHaveAttribute('href', '/safe-to-spend')
     expect(within(manage).getAllByRole('link')).toHaveLength(3)
     expect(within(utilities).getByRole('button', { name: /theme/ })).toBeInTheDocument()
     expect(within(utilities).getByRole('link', { name: 'Download data' })).toBeInTheDocument()
   })
 
-  it('renders the seven authenticated routes with current-page state', async () => {
+  it('renders the authenticated routes with current-page state', async () => {
     installFetchMock(authenticatedHandler)
     renderApp('/accounts')
 
@@ -141,6 +145,8 @@ describe('application shell navigation', () => {
     for (const name of [
       'Dashboard',
       'Cash Flow',
+      'Bills',
+      'Safe to spend',
       'Accounts',
       'Connections',
       'Categories',

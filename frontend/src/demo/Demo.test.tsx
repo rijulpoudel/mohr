@@ -17,6 +17,10 @@ it('opens the sample dashboard and keeps in-app links in the demo', async () => 
   const user = userEvent.setup()
   renderApp('/demo')
   expect(await screen.findByText('$23,980.68')).toBeInTheDocument()
+  expect(await screen.findByRole('link', { name: 'View upcoming bills' })).toHaveAttribute('href', '/demo/bills')
+  const preview = screen.getByRole('link', { name: 'Check safe to spend' })
+  expect(preview).toHaveAttribute('href', '/demo/safe-to-spend')
+  expect(await screen.findByText('$932.82')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Reset demo' })).toBeInTheDocument()
   for (const [name, href] of [
     ['Exit demo', '/'], ['Create account', '/register'], ['Sign in', '/login'],

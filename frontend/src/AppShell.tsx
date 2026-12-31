@@ -42,6 +42,21 @@ const NAV_GROUPS = [
     ],
   },
   {
+    label: 'Planning',
+    links: [
+      {
+        to: '/bills',
+        label: 'Bills',
+        icon: <path d="M5 3v18l3.5-2 3.5 2 3.5-2 3.5 2V3l-3.5 2L12 3 8.5 5 5 3ZM9 10h6m-6 4h4" />,
+      },
+      {
+        to: '/safe-to-spend',
+        label: 'Safe to spend',
+        icon: <path d="M3 17a10 10 0 1 1 18 0M12 13l5-5M4 18h16M4 10l2 1m6-8v2m8 5-2 1" />,
+      },
+    ],
+  },
+  {
     label: 'Manage',
     links: [
       {

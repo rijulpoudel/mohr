@@ -572,7 +572,10 @@ describe('dashboard statement', () => {
       .toHaveAttribute('href', '/accounts#account-create-heading')
     expect(within(activity).getByRole('link', { name: 'Record a transaction' }))
       .toHaveAttribute('href', '/transactions#transaction-create-heading')
-    expect(screen.queryByText(/safe to spend/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Safe to spend' })).toHaveAttribute('href', '/safe-to-spend')
+    expect(screen.queryByText(/estimate through|estimated spending room/i)).not.toBeInTheDocument()
+    const preview = screen.queryByRole('link', { name: 'Check safe to spend' })
+    if (preview) expect(preview).not.toHaveTextContent('$')
   })
 })
 

@@ -104,6 +104,8 @@ describe('cash flow navigation', () => {
       'Transactions',
       'Budgets',
       'Cash Flow',
+      'Bills',
+      'Safe to spend',
       'Accounts',
       'Categories',
       'Connections',

@@ -48,6 +48,8 @@ ALLOWED_NEXT_PATHS = frozenset(
         "/categories",
         "/transactions",
         "/budgets",
+        "/bills",
+        "/safe-to-spend",
         "/cash-flow",
         "/connections",
     }

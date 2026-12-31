@@ -13,6 +13,7 @@ import { FlowTrend } from '../components/FlowTrend'
 import { GoogleSignInButton } from '../components/GoogleSignInButton'
 import { MohrSeal } from '../components/MohrSeal'
 import { demoDocument } from '../demo/mode'
+import { PlanningSummary } from '../planning/PlanningSummary'
 import {
   clampedPercent,
   decimalToCents,
@@ -335,6 +336,7 @@ function DashboardSummaryPanel({ onRetry }: { onRetry: () => void }) {
   return (
     <div className={styles.statement}>
       <Overview summary={summary} />
+      <PlanningSummary />
       <div className={styles.ledger}>
         {summary.reporting_month ? <FlowTrend month={summary.reporting_month} /> : activity}
         <BudgetCard budgeted={summary.total_budgeted} remaining={summary.remaining_budget} />
