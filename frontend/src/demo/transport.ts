@@ -2,6 +2,7 @@ import { isValidBudgetMonth } from '../format/month'
 import { reportingDate } from '../format/reporting'
 import { writeCollection } from './collections'
 import { DemoError } from './model'
+import { planningSnapshot, seedPlanning, writeBill, writePlan } from './planning'
 import {
   demoAccounts, demoBudgets, demoCashFlow, demoDashboard, demoTransactions, demoTrend,
 } from './reports'
@@ -9,7 +10,9 @@ import { seedDemo } from './seed'
 import { writeTransaction } from './transactions'
 
 // Loaded only in /demo. Each document gets its own ledger with no persistence.
-const ledger = seedDemo(reportingDate())
+const opened = reportingDate()
+const ledger = seedDemo(opened)
+const planning = seedPlanning(opened)
 
 function json(value: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(value), {
@@ -37,6 +40,8 @@ function read(path: string, query: URLSearchParams, today: string) {
       return json(demoBudgets(ledger))
     case '/api/transactions/':
       return json(demoTransactions(ledger, query))
+    case '/api/planning/':
+      return json(planningSnapshot(ledger, planning))
     case '/api/dashboard/summary/': {
       const month = today.slice(0, 7)
       return json(demoDashboard(ledger, month), 200, { 'X-Mohr-Reporting-Month': month })
@@ -65,12 +70,19 @@ function fields(body: RequestInit['body']): Record<string, unknown> {
 }
 
 function write(path: string, method: string, body: RequestInit['body'], today: string) {
-  const match = /^\/api\/([a-z]+)\/(?:(\d+)\/)?$/.exec(path)
+  if (path === '/api/planning/plan/') {
+    if (method !== 'PUT' && method !== 'DELETE') throw new DemoError('Method not allowed.', undefined, 405)
+    const plan = writePlan(ledger, planning, method === 'DELETE' ? null : fields(body))
+    return plan ? json(plan) : new Response(null, { status: 204 })
+  }
+  const match = /^\/api\/([a-z]+|planning\/bills)\/(?:(\d+)\/)?$/.exec(path)
   if (!match) return unavailable()
   const resource = match[1]
   const id = match[2] ? Number(match[2]) : null
   if (resource !== 'accounts' && resource !== 'categories' &&
-      resource !== 'budgets' && resource !== 'transactions') return unavailable()
+      resource !== 'budgets' && resource !== 'transactions' && resource !== 'planning/bills') {
+    return unavailable()
+  }
   if ((method !== 'POST' && method !== 'PATCH' && method !== 'DELETE') ||
       (method === 'POST') !== (id === null)) {
     throw new DemoError('Method not allowed.', undefined, 405)
@@ -78,8 +90,10 @@ function write(path: string, method: string, body: RequestInit['body'], today: s
 
   const data = method === 'DELETE' ? {} : fields(body)
   const status = method === 'POST' ? 201 : 200
-  if (resource === 'transactions') {
-    const entry = writeTransaction(ledger, method, id, data, today)
+  if (resource === 'transactions' || resource === 'planning/bills') {
+    const entry = resource === 'transactions'
+      ? writeTransaction(ledger, method, id, data, today)
+      : writeBill(ledger, planning, method, id, data)
     if (entry) return json(entry, status)
   } else {
     const saved = writeCollection(ledger, resource, method, id, data)
