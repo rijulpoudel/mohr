@@ -2,14 +2,18 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createBill, deleteBill, updateBill } from '../api/planning'
+import { createBill, deleteBill, fetchChargeHistory, fetchPlanning, setDismissed, updateBill } from '../api/planning'
 import { ApiError } from '../api/types'
+import { dueDate } from '../planning/calendar'
 import type { Bill, PlanningAccount } from '../planning/types'
 import { usePlanning } from '../planning/usePlanning'
 import { BillsScreen } from './BillsScreen'
 
 vi.mock('../planning/usePlanning', () => ({ usePlanning: vi.fn() }))
-vi.mock('../api/planning', () => ({ createBill: vi.fn(), deleteBill: vi.fn(), updateBill: vi.fn() }))
+vi.mock('../api/planning', () => ({
+  createBill: vi.fn(), deleteBill: vi.fn(), updateBill: vi.fn(), fetchChargeHistory: vi.fn(), setDismissed: vi.fn(),
+  fetchPlanning: vi.fn(),
+}))
 vi.mock('../format/reporting', () => ({ reportingDate: () => '2027-02-28' }))
 
 const checking: PlanningAccount = {
@@ -30,8 +34,10 @@ const button = (name: string) => screen.getByRole('button', { name })
 const dialog = () => within(screen.getByRole('dialog'))
 
 function setup(bills: Bill[] = [internet], accounts: PlanningAccount[] = [checking]) {
+  const data = { bills, accounts, plan: null, expenses: [] }
+  vi.mocked(fetchPlanning).mockResolvedValue(data)
   vi.mocked(usePlanning).mockReturnValue({
-    data: { bills, accounts, plan: null, expenses: [] }, loading: false, error: null, reload, handleError,
+    data, loading: false, error: null, reload, handleError,
   })
   render(<MemoryRouter><BillsScreen /></MemoryRouter>)
   return userEvent.setup()
@@ -41,9 +47,155 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(createBill).mockResolvedValue(internet)
   vi.mocked(updateBill).mockResolvedValue(internet)
+  vi.mocked(fetchChargeHistory).mockResolvedValue([])
 })
 
 afterEach(cleanup)
+
+const history = ['2026-11-30', '2026-12-31', '2027-01-31'].map((date, index) => ({
+  account: 4, name: 'Canopy Music', amount: '12.99', date, id: index + 10, review: null,
+}))
+const review = () => screen.findByRole('button', { name: 'Review Canopy Music' })
+
+it('finds repeats automatically and explains the match without changing any schedule or totals', async () => {
+  vi.mocked(fetchChargeHistory).mockResolvedValue(history)
+  const user = setup()
+  const trigger = await review()
+  const region = within(screen.getByRole('region', { name: 'Detected payments' }))
+  expect(region.getByText('$12.99')).toBeVisible()
+  expect(region.getByText(/Feb 28, 2027/)).toBeVisible()
+  const outlook = within(screen.getByRole('region', { name: 'Next 30 days' }))
+  expect(outlook.getByText('$52.33', { selector: 'strong' })).toBeVisible()
+  await user.click(trigger)
+  const form = dialog()
+  expect(form.getByLabelText('Name')).toHaveValue('Canopy Music')
+  expect(form.getByLabelText('Type')).toHaveValue('subscription')
+  expect(form.getByLabelText('Amount')).toHaveValue('12.99')
+  expect(form.getByLabelText('Account')).toHaveValue('4')
+  expect(form.getByLabelText('Next due')).toHaveValue('2027-02-28')
+  expect(form.getByLabelText('Repeats')).toHaveValue('monthly')
+  expect(form.getByText('Jan 31, 2027')).toBeVisible()
+  expect(form.getAllByText('$12.99')).toHaveLength(3)
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+  await user.click(button('Add bill'))
+  expect(dialog().getByLabelText('Name')).toHaveValue('')
+  expect(createBill).not.toHaveBeenCalled()
+  expect(setDismissed).not.toHaveBeenCalled()
+})
+
+it('links edited suggestions to their charge and preserves the last day across February', async () => {
+  vi.mocked(fetchChargeHistory).mockResolvedValue(history)
+  const user = setup([])
+  await user.click(await review())
+  await user.type(dialog().getByLabelText('Name'), ' Plus')
+  await user.clear(dialog().getByLabelText('Amount'))
+  await user.type(dialog().getByLabelText('Amount'), '14.4')
+  await user.click(button('Save subscription'))
+  expect(createBill).toHaveBeenCalledTimes(1)
+  const [input, source] = vi.mocked(createBill).mock.calls[0]
+  expect(history.map(charge => charge.id)).toContain(source)
+  expect(input).toMatchObject({ name: 'Canopy Music Plus', amount: '14.40', kind: 'subscription', account: 4 })
+  expect(dueDate(input)).toBe('2027-02-28')
+  expect(dueDate(input, input.next_index + 1)).toBe('2027-03-31')
+  expect(reload).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('keeps the original account and allows a revised schedule even after a save failure', async () => {
+  vi.mocked(fetchChargeHistory).mockResolvedValue(history)
+  const user = setup([], [checking, { ...checking, id: 5, name: 'Other' }])
+  await user.click(await review())
+  const form = dialog()
+  expect(form.getByLabelText('Account')).toBeDisabled()
+  await user.selectOptions(form.getByLabelText('Type'), 'bill')
+  await user.selectOptions(form.getByLabelText('Repeats'), 'quarterly')
+  fireEvent.change(form.getByLabelText('Next due'), { target: { value: '2027-03-15' } })
+  vi.mocked(createBill).mockRejectedValueOnce(new Error('offline'))
+  await user.click(button('Save bill'))
+  expect(form.getByRole('alert')).toBeVisible()
+  expect(form.getByLabelText('Next due')).toHaveValue('2027-03-15')
+  await user.click(button('Save bill'))
+  expect(createBill).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: 'bill', account: 4, frequency: 'quarterly', start_date: '2027-03-15', next_index: 0,
+  }), expect.any(Number))
+})
+
+it('dismisses and restores only the detected payment, leaving the existing plan alone', async () => {
+  vi.mocked(fetchChargeHistory).mockResolvedValue(history)
+  const user = setup()
+  await review()
+  vi.mocked(setDismissed).mockRejectedValueOnce(new Error('offline'))
+  await user.click(button('Dismiss Canopy Music'))
+  expect(screen.getByRole('alert')).toBeVisible()
+  await user.click(button('Dismiss Canopy Music'))
+  expect(screen.queryByRole('button', { name: 'Review Canopy Music' })).not.toBeInTheDocument()
+  await user.click(button('Show dismissed (1)'))
+  await user.click(button('Restore Canopy Music'))
+  expect(await review()).toBeVisible()
+  const id = vi.mocked(setDismissed).mock.calls[0][0]
+  expect(setDismissed).toHaveBeenNthCalledWith(2, id, true)
+  expect(setDismissed).toHaveBeenNthCalledWith(3, id, false)
+  expect(createBill).not.toHaveBeenCalled()
+  expect(reload).not.toHaveBeenCalled()
+})
+
+it('restores the whole group when every matching charge has been dismissed', async () => {
+  vi.mocked(fetchChargeHistory).mockResolvedValue(history.map(row => ({ ...row, review: 'dismissed' as const })))
+  const user = setup()
+  await user.click(await screen.findByRole('button', { name: 'Show dismissed (1)' }))
+  const restore = button('Restore Canopy Music')
+  await user.click(restore)
+  // The document's delegated editor listener may still receive the Restore
+  // click after a fast demo response. Its target must never become Review.
+  expect(restore).not.toHaveAttribute('data-entry-trigger')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(await review()).toBeVisible()
+  expect(setDismissed).toHaveBeenCalledTimes(1)
+})
+
+it('requests another review when a payment posts while the draft is open', async () => {
+  vi.mocked(fetchChargeHistory).mockResolvedValue(history)
+  const user = setup()
+  await user.click(await review())
+  vi.mocked(fetchChargeHistory).mockResolvedValue([...history, { ...history[0], id: 13, date: '2027-02-28' }])
+  await user.click(button('Save subscription'))
+  expect(createBill).not.toHaveBeenCalled()
+  expect(dialog().getByRole('alert')).toHaveTextContent('changed')
+  await user.click(button('Refresh bills'))
+  expect(reload).toHaveBeenCalledOnce()
+  await user.click(await review())
+  expect(dialog().getByLabelText('Next due')).toHaveValue('2027-03-31')
+})
+
+it('does not duplicate a bill added in another tab or save when the check fails', async () => {
+  vi.mocked(fetchChargeHistory).mockResolvedValue(history)
+  const user = setup()
+  await user.click(await review())
+  vi.mocked(fetchPlanning).mockRejectedValueOnce(new Error('Offline'))
+  await user.click(button('Save subscription'))
+  expect(dialog().getByRole('alert')).toBeVisible()
+  vi.mocked(fetchPlanning).mockResolvedValue({
+    accounts: [checking], bills: [{ ...internet, name: 'Canopy Music' }], plan: null, expenses: [],
+  })
+  await user.click(button('Save subscription'))
+  expect(dialog().getByRole('alert')).toHaveTextContent('changed')
+  expect(createBill).not.toHaveBeenCalled()
+})
+
+it('can retry a failed scan while the schedule stays usable and skips unavailable accounts', async () => {
+  const expired = new ApiError('Expired', 401, null, {})
+  vi.mocked(fetchChargeHistory).mockRejectedValueOnce(expired).mockResolvedValue([
+    ...history.map(row => ({ ...row, id: row.id + 3, account: 5 })),
+    ...history.map(row => ({ ...row, id: row.id + 6, account: 6 })),
+  ])
+  const user = setup([internet], [checking, { ...checking, id: 5, is_archived: true }])
+  await user.click(await screen.findByRole('button', { name: 'Retry detection' }))
+  expect(handleError).toHaveBeenCalledWith(expired)
+  expect(screen.getByText(/No new recurring payments/)).toBeVisible()
+  expect(button('Edit Internet')).toBeVisible()
+  expect(fetchChargeHistory).toHaveBeenCalledTimes(2)
+})
 
 it('counts all due dates in the next 30 days, separates overdue and omits paused payments', async () => {
   const user = setup([

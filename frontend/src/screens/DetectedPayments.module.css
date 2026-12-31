@@ -1,0 +1,141 @@
+.panel {
+  padding: var(--panel-pad);
+  margin-bottom: var(--gutter);
+}
+
+.header, .feedback, .actions, .identity {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.header, .feedback {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.header p, .feedback {
+  font-size: .875rem;
+  color: var(--color-muted);
+}
+
+.header p, .panel .feedback, .error { margin-top: .35rem; }
+.panel .error { color: var(--color-error); font-size: .875rem; }
+.feedback { margin-bottom: var(--gutter); }
+.panel .feedback { margin-bottom: 0; }
+
+.action, .dismiss {
+  min-height: 44px;
+  padding: 0 .25rem;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-accent);
+  font: 650 .875rem/1.4 var(--font-sans);
+  cursor: pointer;
+}
+
+.dismiss { color: var(--color-muted); }
+.action:enabled:hover, .dismiss:enabled:hover { text-decoration: underline; }
+.rows { list-style: none; padding: 0; margin: 1rem 0 -.3rem; }
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 24%) minmax(0, 17%) auto;
+  grid-template-areas: "identity pattern amount actions";
+  align-items: center;
+  gap: 1rem;
+  border-top: 1px solid var(--color-hairline);
+  padding-block: 1rem;
+}
+
+.row:last-child { padding-bottom: 0; }
+.identity { grid-area: identity; }
+.identity > div { min-width: 0; }
+.row strong { font-size: 1rem; font-weight: 650; }
+.pattern { grid-area: pattern; font-size: .875rem; }
+.row small { display: block; margin-top: .125rem; font-size: .8125rem; color: var(--color-muted); }
+.amount { grid-area: amount; text-align: right; font-variant-numeric: tabular-nums; }
+.actions { grid-area: actions; justify-content: end; }
+.actions button { font-size: .875rem; }
+.mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.7rem;
+  height: 2.7rem;
+  border-radius: 50%;
+  background: var(--color-primary-container);
+  color: var(--color-accent);
+}
+
+.evidence {
+  background: var(--color-wash);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+
+.evidence strong, .evidence b { color: var(--color-text); font-weight: 650; }
+.evidence ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: .8rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evidence li {
+  display: grid;
+  gap: .125rem;
+  align-content: start;
+  font-size: .8125rem;
+}
+
+.evidence li::before {
+  content: "";
+  margin-bottom: .35rem;
+  height: .55rem;
+  background:
+    radial-gradient(circle at .275rem center, var(--color-brand) 0 .23rem, transparent .25rem),
+    linear-gradient(var(--color-border) 0 0) center / 100% 1px no-repeat;
+}
+
+.evidence li:last-child::before { width: .55rem; }
+.evidence li b { font-size: .9375rem; }
+.evidence details { margin-top: .2rem; }
+.evidence summary { cursor: pointer; padding: .75rem 0; color: var(--color-accent); font-weight: 600; }
+.evidence details div { display: flex; justify-content: space-between; gap: .75rem; padding: .2rem 0; }
+.evidence p { margin-top: .7rem; font-size: .8125rem; }
+.evidence details:not([open]) + p { margin-top: 0; }
+
+@container (max-width: 47rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "identity amount" "pattern actions";
+    gap: .625rem;
+  }
+  .amount { max-width: 9rem; }
+}
+
+@container (max-width: 32rem) {
+  .panel { padding-inline: .875rem; }
+  .row {
+    grid-template-areas: "identity amount" "pattern pattern" "actions actions";
+    align-items: start;
+  }
+  .mark { display: none; }
+  .pattern small { display: inline; }
+  .pattern small::before { content: " · "; }
+  .amount { max-width: 7rem; }
+  .actions { justify-content: start; }
+  .actions button { flex: 1; }
+}
+
+@container (max-width: 22rem) {
+  .evidence ol { grid-template-columns: 1fr; gap: .25rem; }
+  .evidence li { display: flex; justify-content: space-between; gap: .5rem; }
+  .evidence li::before { display: none; }
+  .evidence li b { font-size: .875rem; text-align: right; }
+}
