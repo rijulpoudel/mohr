@@ -347,6 +347,42 @@ describe('categories list', () => {
 })
 
 describe('category creation form', () => {
+  it('retains 100 Unicode code points through creation, editing and reload', async () => {
+    let saved = ''
+    installFetchMock(
+      authenticatedCategoriesHandler((_url, init) => {
+        if (init?.method === 'POST' || init?.method === 'PATCH') {
+          saved = JSON.parse(String(init.body)).name
+          const record = categoryFixture({ name: saved })
+          return jsonResponse(record, init.method === 'POST' ? 201 : 200)
+        }
+        return jsonResponse(saved ? [categoryFixture({ name: saved })] : [])
+      }),
+    )
+    const page = renderApp('/categories')
+    const user = userEvent.setup()
+    const name = 'x'.repeat(99) + '💰'
+    const input = await screen.findByLabelText('Name')
+    await user.click(input)
+    await user.paste(name)
+    expect(input).toHaveValue(name)
+    await user.click(screen.getByRole('button', { name: 'Create category' }))
+    expect(await screen.findByRole('heading', { name })).toBeInTheDocument()
+
+    const editor = await openRenameEditor(user, name)
+    const rename = within(editor).getByLabelText('Name')
+    const updated = '💰'.repeat(100)
+    await user.clear(rename)
+    await user.paste(updated)
+    expect(rename).toHaveValue(updated)
+    await user.click(within(editor).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('heading', { name: updated })).toBeInTheDocument()
+
+    page.unmount()
+    renderApp('/categories')
+    expect(await screen.findByRole('heading', { name: updated })).toBeInTheDocument()
+  })
+
   it('renders the collection before a linked creation form with a name input and type select defaulting to expense', async () => {
     installFetchMock(
       authenticatedCategoriesHandler((_url, init) => {
@@ -366,7 +402,7 @@ describe('category creation form', () => {
     expect(addLink.closest('header')).not.toBeNull()
     const nameInput = screen.getByLabelText('Name')
     expect(nameInput).toHaveAttribute('type', 'text')
-    expect(nameInput).toHaveAttribute('maxlength', '100')
+    expect(nameInput).not.toHaveAttribute('maxlength')
     expect(nameInput).toHaveValue('')
     const typeSelect = screen.getByLabelText('Category type')
     expect(typeSelect).toHaveValue('expense')

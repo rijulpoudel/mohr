@@ -209,6 +209,12 @@ class GoogleTokenVerificationTests(SimpleTestCase):
         with self.assertRaises(google.GoogleIdentityError):
             self.verify(token)
 
+    def test_rejects_a_non_ascii_nonce(self):
+        token = self.fake.sign(nonce="noncé")
+
+        with self.assertRaises(google.GoogleIdentityError):
+            self.verify(token)
+
     def test_rejects_a_string_email_verified(self):
         token = self.fake.sign(nonce=self.nonce, email_verified="true")
 
@@ -522,6 +528,57 @@ class GoogleCallbackTests(APITestCase):
             get_user_model().objects.filter(google_sub="synthetic-sub-replay").count(),
             1,
         )
+
+    def test_cancelled_consent_ends_the_attempt_without_exchanging_a_code(self):
+        state, nonce = self._start(self.client)
+        with mock.patch.object(google, "exchange_code_for_tokens") as exchange:
+            response = self.client.get(
+                reverse("auth-google-callback"),
+                {"state": state, "error": "access_denied"},
+            )
+
+        exchange.assert_not_called()
+        self.assertEqual(response["Location"], "/login?google=failed")
+        self.assertNotIn(google.FLOW_SESSION_KEY, self.client.session)
+        retry = self._callback(self.client, state, self.fake.sign(nonce=nonce))
+        self.assertEqual(retry["Location"], "/login?google=failed")
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertFalse(get_user_model().objects.exists())
+
+    def test_link_error_preserves_the_actor_and_ignores_any_code(self):
+        actor = get_user_model().objects.create_user(email="actor@example.com")
+        self.client.force_login(actor)
+        state, nonce = self._start(self.client, intent="link")
+        with (
+            mock.patch.object(
+                google,
+                "exchange_code_for_tokens",
+                return_value=self.fake.sign(nonce=nonce),
+            ) as exchange,
+            mock.patch.object(google, "fetch_google_jwks", return_value=self.fake.jwks),
+        ):
+            response = self.client.get(
+                reverse("auth-google-callback"),
+                {"state": state, "error": "access_denied", "code": "synthetic-code"},
+            )
+
+        exchange.assert_not_called()
+        self.assertEqual(response["Location"], "/login?google=failed")
+        self.assertNotIn(google.FLOW_SESSION_KEY, self.client.session)
+        self.assertEqual(int(self.client.session["_auth_user_id"]), actor.pk)
+        actor.refresh_from_db()
+        self.assertIsNone(actor.google_sub)
+
+    def test_non_ascii_state_is_rejected_without_consuming_the_valid_flow(self):
+        state, nonce = self._start(self.client)
+        token = self.fake.sign(nonce=nonce)
+
+        rejected = self._callback(self.client, "wrong-staté", token)
+
+        self.assertEqual(rejected["Location"], "/login?google=failed")
+        self.assertFalse(get_user_model().objects.exists())
+        accepted = self._callback(self.client, state, token)
+        self.assertEqual(accepted["Location"], "/")
 
     def test_callback_rejects_missing_and_duplicate_parameters(self):
         state, nonce = self._start(self.client)

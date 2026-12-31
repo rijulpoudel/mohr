@@ -1,6 +1,7 @@
+import { isValidAccountOrCategoryName } from '../format/name'
 import { type AccountType } from './accounts'
 import { getCsrfToken } from './auth'
-import { apiFetch } from './client'
+import { apiFetch, decodeNoContent } from './client'
 import { ApiError } from './types'
 
 const MALFORMED_RESPONSE_MESSAGE = 'Unexpected server response.'
@@ -11,9 +12,15 @@ const INVALID_CONNECTION_ID_MESSAGE = 'Invalid connection id.'
 const PUBLIC_TOKEN_MAX_LENGTH = 200
 const LINK_TOKEN_MAX_LENGTH = 8192
 const INSTITUTION_NAME_MAX_LENGTH = 200
-const ACCOUNT_NAME_MAX_LENGTH = 100
 const MASK_MAX_LENGTH = 4
 const EXCHANGE_HANDLE_PATTERN = /^[A-Za-z0-9_-]{43}$/
+const FLOW_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+export interface PlaidConfiguration {
+  environment: 'sandbox' | 'production'
+  can_connect: boolean
+  item_limit: number | null
+}
 
 export type PlaidConnectionStatus =
   | 'active'
@@ -56,6 +63,13 @@ export interface PlaidUpdateLinkToken {
   link_token: string
   expiration: string
 }
+
+export type PlaidContinuation = PlaidUpdateLinkToken & {
+  environment: PlaidConfiguration['environment']
+} & (
+  | { connection_id: null; exchange_handle: string }
+  | { connection_id: number; exchange_handle: null }
+)
 
 export interface PlaidExchangeResult {
   connection: PlaidConnectionSummary
@@ -183,8 +197,7 @@ function parseLinkedAccount(value: unknown): PlaidLinkedAccount | null {
   if (!isRecord(value) || !hasExactKeys(value, LINKED_ACCOUNT_KEYS)) return null
   const { id, name, account_type, mask, sync_pending } = value
   if (!isPositiveInteger(id)) return null
-  if (!isBoundedNonemptyString(name, ACCOUNT_NAME_MAX_LENGTH)) return null
-  if (name.trim().length === 0) return null
+  if (!isValidAccountOrCategoryName(name)) return null
   if (typeof account_type !== 'string' || !ACCOUNT_TYPES.has(account_type)) {
     return null
   }
@@ -445,11 +458,90 @@ function assertValidConnectionId(connectionId: number): void {
   }
 }
 
-export async function createPlaidLinkToken(): Promise<PlaidLinkToken> {
-  const token = await getCsrfToken()
+function parseConfiguration(payload: unknown, status: number): PlaidConfiguration {
+  if (
+    status !== 200 ||
+    !isRecord(payload) ||
+    !hasExactKeys(payload, ['environment', 'can_connect', 'item_limit'])
+  ) {
+    throw new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
+  }
+  const { environment, can_connect, item_limit } = payload
+  if (
+    (environment !== 'sandbox' && environment !== 'production') ||
+    typeof can_connect !== 'boolean' ||
+    (item_limit !== null && !isPositiveInteger(item_limit)) ||
+    (environment === 'sandbox' && item_limit !== null) ||
+    (environment === 'production' && can_connect && item_limit === null)
+  ) {
+    throw new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
+  }
+  return { environment, can_connect, item_limit }
+}
+
+function parseContinuation(payload: unknown, status: number): PlaidContinuation {
+  if (
+    !isRecord(payload) ||
+    !hasExactKeys(payload, [...LINK_TOKEN_KEYS, 'environment', 'connection_id']) ||
+    (payload.environment !== 'sandbox' && payload.environment !== 'production') ||
+    typeof payload.link_token !== 'string' || !payload.link_token.trim()
+  ) {
+    throw new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
+  }
+  const { environment, connection_id, link_token, expiration, exchange_handle } = payload
+  if (connection_id === null) {
+    const token = parseLinkToken({ link_token, expiration, exchange_handle }, status)
+    return { ...token, environment, connection_id }
+  }
+  if (!isPositiveInteger(connection_id) || exchange_handle !== null) {
+    throw new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
+  }
+  const token = parseUpdateLinkToken({ link_token, expiration }, status)
+  return { ...token, environment, connection_id, exchange_handle }
+}
+
+let inFlightConfiguration: Promise<PlaidConfiguration> | null = null
+
+export function fetchPlaidConfiguration(): Promise<PlaidConfiguration> {
+  if (inFlightConfiguration === null) {
+    const request = apiFetch('/api/plaid/configuration/', {}, parseConfiguration)
+      .finally(() => {
+        if (inFlightConfiguration === request) inFlightConfiguration = null
+      })
+    inFlightConfiguration = request
+  }
+  return inFlightConfiguration
+}
+
+async function linkHeaders(flow?: string): Promise<Record<string, string>> {
+  if (flow !== undefined && !FLOW_PATTERN.test(flow)) {
+    throw new ApiError('Invalid bank connection attempt.', null, null, {})
+  }
+  const headers: Record<string, string> = { 'X-CSRFToken': await getCsrfToken() }
+  if (flow !== undefined) headers['X-Mohr-Plaid-Flow'] = flow
+  return headers
+}
+
+export async function resumePlaidLink(flow: string): Promise<PlaidContinuation> {
+  return apiFetch(
+    '/api/plaid/link-resume/',
+    { method: 'POST', headers: await linkHeaders(flow), body: '{}' },
+    parseContinuation,
+  )
+}
+
+export async function cancelPlaidLink(flow: string): Promise<void> {
+  return apiFetch(
+    '/api/plaid/link-cancel/',
+    { method: 'POST', headers: await linkHeaders(flow), body: '{}' },
+    decodeNoContent,
+  )
+}
+
+export async function createPlaidLinkToken(flow?: string): Promise<PlaidLinkToken> {
   return apiFetch(
     '/api/plaid/link-token/',
-    { method: 'POST', headers: { 'X-CSRFToken': token } },
+    { method: 'POST', headers: await linkHeaders(flow) },
     parseLinkToken,
   )
 }
@@ -502,16 +594,17 @@ export function fetchPlaidConnections(): Promise<PlaidConnection[]> {
 
 export function resetPlaidConnectionsRequest(): void {
   inFlightConnections = null
+  inFlightConfiguration = null
 }
 
 export async function createPlaidUpdateLinkToken(
   connectionId: number,
+  flow?: string,
 ): Promise<PlaidUpdateLinkToken> {
   assertValidConnectionId(connectionId)
-  const token = await getCsrfToken()
   return apiFetch(
     `/api/plaid/connections/${connectionId}/link-token/`,
-    { method: 'POST', headers: { 'X-CSRFToken': token } },
+    { method: 'POST', headers: await linkHeaders(flow) },
     parseUpdateLinkToken,
   )
 }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fetchDashboardSummary,
   parseDashboardSummary,
@@ -38,9 +38,11 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     note: 'Groceries',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-09-11T14:52:48.008850Z',
     updated_at: '2026-09-11T14:52:48.008850Z',
     ...overrides,
@@ -64,10 +66,40 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 
 afterEach(() => {
   resetDashboardRequest()
+  vi.restoreAllMocks()
 })
 
 describe('fetchDashboardSummary', () => {
-  it('parses five money values and recent transactions with all fourteen fields', async () => {
+  it('sends the browser zone and uses the exact month returned by the server', async () => {
+    const options = Intl.DateTimeFormat().resolvedOptions()
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    zone.mockReturnValue({ ...options, timeZone: 'America/Chicago' })
+    const mock = installFetchMock((_, init) => {
+      const headers = new Headers(init?.headers)
+      const local = headers.get('X-Mohr-Time-Zone') === 'America/Chicago'
+      const response = jsonResponse(summaryFixture())
+      response.headers.set('X-Mohr-Reporting-Month', local ? '2026-12' : '2027-01')
+      return response
+    })
+
+    const chicago = fetchDashboardSummary()
+    zone.mockReturnValue({ ...options, timeZone: 'Asia/Kathmandu' })
+    const kathmandu = fetchDashboardSummary()
+    expect(calls(mock, '/api/dashboard/summary/')).toHaveLength(2)
+    expect((await chicago).reporting_month).toBe('2026-12')
+    expect((await kathmandu).reporting_month).toBe('2027-01')
+  })
+
+  it('rejects an invalid month header instead of labeling a report incorrectly', async () => {
+    installFetchMock(() => {
+      const response = jsonResponse(summaryFixture())
+      response.headers.set('X-Mohr-Reporting-Month', '2027-13')
+      return response
+    })
+    await expect(fetchDashboardSummary()).rejects.toThrow('Unexpected server response.')
+  })
+
+  it('parses five money values and recent transactions with all required fields', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {
         return jsonResponse(
@@ -118,9 +150,11 @@ describe('fetchDashboardSummary', () => {
         note: 'Paycheck',
         source: 'manual',
         provider_name: '',
+        is_planned: false,
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,
+        refund_category: null,
         created_at: '2026-09-14T08:00:00.000000Z',
         updated_at: '2026-09-14T08:00:00.000000Z',
       },
@@ -134,9 +168,11 @@ describe('fetchDashboardSummary', () => {
         note: 'Groceries',
         source: 'plaid',
         provider_name: 'Chase',
+        is_planned: false,
         is_pending: true,
         is_pending_initial_import: true,
         is_transfer: false,
+        refund_category: null,
         created_at: '2026-09-11T14:52:48.008850Z',
         updated_at: '2026-09-11T14:52:48.008850Z',
       },
@@ -162,9 +198,11 @@ describe('fetchDashboardSummary', () => {
             note: 'Groceries',
             source: 'manual',
             provider_name: '',
+            is_planned: false,
             is_pending: false,
             is_pending_initial_import: false,
             is_transfer: false,
+            refund_category: null,
             created_at: '2026-09-10T10:00:00Z',
             updated_at: '2026-09-10T10:00:00Z',
           },
@@ -183,15 +221,17 @@ describe('fetchDashboardSummary', () => {
       note: 'Groceries',
       source: 'manual',
       provider_name: '',
+      is_planned: false,
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-10T10:00:00Z',
       updated_at: '2026-09-10T10:00:00Z',
     })
   })
 
-  it('parses a valid fourteen-key recent transaction', async () => {
+  it('parses a valid recent transaction', async () => {
     installFetchMock((url) => {
       if (url === '/api/dashboard/summary/') {
         return jsonResponse(
@@ -211,6 +251,13 @@ describe('fetchDashboardSummary', () => {
     expect(summary.recent_transactions[0].provider_name).toBe('')
     expect(summary.recent_transactions[0].is_pending).toBe(false)
     expect(summary.recent_transactions[0].is_pending_initial_import).toBe(false)
+  })
+
+  it('counts Unicode code points in recent bank descriptions', () => {
+    const provider_name = 'Coffee 🥐' + 'x'.repeat(192)
+    const row = transactionFixture({ source: 'plaid', provider_name })
+    const summary = summaryFixture({ recent_transactions: [row] })
+    expect(parseDashboardSummary(summary, 200).recent_transactions).toEqual([row])
   })
 
   it('decodes is_transfer on nested recent transactions', async () => {
@@ -307,7 +354,10 @@ describe('fetchDashboardSummary', () => {
     ['a numeric transaction source', summaryFixture({ recent_transactions: [transactionFixture({ source: 42 })] })],
     ['a null transaction source', summaryFixture({ recent_transactions: [transactionFixture({ source: null })] })],
     ['a numeric provider_name', summaryFixture({ recent_transactions: [transactionFixture({ provider_name: 42 })] })],
-    ['an overlong provider_name', summaryFixture({ recent_transactions: [transactionFixture({ provider_name: 'x'.repeat(201) })] })],
+    ['an overlong provider_name', summaryFixture({ recent_transactions: [transactionFixture({ source: 'plaid', provider_name: 'x'.repeat(201) })] })],
+    ['a missing is_planned', summaryFixture({ recent_transactions: [withoutKey(transactionFixture(), 'is_planned')] })],
+    ['a planned recent transaction', summaryFixture({ recent_transactions: [transactionFixture({ is_planned: true })] })],
+    ['a string is_planned', summaryFixture({ recent_transactions: [transactionFixture({ is_planned: 'false' })] })],
     ['a numeric is_pending', summaryFixture({ recent_transactions: [transactionFixture({ is_pending: 1 })] })],
     ['a string is_pending', summaryFixture({ recent_transactions: [transactionFixture({ is_pending: 'true' })] })],
     ['a null is_pending', summaryFixture({ recent_transactions: [transactionFixture({ is_pending: null })] })],

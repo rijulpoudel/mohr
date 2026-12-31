@@ -1,31 +1,33 @@
 # Mohr
 
-Mohr is a personal-finance and monthly-budgeting web application for people who want a clear answer to two questions:
+Mohr helps you answer two questions about your money.
 
-1. Where did my money go?
-2. What can I safely spend this month?
+1. Where did my money go this month?
+2. How much of each category budget is left?
 
 ## Project status
 
-Mohr is under active development toward its `v0.1 MVP`.
+The manual ledger is ready for local beta testing. Start with one account,
+record a purchase and compare spending with a monthly budget. The public home
+page uses fictional numbers. Its sample month never enters a private ledger.
 
-The backend uses Django REST Framework and PostgreSQL. The preserved Express and Prisma prototype remains available through Git history and the `express-prototype-v0.1` tag.
+A budget only describes the categories you included. It cannot tell you
+whether you have enough cash to cover upcoming bills. The
+[before-payday study](docs/research/README.md) keeps that question separate
+from the dashboard until we have evidence from people using Mohr.
 
-## MVP capabilities
+## What to try
 
-The first usable release will support:
+- Create checking and a category while entering your first purchase.
+- Search notes and bank descriptions, combine filters and export the displayed rows.
+- Save future entries as plans. Post them when the money actually moves.
+- Mark transfers and refunds so the dashboard, budgets and cash flow agree.
+- [Download your data](docs/data-export.md) as JSON.
 
-- User registration and authentication
-- User-owned financial accounts
-- Income and expense categories
-- Transaction CRUD and filtering
-- Monthly category budgets
-- Dashboard summaries for balance, income, spending, and remaining budget
-- Automated backend tests
-- React and TypeScript web interface
-- Deployed application
-
-See [`PLAN.md`](PLAN.md) for the complete scope, data model, non-goals, and implementation order.
+Password sign-in and manual entries work with external services disabled.
+[Google sign-in](docs/google-sign-in.md) and the
+[private bank pilot](docs/plaid-production-pilot.md) have separate acceptance
+steps. See the [beta checklist](docs/beta-checklist.md) and [product plan](PLAN.md).
 
 ## Technology
 
@@ -132,7 +134,7 @@ Every account response uses exactly this public shape:
 
 `opening_balance` is always a JSON string with exactly two decimal places, so money values never lose precision. It may be positive, zero, or negative; a negative opening balance means the account started in debt, such as a credit card balance owed. `account_type` is one of `checking`, `savings`, `cash`, or `credit_card`.
 
-`current_balance` is a read-only JSON string with exactly two decimal places, derived live as `opening_balance` plus owned income transactions minus owned expense transactions for that account. It is not stored. Historical transactions continue to count after their linked account or category is archived, and balance-affecting transaction changes appear in the next account response automatically.
+`current_balance` is a read-only JSON string with exactly two decimal places. Mohr adds posted inflows and subtracts posted outflows from the opening balance. Manual plans have no effect until confirmed. Historical posted transactions continue to count after their linked account or category is archived. Balance changes appear in the next account response.
 
 | Method | Endpoint | Purpose | Success |
 | --- | --- | --- | --- |
@@ -196,6 +198,13 @@ Every transaction response uses exactly this public shape:
   "amount": "12.50",
   "date": "2026-09-11",
   "note": "Groceries",
+  "source": "manual",
+  "provider_name": "",
+  "is_planned": false,
+  "is_pending": false,
+  "is_pending_initial_import": false,
+  "is_transfer": false,
+  "refund_category": null,
   "created_at": "2026-09-11T14:52:48.008850Z",
   "updated_at": "2026-09-11T14:52:48.008850Z"
 }
@@ -209,9 +218,9 @@ Every transaction response uses exactly this public shape:
 | `POST` | `/api/transactions/` | Create a transaction owned by the authenticated user | `201` with the transaction |
 | `GET` | `/api/transactions/<id>/` | Retrieve one owned transaction | `200` with the transaction |
 | `PATCH` | `/api/transactions/<id>/` | Partially update an owned transaction | `200` with the transaction |
-| `DELETE` | `/api/transactions/<id>/` | Permanently delete an owned transaction | `204` with no body |
+| `DELETE` | `/api/transactions/<id>/` | Permanently delete an owned manual transaction | `204` with no body |
 
-Only `account`, `category`, `transaction_type`, `amount`, `date`, and `note` are writable. `id`, `user`, `created_at`, and `updated_at` are server-controlled, and `user` is never returned. `PATCH` changes only the fields included in the request and leaves omitted fields unchanged. There is no full `PUT` update.
+For manual entries, write `account`, `category`, `transaction_type`, `amount`, `date`, `note`, `is_planned`, `is_transfer`, and `refund_category`. The server controls IDs, timestamps, ownership and provider state. `user` is never returned. Use `PATCH` for partial updates. There is no full `PUT` update.
 
 `amount` is a strictly positive decimal with a maximum of 12 digits in total and 2 decimal places. `transaction_type` is exactly one of `income` or `expense`, and it must match the linked category's type. `date` is required when creating a transaction and uses strict `YYYY-MM-DD` format. `note` is optional, surrounding whitespace is trimmed, an omitted or whitespace-only note becomes an empty string, and `null` is rejected.
 
@@ -219,13 +228,35 @@ Only `account`, `category`, `transaction_type`, `amount`, `date`, and `note` are
 
 Detail transaction lookups are owner-scoped: a foreign transaction ID and a missing transaction ID both return a generic `404`.
 
-`DELETE` permanently removes only the transaction row and returns an empty `204`, leaving the linked account and category rows unchanged. A repeated delete returns `404`. This differs from account and category archive behavior, which preserve the row.
+Deleting a manual transaction returns an empty `204` and leaves its account and category unchanged. A repeated delete returns `404`. Mohr rejects deletion of a bank transaction with `400`. On a bank entry you can edit your category and note, while the bank controls the account, amount, direction and date.
 
 The collection is ordered by newest `date`, then newest `created_at`, then newest `id`. It returns a plain JSON array with no pagination.
 
-The collection accepts the optional filters `account`, `category`, `transaction_type`, `start_date`, and `end_date`. Filters combine with `AND`. Dates are strict `YYYY-MM-DD` values and are inclusive. Equal dates are allowed; a reversed range returns `400` under `end_date`. Archived owned account and category values may be used to find historical transactions. Invalid, foreign, or missing relation filter IDs return a privacy-safe field-level `400`. A valid filter with no matches returns `[]`. Unknown query params are ignored.
+The collection accepts the optional filters `account`, `category`, `transaction_type`, `start_date`, `end_date`, and `search`. Filters combine with `AND`. `search` is an optional trimmed, case-insensitive substring match against a transaction's `note` or imported `provider_name`, limited to 200 characters. Dates are strict `YYYY-MM-DD` values and are inclusive. Equal dates are allowed; a reversed range returns `400` under `end_date`. Archived owned account and category values may be used to find historical transactions. Invalid, foreign, or missing relation filter IDs return a privacy-safe field-level `400`. A valid filter with no matches returns `[]`. Unknown query params are ignored.
 
 Every endpoint requires an authenticated session, and unauthenticated requests return `401` before method dispatch. Authenticated clients may use only the methods listed above; unsupported methods return `405`. `POST`, `PATCH`, and `DELETE` additionally require the CSRF token from `/api/auth/csrf/`, sent as the `X-CSRFToken` header, and a failed CSRF check returns `403`.
+
+### Refunds
+
+To mark a posted inflow as a refund, send `PATCH /api/transactions/<id>/` with `{"refund_category": 42}`, using one of your active expense category IDs. You can also set this field when creating a posted manual inflow. Send `{"refund_category": null}` to undo. A refund cannot also be a transfer or a plan. Clear the refund before moving it to a future date or clear it in the same request. Pending, removed, superseded and incomplete imports cannot be classified.
+
+The amount stays positive. The original income `category` and `transaction_type` stay available for undo. The `category` filter uses the refund's expense category and the `transaction_type` filter uses its account direction. A refund reduces spending in the month it posts and never adds earned income. An $80 purchase and a $25 refund in the same month show $55 spent. A $25 refund in a later month with no purchases shows −$25 spent that month.
+
+### CSV export
+
+On Transactions, apply any search and filters, then choose **Export CSV**. Mohr creates `mohr-transactions.csv` from the rows on screen in their current order. The download makes no extra request. Keep the file private.
+
+The UTF-8 file includes the date, type, USD amount, account, category, note, bank description and source. Amounts are positive. Use the type for direction. Check Planned, Pending, Transaction import pending, Account import pending and Transfer before totaling spending. Refund category identifies a credit that reduces spending. Category still shows its original classification.
+
+Mohr quotes each cell and adds a tab before text a spreadsheet might interpret as a formula. Spreadsheet apps can reinterpret cells when opening or saving the file. Import free-text columns as text. The separate [JSON download](docs/data-export.md) preserves original notes, account names and category names. It omits bank descriptions.
+
+### Planned manual transactions
+
+- A future date on a new or edited manual entry automatically marks it as planned. The server checks the date in the request's `X-Mohr-Time-Zone` IANA time zone, defaulting to UTC. Send `{"is_planned": true}` to mark an earlier entry as planned.
+- Plans remain visible in Transactions and the owner download. They stay out of balances, recent activity, income, spending, monthly budgets and Cash Flow. A due date passing or an edit to the plan never posts it automatically.
+- To confirm a payment, send `PATCH /api/transactions/<id>/` with `{"is_planned": false}`. If it posted early, include its actual `date` in the same request. A future posting date returns `400` under `date`. Retrying confirmation of the same entry leaves totals unchanged. Use `DELETE` to cancel a plan.
+- Bank transactions keep their separate pending status and reject changes to `is_planned`. If a linked bank imports the same payment, cancel the manual plan to avoid counting it twice.
+- At upgrade, migration `0004_transaction_is_planned` marks existing manual entries later than the UTC migration day as plans. Older records lack a recorded reporting zone. The migration preserves transaction IDs, dates, amounts, timestamps and provider rows. Review any entries around local midnight.
 
 ## Monthly Budgets API
 
@@ -248,7 +279,7 @@ Every budget response uses exactly this public shape:
 
 `category` is a category ID. `month` uses strict `YYYY-MM-DD` format and must be the first day of the month. `budgeted` is always a JSON string with exactly two decimal places, so money values never lose precision. It is a strictly positive decimal with a maximum of 12 digits in total and 2 decimal places. The internal storage name `amount` is never exposed.
 
-`spent` and `remaining` are read-only JSON strings with exactly two decimal places, calculated live and never stored. `spent` sums the authenticated user's expense transactions matching the budget category and the same calendar year and month. `remaining` is `budgeted` minus `spent` and can be negative when spending exceeds the budget. Transaction creates, updates, moves, and deletes appear in the next budget response automatically.
+`spent` and `remaining` are read-only JSON strings with exactly two decimal places. Mohr calculates `spent` from posted spending minus confirmed refunds in the budget category and calendar month. Transfers have no effect. Refunds can make `spent` negative. `remaining` equals `budgeted` minus `spent` and can exceed the original budget or fall below zero. Transaction changes appear in the next budget response.
 
 | Method | Endpoint | Purpose | Success |
 | --- | --- | --- | --- |
@@ -276,6 +307,22 @@ Every endpoint requires an authenticated session, and unauthenticated requests r
 
 ## Dashboard Summary API
 
+The browser reads its device’s IANA time zone (for example, `America/Chicago`)
+and falls back to UTC if the browser cannot supply a valid zone. It sends
+`X-Mohr-Time-Zone` on dashboard requests and manual transaction creates and
+edits. Django reads the server clock in that zone. A missing header means UTC.
+A blank or unknown zone returns HTTP 400 under `time_zone`. The server never
+stores this setting or changes a transaction’s calendar date.
+
+The dashboard response includes `X-Mohr-Reporting-Month` in `YYYY-MM` format. This
+identifies the exact period behind the numbers even when a response arrives
+after local midnight. The JSON fields remain unchanged.
+
+Cash Flow opens on the device’s current month in the same zone. Budgets opens
+with all months visible. **This month** selects the current month and pre-fills
+the new budget form. A manually entered month takes precedence. Changing the
+filter never shifts a transaction or budget into a different month.
+
 The dashboard summary route is `GET /api/dashboard/summary/`. Every request must come from an authenticated session, and all values are calculated live from the authenticated user's own records; another user's data never affects the response.
 
 The response uses exactly this shape:
@@ -295,11 +342,16 @@ The response uses exactly this shape:
 | --- | --- | --- | --- |
 | `GET` | `/api/dashboard/summary/` | Read the authenticated user's dashboard summary | `200` with the summary object |
 
-`total_balance` is the sum of current balances across the authenticated user's active accounts only. Each account balance is its opening balance plus owned income minus owned expense across all dates; archived accounts contribute nothing. `current_month_income` and `current_month_expenses` are the user's income and expense transaction sums from the first day of the current month up to, but excluding, the first day of the next month, using Django's active timezone (currently UTC). History linked to archived accounts and categories still counts.
+`total_balance` adds the posted balances of active accounts. It excludes planned
+entries and archived accounts. `current_month_income` and
+`current_month_expenses` cover the reporting month in the request's time zone.
+Both exclude transfers and plans. Confirmed refunds reduce spending in their
+posting month. Posted history linked to archived accounts and categories
+still counts toward these monthly figures.
 
-`total_budgeted` is the sum of the user's budget amounts for the current month, including budgets whose categories were later archived. `remaining_budget` is the sum of each current-month budget's live remaining amount, following the same formula as the budgets API: budgeted minus owned expense transactions in the same category and calendar year and month. Overspending makes it negative.
+`total_budgeted` sums the user's budgets for the current month, including budgets whose categories were later archived. `remaining_budget` sums their live remaining amounts using the budgets API formula. Confirmed refunds reduce spending in the month they post. Overspending can make `remaining_budget` negative.
 
-`recent_transactions` contains at most the five newest owned transactions in the exact transaction shape and order described above, including transactions outside the current month and those linked to archived accounts or categories. The owner is never exposed.
+`recent_transactions` contains at most the five newest posted transactions in the user's ledger, including transactions outside the current month and those linked to archived accounts or categories. It excludes unconfirmed plans. The owner is never exposed.
 
 All five money fields are JSON strings with exactly two decimal places, so money values never lose precision. They are calculated with the same 30-digit derived capacity used by account balances and budget spent/remaining totals, safely exceeding a single stored 12-digit amount. A user with no financial data receives `"0.00"` for every money field and `[]` for `recent_transactions`.
 
@@ -326,7 +378,7 @@ From the repository root:
 ```bash
 cd backend
 uv sync
-cp .env.example .env
+cp -n .env.example .env
 ```
 
 Fill the blank values in `.env`. Generate a development secret with:
@@ -363,12 +415,26 @@ Verify the health endpoint at `http://127.0.0.1:8000/api/health/`. A healthy bac
 {"status": "ok"}
 ```
 
+### Frontend setup
+
+In a second terminal, start from the repository root. Vite proxies API
+requests to Django on port 8000.
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the local address shown by Vite. For the release checks, run
+`npm run lint`, `npm run test:run` and `npm run build` from `frontend/`.
+
 ## Deployment
 
-A public preview is live at <https://mohr-mnws.onrender.com>. It runs a
-Render Free Docker web service in Ohio with an external Neon PostgreSQL
-database over TLS. See [`docs/deployment.md`](docs/deployment.md) for the
-full runbook, including the Blueprint flow, verification, and rollback.
+The [public preview](https://mohr-mnws.onrender.com) and the private bank pilot
+must stay separate. A local build does not change either service. Follow the
+[deployment runbook](docs/deployment.md) for the Render and Neon setup,
+verification and rollback.
 
 ## Contributing
 

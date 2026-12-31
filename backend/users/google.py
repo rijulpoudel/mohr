@@ -117,6 +117,17 @@ def _bind_session(request, store):
     getattr(request, "_request", request).session = store
 
 
+def _matches_challenge(expected, supplied):
+    # Our state and nonce are ASCII. compare_digest raises on other strings.
+    return (
+        isinstance(expected, str)
+        and isinstance(supplied, str)
+        and expected.isascii()
+        and supplied.isascii()
+        and secrets.compare_digest(expected, supplied)
+    )
+
+
 def consume_flow(request, supplied_state):
     """Claim the stored flow exactly once, or return ``None``.
 
@@ -150,10 +161,7 @@ def consume_flow(request, supplied_state):
         if not isinstance(flow, dict):
             return None
 
-        stored_state = flow.get("state")
-        if not isinstance(stored_state, str) or not secrets.compare_digest(
-            stored_state, supplied_state
-        ):
+        if not _matches_challenge(flow.get("state"), supplied_state):
             return None
 
         created_at = parse_datetime(str(flow.get("created_at", "")))
@@ -310,12 +318,7 @@ def verify_id_token(id_token, *, jwks, nonce):
         if isinstance(claim_value, bool) or not isinstance(claim_value, int):
             raise GoogleIdentityError()
 
-    token_nonce = claims.get("nonce")
-    if (
-        not isinstance(token_nonce, str)
-        or not isinstance(nonce, str)
-        or not secrets.compare_digest(token_nonce, nonce)
-    ):
+    if not _matches_challenge(nonce, claims.get("nonce")):
         raise GoogleIdentityError()
     if claims.get("email_verified") is not True:
         raise GoogleIdentityError()

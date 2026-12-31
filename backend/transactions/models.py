@@ -46,6 +46,7 @@ class Transaction(models.Model):
     plaid_pending_transaction_id = models.CharField(
         max_length=100, null=True, blank=True
     )
+    is_planned = models.BooleanField(default=False)
     is_pending = models.BooleanField(default=False)
     is_provider_removed = models.BooleanField(default=False)
     is_superseded = models.BooleanField(default=False)
@@ -59,6 +60,13 @@ class Transaction(models.Model):
     category_customized = models.BooleanField(default=False)
     note_customized = models.BooleanField(default=False)
     is_transfer = models.BooleanField(default=False)
+    refund_category = models.ForeignKey(
+        "categories.Category",
+        on_delete=models.RESTRICT,
+        related_name="refund_transactions",
+        null=True,
+        blank=True,
+    )
     connection = models.ForeignKey(
         "plaid_integration.PlaidConnection",
         on_delete=models.RESTRICT,
@@ -96,6 +104,20 @@ class Transaction(models.Model):
         ordering = ("-date", "-created_at", "-id")
         constraints = [
             models.CheckConstraint(
+                condition=(
+                    models.Q(refund_category__isnull=True)
+                    | models.Q(
+                        transaction_type=TransactionType.INCOME, is_transfer=False
+                    )
+                ),
+                name="transactions_refund_inflow_only",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_planned=False)
+                | models.Q(refund_category__isnull=True),
+                name="transactions_refund_not_planned",
+            ),
+            models.CheckConstraint(
                 condition=models.Q(transaction_type__in=TransactionType.values),
                 name="transactions_transaction_type_valid",
             ),
@@ -106,6 +128,11 @@ class Transaction(models.Model):
             models.CheckConstraint(
                 condition=models.Q(source__in=TransactionSource.values),
                 name="transactions_source_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_planned=False)
+                | models.Q(source=TransactionSource.MANUAL),
+                name="transactions_plans_are_manual",
             ),
             models.CheckConstraint(
                 condition=(
@@ -179,6 +206,13 @@ class Transaction(models.Model):
         ):
             raise ValidationError(
                 {"category": "Category type must match the transaction type."}
+            )
+        if self.refund_category_id and (
+            self.refund_category.user_id != self.user_id
+            or self.refund_category.category_type != TransactionType.EXPENSE
+        ):
+            raise ValidationError(
+                {"refund_category": "Choose one of your own expense categories."}
             )
         if self.connection_id and self.connection.user_id != self.user_id:
             raise ValidationError(

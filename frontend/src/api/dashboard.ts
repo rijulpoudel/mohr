@@ -1,4 +1,6 @@
 import { isDecimalString } from '../format/money'
+import { isValidBudgetMonth } from '../format/month'
+import { reportingMonth, reportingTimeZone } from '../format/reporting'
 import { apiFetch } from './client'
 import { ApiError } from './types'
 
@@ -16,14 +18,17 @@ export interface DashboardTransaction {
   note: string
   source: 'manual' | 'plaid'
   provider_name: string
+  is_planned: boolean
   is_pending: boolean
   is_pending_initial_import: boolean
   is_transfer: boolean
+  refund_category: number | null
   created_at: string
   updated_at: string
 }
 
 export interface DashboardSummary {
+  reporting_month?: string
   total_balance: string
   current_month_income: string
   current_month_expenses: string
@@ -53,9 +58,11 @@ const TRANSACTION_KEYS = [
   'note',
   'source',
   'provider_name',
+  'is_planned',
   'is_pending',
   'is_pending_initial_import',
   'is_transfer',
+  'refund_category',
   'created_at',
   'updated_at',
 ] as const
@@ -107,9 +114,11 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
     note,
     source,
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   } = value
@@ -125,12 +134,20 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
   if (!isCalendarDate(date)) return null
   if (typeof note !== 'string') return null
   if (typeof source !== 'string' || !TRANSACTION_SOURCES.has(source)) return null
-  if (typeof provider_name !== 'string' || provider_name.length > 200) {
+  if (typeof provider_name !== 'string' || Array.from(provider_name).length > 200) {
     return null
   }
+  // Only posted activity belongs in the dashboard’s recent transactions.
+  if (is_planned !== false) return null
   if (typeof is_pending !== 'boolean') return null
   if (typeof is_pending_initial_import !== 'boolean') return null
   if (typeof is_transfer !== 'boolean') return null
+  if (
+    refund_category !== null &&
+    (!isPositiveInteger(refund_category) || transaction_type !== 'income' || is_transfer)
+  ) {
+    return null
+  }
   if (source === 'manual' && (provider_name !== '' || is_pending !== false)) {
     return null
   }
@@ -146,9 +163,11 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
     note,
     source: source as 'manual' | 'plaid',
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   }
@@ -157,10 +176,13 @@ function parseTransaction(value: unknown): DashboardTransaction | null {
 export function parseDashboardSummary(
   payload: unknown,
   status: number,
+  headers?: Headers,
 ): DashboardSummary {
   const malformed = () =>
     new ApiError(MALFORMED_RESPONSE_MESSAGE, status, null, {})
   if (status !== 200) throw malformed()
+  const month = headers?.get('X-Mohr-Reporting-Month') ?? null
+  if (month !== null && !isValidBudgetMonth(month)) throw malformed()
   if (!isRecord(payload) || !hasExactKeys(payload, SUMMARY_KEYS)) {
     throw malformed()
   }
@@ -190,6 +212,7 @@ export function parseDashboardSummary(
     transactions.push(transaction)
   }
   return {
+    ...(month === null ? {} : { reporting_month: month }),
     total_balance,
     current_month_income,
     current_month_expenses,
@@ -199,24 +222,25 @@ export function parseDashboardSummary(
   }
 }
 
-let inFlightDashboard: Promise<DashboardSummary> | null = null
-
-function requestDashboardSummary(): Promise<DashboardSummary> {
-  return apiFetch('/api/dashboard/summary/', {}, parseDashboardSummary)
-}
+const inFlightDashboard = new Map<string, Promise<DashboardSummary>>()
 
 export function fetchDashboardSummary(): Promise<DashboardSummary> {
-  if (inFlightDashboard === null) {
-    const request = requestDashboardSummary().finally(() => {
-      if (inFlightDashboard === request) {
-        inFlightDashboard = null
-      }
+  const zone = reportingTimeZone()
+  const key = `${zone}:${reportingMonth(zone)}`
+  let request = inFlightDashboard.get(key)
+  if (!request) {
+    request = apiFetch(
+      '/api/dashboard/summary/',
+      { headers: { 'X-Mohr-Time-Zone': zone } },
+      parseDashboardSummary,
+    ).finally(() => {
+      if (inFlightDashboard.get(key) === request) inFlightDashboard.delete(key)
     })
-    inFlightDashboard = request
+    inFlightDashboard.set(key, request)
   }
-  return inFlightDashboard
+  return request
 }
 
 export function resetDashboardRequest(): void {
-  inFlightDashboard = null
+  inFlightDashboard.clear()
 }

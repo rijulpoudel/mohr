@@ -12,7 +12,8 @@ import { fetchCategories, type Category } from '../api/categories'
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { formatMonthLabel, isValidBudgetMonth } from '../format/month'
-import { clampedPercent, formatMoney } from '../format/money'
+import { reportingMonth } from '../format/reporting'
+import { clampedPercent, decimalToCents, formatMoney } from '../format/money'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
@@ -196,12 +197,16 @@ function BudgetItem({
           </dd>
         </div>
       </dl>
-      <div
-        className={`budget-use-bar${overspent ? ' budget-use-overspent' : ''}`}
-        aria-hidden="true"
-      >
-        <span style={{ width: `${clampedPercent(budget.spent, budget.budgeted)}%` }} />
-      </div>
+      {decimalToCents(budget.spent) < 0n ? (
+        <p className="budget-refund-note">Refunds exceeded purchases this month.</p>
+      ) : (
+        <div
+          className={`budget-use-bar${overspent ? ' budget-use-overspent' : ''}`}
+          aria-hidden="true"
+        >
+          <span style={{ width: `${clampedPercent(budget.spent, budget.budgeted)}%` }} />
+        </div>
+      )}
       <div className="budget-actions">
         <button
           type="button"
@@ -617,6 +622,7 @@ function EditBudgetForm({
 
 function CreateBudgetForm({
   categories,
+  selectedMonth,
   setupLoaded,
   created,
   submitLocked,
@@ -626,6 +632,7 @@ function CreateBudgetForm({
   onPendingChange,
 }: {
   categories: Category[]
+  selectedMonth: string
   setupLoaded: boolean
   created: boolean
   submitLocked: boolean
@@ -636,7 +643,10 @@ function CreateBudgetForm({
 }) {
   const { clearSession } = useAuth()
   const [category, setCategory] = useState('')
-  const [month, setMonth] = useState('')
+  // Follow the filter until the user types or clears their own draft month.
+  const [draftMonth, setDraftMonth] = useState<string | null>(null)
+  const [submittedMonth, setSubmittedMonth] = useState('')
+  const month = draftMonth ?? selectedMonth
   const [budgeted, setBudgeted] = useState('')
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
@@ -672,6 +682,7 @@ function CreateBudgetForm({
     if (pending) return
     setSubmitError(null)
     onCreateStart()
+    setSubmittedMonth(month)
 
     const clientErrors = validateCreateFields(
       category,
@@ -696,7 +707,7 @@ function CreateBudgetForm({
       })
       if (mountedRef.current) {
         setCategory('')
-        setMonth('')
+        setDraftMonth(null)
         setBudgeted('')
         onCreated()
       }
@@ -735,7 +746,8 @@ function CreateBudgetForm({
   }
 
   const categoryError = firstCreateError(fieldErrors, 'category')
-  const monthError = firstCreateError(fieldErrors, 'month')
+  const monthError =
+    month === submittedMonth ? firstCreateError(fieldErrors, 'month') : null
   const budgetedError = firstCreateError(fieldErrors, 'budgeted')
   const hasFieldErrors =
     categoryError !== null || monthError !== null || budgetedError !== null
@@ -750,7 +762,9 @@ function CreateBudgetForm({
       aria-labelledby="budget-create-heading"
       aria-describedby={submitLocked ? 'budget-create-locked-hint' : undefined}
     >
-      <h3 id="budget-create-heading">Add budget</h3>
+      <h3 id="budget-create-heading" tabIndex={-1}>
+        Add budget
+      </h3>
       {submitLocked && (
         <p id="budget-create-locked-hint" className="notice">
           {deleteLocked ? DELETE_LOCKED_HINT : EDIT_LOCKED_HINT}
@@ -818,7 +832,7 @@ function CreateBudgetForm({
             autoComplete="off"
             value={month}
             onChange={(event) => {
-              setMonth(event.target.value)
+              setDraftMonth(event.target.value)
               clearCreateFieldError('month')
             }}
             disabled={pending}
@@ -1110,12 +1124,18 @@ export function BudgetsScreen() {
   return (
     <div className="screen budgets-screen">
       <header className="budgets-header">
-        <h2 ref={headingRef} tabIndex={-1}>
-          Budgets
-        </h2>
-        <p className="budgets-scope">
-          Remaining budget is not available cash.
-        </p>
+        <div>
+          <h2 ref={headingRef} tabIndex={-1}>
+            Budgets
+          </h2>
+          <p className="budgets-scope">
+            Remaining budget is not available cash.
+          </p>
+        </div>
+        <a className="btn budgets-add-link" href="#budget-create-heading">
+          <span aria-hidden="true">+</span>
+          Add budget
+        </a>
       </header>
       <div className="budget-filter form-field">
         <label htmlFor="budget-filter-month">Budget month</label>
@@ -1130,10 +1150,20 @@ export function BudgetsScreen() {
           disabled={state.status !== 'ready' || rowLocked}
           aria-describedby="budget-filter-month-help"
         />
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => setSelectedMonth(reportingMonth())}
+          disabled={state.status !== 'ready' || rowLocked}
+        >
+          This month
+        </button>
         <p id="budget-filter-month-help" className="budget-filter-help">
           {rowLocked
             ? 'Filtering is paused while a budget change is in progress.'
-            : 'Clear the month to show budgets for all months.'}
+            : selectedMonth === ''
+              ? 'Showing all months.'
+              : 'Clear the month to show budgets for all months.'}
         </p>
       </div>
       <div className="budgets-layout">
@@ -1213,6 +1243,7 @@ export function BudgetsScreen() {
         </section>
         <CreateBudgetForm
           categories={categories}
+          selectedMonth={selectedMonth}
           setupLoaded={state.status === 'ready'}
           created={createdNotice}
           submitLocked={

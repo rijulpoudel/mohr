@@ -51,22 +51,30 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import DecimalField, F, Q, Sum, Value
+from django.db.models import Count, DecimalField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce, Lower, Trim
 from django.utils import timezone
 
 from accounts.models import AccountType
 from categories.models import Category, CategoryType
 from plaid_integration.account_import import import_normalized_provider_accounts
-from plaid_integration.gateway import PlaidGateway, PlaidGatewayError
+from plaid_integration.gateway import (
+    PlaidGateway,
+    PlaidGatewayError,
+    active_environment_name,
+)
 from plaid_integration.models import (
     PlaidAccountLink,
     PlaidConnection,
     PlaidConnectionStatus,
+    PlaidEnvironment,
     PlaidExchangeHandle,
+    PlaidExchangeRecovery,
     PlaidItemRemovalRequest,
+    PlaidLinkContinuation,
     PlaidWebhookEvent,
     TransactionsUpdateStatus,
 )
@@ -76,6 +84,9 @@ from transactions.models import Transaction, TransactionSource, TransactionType
 
 EXCHANGE_HANDLE_LIFETIME = timedelta(minutes=30)
 _PLAID_CLIENT_USER_ID_PURPOSE = b"mohr:plaid:client_user_id"
+
+ENV_SANDBOX = PlaidEnvironment.SANDBOX
+ENV_PRODUCTION = PlaidEnvironment.PRODUCTION
 
 UNKNOWN_INSTITUTION = "Unknown institution"
 EXCHANGE_ITEM_ID_MAX_LENGTH = 100
@@ -136,6 +147,153 @@ class PlaidExchangeProviderDataError(Exception):
     """
 
 
+class PlaidEnvironmentMismatch(Exception):
+    """The live deployment environment is unsafe or does not match the row.
+
+    Raised by the shared predicate when Production pilot settings are not
+    fully live or when a persisted row belongs to a different environment.
+    Callers fail closed with a fixed safe response and never touch provider
+    work or stored token material.
+    """
+
+
+class PlaidPilotRefused(Exception):
+    """A new Production pilot operation is refused by a local policy.
+
+    Raised when the pilot owner, one-environment, or item-cap rule blocks a
+    new Link or exchange. The refusal is deliberate and secret-free; callers
+    map it to a fixed safe response without revealing counts or identities.
+    """
+
+
+def _validated_environment():
+    """Use the same policy for stored data and the outbound gateway."""
+    name = active_environment_name()
+    if name is None:
+        raise PlaidEnvironmentMismatch()
+    return name
+
+
+def active_environment():
+    """Return the validated environment name, or ``None`` when unsafe."""
+    try:
+        return _validated_environment()
+    except PlaidEnvironmentMismatch:
+        return None
+
+
+def _environment_and_owner_allowed(environment, user_id):
+    """True only when ``environment`` is live and the owner is authorized.
+
+    A stored-token path must refuse a row stamped with a foreign environment
+    and, for Production, any owner who is not the single configured pilot
+    before any decrypt or provider call.
+    """
+    try:
+        current = _validated_environment()
+    except PlaidEnvironmentMismatch:
+        return False
+    if environment != current:
+        return False
+    if current == ENV_PRODUCTION and user_id != settings.PLAID_PILOT_USER_ID:
+        return False
+    return True
+
+
+def connection_environment_allowed(connection):
+    """Owner-and-environment guard for one persisted connection row."""
+    return _environment_and_owner_allowed(connection.environment, connection.user_id)
+
+
+def environment_data_consistent(environment):
+    """True only when no persisted connection or handle is foreign.
+
+    Enforces ONE environment per deployment/database: a Sandbox deployment
+    refuses once any Production row exists and a Production pilot refuses
+    once any Sandbox row exists. This is the local guardrail, not a claim
+    about provider-side billing or account state.
+    """
+    if PlaidConnection.objects.exclude(environment=environment).exists():
+        return False
+    if PlaidExchangeHandle.objects.exclude(environment=environment).exists():
+        return False
+    if environment != ENV_PRODUCTION and PlaidExchangeRecovery.objects.exists():
+        return False
+    return True
+
+
+def production_pilot_link_allowed(user):
+    """True only when a NEW Production Link may start for ``user``.
+
+    Requires live pilot settings, the single configured pilot owner, no
+    foreign-environment data, and a successfully persisted Production
+    connection count below ``PLAID_PILOT_ITEM_LIMIT``. The count includes
+    disconnected connections and counts connections, never accounts. It
+    deliberately does not track every provider link attempt: an abandoned
+    Link may still consume a pilot slot until it is reconciled in the Plaid
+    Dashboard, which is authoritative for provider-side usage.
+    """
+    if _validated_environment() != ENV_PRODUCTION:
+        return False
+    if user.pk != settings.PLAID_PILOT_USER_ID:
+        return False
+    if (
+        not environment_data_consistent(ENV_PRODUCTION)
+        or PlaidExchangeRecovery.objects.exists()
+    ):
+        return False
+    persisted = PlaidConnection.objects.filter(environment=ENV_PRODUCTION).count()
+    return persisted < settings.PLAID_PILOT_ITEM_LIMIT
+
+
+def production_exchange_allowed(user_id):
+    """True only when a Production exchange may proceed at all.
+
+    Requires the live validated Production environment, the single configured
+    pilot owner, and no foreign-environment connection or handle. The item cap
+    is deliberately excluded: it gates NEW connections only, so a same-Item
+    heal must still be allowed at the cap. The exchange caller uses this as a
+    cheap pre-provider check so an already-mixed deployment performs zero
+    provider work.
+    """
+    if _validated_environment() != ENV_PRODUCTION:
+        return False
+    if user_id != settings.PLAID_PILOT_USER_ID:
+        return False
+    return (
+        environment_data_consistent(ENV_PRODUCTION)
+        and not PlaidExchangeRecovery.objects.exists()
+    )
+
+
+def has_open_exchange_handle(user, environment):
+    """True when an unconsumed, unexpired handle exists for owner+env."""
+    return PlaidExchangeHandle.objects.filter(
+        user=user,
+        environment=environment,
+        consumed_at__isnull=True,
+        expires_at__gt=timezone.now(),
+    ).exists()
+
+
+def connection_for_webhook_item(item_id):
+    """Environment- and pilot-scoped connection lookup for a verified webhook.
+
+    Looks up only the live validated environment. In Production the owner
+    must be the single configured pilot. Returns ``None`` for a missing,
+    foreign-environment, or non-pilot connection so the caller persists
+    nothing and answers safely.
+    """
+    try:
+        environment = _validated_environment()
+    except PlaidEnvironmentMismatch:
+        return None
+    filters = {"item_id": item_id, "environment": environment}
+    if environment == ENV_PRODUCTION:
+        filters["user_id"] = settings.PLAID_PILOT_USER_ID
+    return PlaidConnection.objects.filter(**filters).first()
+
+
 def plaid_client_user_id(user):
     """Stable opaque Plaid client id: HMAC over the immutable database id.
 
@@ -150,44 +308,59 @@ def plaid_client_user_id(user):
     ).hexdigest()
 
 
-def issue_exchange_handle(user, link_token_expiration):
+def exchange_handle_digest(raw_handle):
+    return hashlib.sha256(raw_handle.encode("ascii")).hexdigest()
+
+
+def new_exchange_handle():
+    raw_handle = secrets.token_urlsafe(32)
+    return raw_handle, exchange_handle_digest(raw_handle)
+
+
+def issue_exchange_handle(user, link_token_expiration, environment=ENV_SANDBOX):
     """Issue a single-use exchange handle and persist only its digest.
 
     Expires 30 minutes after issuance or at the Plaid link-token expiration
     when that comes earlier. The raw handle is returned to the caller and
-    never stored; the row is bound to ``user``.
+    never stored; the row is bound to ``user`` and stamped with the live
+    ``environment`` so a claim can never cross environments.
     """
-    raw_handle = secrets.token_urlsafe(32)
-    digest = hashlib.sha256(raw_handle.encode("ascii")).hexdigest()
+    raw_handle, digest = new_exchange_handle()
     expires_at = min(timezone.now() + EXCHANGE_HANDLE_LIFETIME, link_token_expiration)
     PlaidExchangeHandle.objects.create(
         user=user,
         digest=digest,
+        environment=environment,
         expires_at=expires_at,
     )
     return raw_handle
 
 
-def claim_exchange_handle(user, raw_handle):
+@transaction.atomic
+def claim_exchange_handle(user, raw_handle, environment=ENV_SANDBOX):
     """Atomically consume a single-use exchange handle owned by ``user``.
 
-    One conditional database UPDATE scoped by user, the SHA-256 digest, an
-    unused handle (``consumed_at IS NULL``), and an unexpired handle
-    (``expires_at > now``), setting ``consumed_at = now``. Returns True only
-    when exactly one row transitioned to consumed. The handle row is never
-    loaded or compared against another user's object; the conditional UPDATE
-    is the concurrency primitive that lets exactly one of several
-    concurrent or replayed requests win.
+    One conditional database UPDATE scoped by user, the SHA-256 digest, the
+    live ``environment``, an unused handle (``consumed_at IS NULL``), and an
+    unexpired handle (``expires_at > now``), setting ``consumed_at = now``.
+    Returns True only when exactly one row transitioned to consumed. The
+    handle row is never loaded or compared against another user's object;
+    the conditional UPDATE is the concurrency primitive that lets exactly
+    one of several concurrent or replayed requests win.
     """
-    digest = hashlib.sha256(raw_handle.encode("ascii")).hexdigest()
+    digest = exchange_handle_digest(raw_handle)
     now = timezone.now()
     updated = PlaidExchangeHandle.objects.filter(
         user=user,
         digest=digest,
+        environment=environment,
         consumed_at__isnull=True,
         expires_at__gt=now,
     ).update(consumed_at=now)
-    return updated == 1
+    if updated == 1:
+        PlaidLinkContinuation.objects.filter(handle__digest=digest).delete()
+        return True
+    return False
 
 
 def _constraint_name(integrity_error):
@@ -223,7 +396,37 @@ def _heal_institution_name(institution_name):
     return stripped
 
 
-def persist_exchange_connection(user, item_id, institution_name, token_package, key_id):
+def lock_production_owner_or_refuse(user):
+    """Lock the owner row and refuse an unsafe or unauthorized Production persist.
+
+    Runs inside the caller's ``transaction.atomic()`` before any connection
+    create or same-Item heal mutation, and therefore before any token,
+    account, or outbox write. The single pilot user row is locked with
+    ``select_for_update()`` in the same order as initial Link issuance, so
+    concurrent create attempts serialize on the owner and the item cap is
+    counted under that lock. A deleted or inactive owner, a non-pilot owner, a
+    non-live environment, or mixed-environment data refuses without mutating
+    anything.
+    """
+    user_model = get_user_model()
+    try:
+        owner = user_model.objects.select_for_update().get(pk=user.pk)
+    except user_model.DoesNotExist:
+        raise PlaidPilotRefused() from None
+    if not owner.is_active:
+        raise PlaidPilotRefused()
+    if _validated_environment() != ENV_PRODUCTION:
+        raise PlaidEnvironmentMismatch()
+    if owner.pk != settings.PLAID_PILOT_USER_ID:
+        raise PlaidPilotRefused()
+    if not environment_data_consistent(ENV_PRODUCTION):
+        raise PlaidPilotRefused()
+    return owner
+
+
+def persist_exchange_connection(
+    user, item_id, institution_name, token_package, key_id, environment=ENV_SANDBOX
+):
     """Persist one encrypted connection or heal the same-user same-Item row.
 
     ``docs/plaid.md`` section 9 relink: a same-``item_id`` exchange by the
@@ -243,6 +446,13 @@ def persist_exchange_connection(user, item_id, institution_name, token_package, 
     the item-id unique violation still translates to the same safe duplicate
     failure for the concurrent-insert race. Unrelated integrity errors
     propagate. Returns the repr-safe :class:`PlaidExchangeResult`.
+
+    A Production persist first locks the pilot owner row and refuses, before
+    any heal or create mutation, unless the live environment is the validated
+    Production pilot, the owner is the configured active pilot, and no
+    foreign-environment data exists. The item cap is then counted under that
+    same owner lock, so two concurrent creates cannot both pass a
+    ``limit``-of-one count; a same-Item heal is allowed at the cap.
     """
     if not isinstance(item_id, str) or not item_id:
         raise PlaidExchangeProviderDataError()
@@ -250,6 +460,8 @@ def persist_exchange_connection(user, item_id, institution_name, token_package, 
         raise PlaidExchangeProviderDataError()
     try:
         with transaction.atomic():
+            if environment == ENV_PRODUCTION:
+                lock_production_owner_or_refuse(user)
             try:
                 existing = PlaidConnection.objects.select_for_update().get(
                     item_id=item_id
@@ -258,6 +470,11 @@ def persist_exchange_connection(user, item_id, institution_name, token_package, 
                 existing = None
             if existing is not None:
                 if existing.user_id != user.pk:
+                    raise PlaidExchangeDuplicateItem()
+                if existing.environment != environment:
+                    # Never retag a row across environments; a foreign
+                    # environment is indistinguishable from an invalid
+                    # exchange so no cross-environment existence leaks.
                     raise PlaidExchangeDuplicateItem()
                 existing.access_token_encrypted = token_package
                 existing.encryption_key_id = key_id
@@ -285,6 +502,14 @@ def persist_exchange_connection(user, item_id, institution_name, token_package, 
                         link.account.is_archived = False
                         link.account.save(update_fields=["is_archived"])
                 return PlaidExchangeResult(connection=existing, created=False)
+            if environment == ENV_PRODUCTION:
+                if user.pk != settings.PLAID_PILOT_USER_ID:
+                    raise PlaidPilotRefused()
+                persisted = PlaidConnection.objects.filter(
+                    environment=ENV_PRODUCTION
+                ).count()
+                if persisted >= settings.PLAID_PILOT_ITEM_LIMIT:
+                    raise PlaidPilotRefused()
             if institution_name is not None and not isinstance(institution_name, str):
                 raise PlaidExchangeProviderDataError()
             display_name = (institution_name or "").strip() or UNKNOWN_INSTITUTION
@@ -293,6 +518,7 @@ def persist_exchange_connection(user, item_id, institution_name, token_package, 
             connection = PlaidConnection(
                 user=user,
                 item_id=item_id,
+                environment=environment,
                 access_token_encrypted=token_package,
                 encryption_key_id=key_id,
                 institution_name=display_name,
@@ -927,44 +1153,71 @@ def _apply_added(connection, tx, categories, account_map, counters):
     return row
 
 
-def _supersede_pending(connection, posted_row, counters):
-    """Mark the pending row superseded by its posted replacement, once.
+def _supersede_pending(connection, replacements, counters):
+    """Carry edits to newly inserted postings with one explicit pending match.
 
-    An ``added`` posted row carrying ``pending_transaction_id`` supersedes
-    the matching pending row in the same atomic block, so spend counts
-    exactly once. Idempotent when replayed: an already-superseded row is
-    never re-annotated and an existing annotation is never cleared. A pending
-    row Plaid separately reports in ``removed`` keeps both flags (either
-    event order converges).
-
-    The pending row is scoped to this connection, so a same-user row owned by
-    another Item can never be superseded by this Item's posted replacement.
+    Apply after inserting the page so two postings that claim the same
+    pending row cannot inherit its edits based on their delivery order.
+    Replays never pass an existing posting, preserving later user edits.
     """
-    if posted_row.is_pending:
+    if not replacements:
         return
-    pending_id = posted_row.plaid_pending_transaction_id
-    if not pending_id:
-        return
-    pending = Transaction.objects.filter(
-        user=connection.user,
-        connection=connection,
-        plaid_transaction_id=pending_id,
-    ).first()
-    if pending is None or pending.pk == posted_row.pk or pending.is_superseded:
-        return
-    pending.is_superseded = True
-    pending.superseded_by = posted_row
-    pending.save(update_fields=["is_superseded", "superseded_by"])
-    counters.superseded += 1
+    rows = Transaction.objects.filter(user=connection.user, connection=connection)
+    pending_ids = {row.plaid_pending_transaction_id for row in replacements}
+    by_account = {
+        (row.account_id, row.plaid_pending_transaction_id): row for row in replacements
+    }
+    ambiguous = (
+        rows.filter(is_pending=False, plaid_pending_transaction_id__in=pending_ids)
+        .values("account_id", "plaid_pending_transaction_id")
+        .annotate(posting_count=Count("pk"))
+        .filter(posting_count__gt=1)
+        .values_list("account_id", "plaid_pending_transaction_id")
+    )
+    for key in ambiguous:
+        by_account.pop(key, None)
+
+    # A pending removal may precede or follow the posting. In either case
+    # retain the original row and its edits for the audit history.
+    pending_rows = (
+        rows.filter(
+            is_pending=True, is_superseded=False, plaid_transaction_id__in=pending_ids
+        )
+        .select_related("category")
+        .select_for_update(of=("self",))
+    )
+    for pending in pending_rows:
+        posted = by_account.get((pending.account_id, pending.plaid_transaction_id))
+        if posted is None:
+            continue
+        fields = []
+        if (
+            pending.category_customized
+            and pending.category.user_id == posted.user_id
+            and pending.category.category_type == posted.transaction_type
+        ):
+            posted.category = pending.category
+            posted.category_customized = True
+            fields.extend(["category", "category_customized"])
+        if pending.note_customized:
+            posted.note = pending.note
+            posted.note_customized = True
+            fields.extend(["note", "note_customized"])
+        if fields:
+            posted.save(update_fields=fields)
+        pending.is_superseded = True
+        pending.superseded_by = posted
+        pending.save(update_fields=["is_superseded", "superseded_by"])
+        counters.superseded += 1
 
 
 def _apply_modified(connection, tx, categories, account_map, counters):
     """Update provider-owned fields of the matching row only.
 
     Amount, type, date, name, pending flag, and the provider pending id come
-    from the provider. ``note`` is never touched, and ``category`` is
-    restored to the default provider category only while
-    ``category_customized`` is False; neither override flag is ever cleared.
+    from the provider. Keep notes and any owned category override that
+    still matches the direction. If a refund becomes an outflow, keep
+    its chosen expense category and drop the inapplicable refund marker.
     The matching row is scoped to this connection, so a row stored by a
     different connection of the same user is never read or mutated. An
     unmappable provider account skips the row without mutating it, and a
@@ -974,11 +1227,16 @@ def _apply_modified(connection, tx, categories, account_map, counters):
     if account is None:
         counters.skipped += 1
         return
-    row = Transaction.objects.filter(
-        user=connection.user,
-        connection=connection,
-        plaid_transaction_id=tx.transaction_id,
-    ).first()
+    row = (
+        Transaction.objects.select_related("category")
+        .select_for_update(of=("self",))
+        .filter(
+            user=connection.user,
+            connection=connection,
+            plaid_transaction_id=tx.transaction_id,
+        )
+        .first()
+    )
     if row is None:
         return
     updates = {
@@ -989,8 +1247,23 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         "is_pending": tx.is_pending,
         "plaid_pending_transaction_id": tx.pending_transaction_id,
     }
-    if not row.category_customized:
+    if row.refund_category_id and tx.transaction_type != TransactionType.INCOME:
+        # Keep the owner's expense category even if it has since been archived.
+        target = Category.objects.filter(
+            pk=row.refund_category_id,
+            user=connection.user,
+            category_type=CategoryType.EXPENSE,
+        ).first()
+        updates["refund_category_id"] = None
+        updates["category"] = target or categories[tx.transaction_type]
+        updates["category_customized"] = target is not None
+    elif (
+        not row.category_customized
+        or row.category.user_id != row.user_id
+        or row.category.category_type != tx.transaction_type
+    ):
         updates["category"] = categories[tx.transaction_type]
+        updates["category_customized"] = False
     changed = {
         name: value for name, value in updates.items() if getattr(row, name) != value
     }
@@ -1108,10 +1381,16 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
 
         account_map = _linked_account_map(conn)
         counters = _PageCounters()
+        replacements = []
         for added in page.added:
             row = _apply_added(conn, added, categories, account_map, counters)
-            if row is not None:
-                _supersede_pending(conn, row, counters)
+            if (
+                row is not None
+                and not row.is_pending
+                and row.plaid_pending_transaction_id
+            ):
+                replacements.append(row)
+        _supersede_pending(conn, replacements, counters)
         for modified in page.modified:
             _apply_modified(conn, modified, categories, account_map, counters)
         for removed in page.removed:
@@ -1157,11 +1436,16 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
 def _decrypt_access_token(connection):
     """Return the plaintext access token, or None when it is unavailable.
 
-    Decrypts the stored package with the configured key ring. A missing
-    stored token, a missing key ring, or an undecryptable package is an
-    error state. The plaintext is held in memory only for the outgoing
-    gateway calls and is never logged, stored, interpolated, or returned.
+    Refuses a row whose persisted environment does not match the live
+    validated environment, or (in Production) whose owner is not the single
+    configured pilot, BEFORE any decrypt work. Decrypts the stored package
+    with the configured key ring. A missing stored token, a missing key
+    ring, or an undecryptable package is an error state. The plaintext is
+    held in memory only for the outgoing gateway calls and is never logged,
+    stored, interpolated, or returned.
     """
+    if not connection_environment_allowed(connection):
+        return None
     ring = settings.PLAID_TOKEN_RING
     package = connection.access_token_encrypted
     key_id = connection.encryption_key_id
@@ -1502,6 +1786,11 @@ def perform_sync(
         gateway = PlaidGateway.from_settings()
 
     conn = PlaidConnection.objects.get(pk=connection.pk)
+    # Freshly reloaded snapshot: refuse a foreign environment or a
+    # non-pilot Production owner with zero lifecycle, cursor, account, or
+    # transaction writes before any decrypt or provider work.
+    if not connection_environment_allowed(conn):
+        return SyncRunResult(blocked=True)
     if conn.status in (
         PlaidConnectionStatus.DISCONNECTED,
         PlaidConnectionStatus.REVOKED,
@@ -1597,7 +1886,10 @@ def complete_connection_update(connection, *, gateway=None):
     repr-safe :class:`UpdateCompleteResult`; provider conditions never
     raise.
     """
-    access_token = _decrypt_access_token(connection)
+    live = PlaidConnection.objects.filter(pk=connection.pk).first()
+    if live is None or not connection_environment_allowed(live):
+        return UpdateCompleteResult(blocked=True)
+    access_token = _decrypt_access_token(live)
     if access_token is None:
         return UpdateCompleteResult(blocked=True)
     try:
@@ -1627,6 +1919,7 @@ def complete_connection_update(connection, *, gateway=None):
             update_fields.append("last_sync_error")
         if update_fields:
             conn.save(update_fields=update_fields)
+        PlaidLinkContinuation.objects.filter(connection=conn).delete()
         connection_id = conn.pk
     return UpdateCompleteResult(connection_id=connection_id)
 
@@ -1644,7 +1937,7 @@ class PlaidStateCleanupResult:
 
 
 def cleanup_plaid_state(batch_size, now=None):
-    """Bound the webhook inbox and purge expired handles in one invocation.
+    """Bound the webhook inbox and purge expired handles and continuations.
 
     Runs the ``cleanup_plaid_state`` management command's work with a
     deterministic injected ``now`` (defaults to the current time). In one
@@ -1692,9 +1985,15 @@ def cleanup_plaid_state(batch_size, now=None):
             .values_list("pk", flat=True)[:batch_size]
         )
         if spent_pks:
-            handles_deleted += PlaidExchangeHandle.objects.filter(
-                pk__in=spent_pks
-            ).delete()[0]
+            _, counts = PlaidExchangeHandle.objects.filter(pk__in=spent_pks).delete()
+            handles_deleted = counts.get(PlaidExchangeHandle._meta.label, 0)
+        expired_flows = list(
+            PlaidLinkContinuation.objects.filter(expires_at__lte=now)
+            .order_by("expires_at", "id")
+            .values_list("pk", flat=True)[:batch_size]
+        )
+        if expired_flows:
+            PlaidLinkContinuation.objects.filter(pk__in=expired_flows).delete()
         overflow = PlaidWebhookEvent.objects.count() - cap
         if overflow > 0:
             extra_pks = list(
@@ -1809,6 +2108,7 @@ def disconnect_connection(connection, *, gateway=None):
             conn.access_token_encrypted = None
             conn.encryption_key_id = None
         conn.status = PlaidConnectionStatus.DISCONNECTED
+        PlaidLinkContinuation.objects.filter(connection=conn).delete()
         if token_moved:
             conn.save(
                 update_fields=[
@@ -1832,7 +2132,10 @@ def disconnect_connection(connection, *, gateway=None):
         connection_status = conn.status
 
     remote_removed = False
-    if token_moved and settings.PLAID_ENABLED:
+    # Local-first disconnect already committed. A foreign-environment or
+    # non-pilot Production row is never sent to the live provider: the moved
+    # package stays pending in the outbox and is never decrypted.
+    if token_moved and settings.PLAID_ENABLED and connection_environment_allowed(conn):
         try:
             ring = settings.PLAID_TOKEN_RING
             if ring is None:
@@ -1902,10 +2205,22 @@ def process_plaid_item_removals(batch_size, *, gateway=None, now=None):
     for pk in candidates:
         snapshot = (
             PlaidItemRemovalRequest.objects.filter(pk=pk).values(
-                "attempts", "access_token_encrypted", "encryption_key_id"
+                "attempts",
+                "access_token_encrypted",
+                "encryption_key_id",
+                "connection__environment",
+                "connection__user_id",
             )
         ).first()
         if snapshot is None:
+            skipped += 1
+            continue
+        # A foreign-environment or non-pilot Production owner skips before
+        # the claim, attempt increment, or decrypt: the outbox row is never
+        # sent to the wrong provider and its backoff state is untouched.
+        if not _environment_and_owner_allowed(
+            snapshot["connection__environment"], snapshot["connection__user_id"]
+        ):
             skipped += 1
             continue
         attempts_before = snapshot["attempts"]

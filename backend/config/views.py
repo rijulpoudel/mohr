@@ -20,9 +20,14 @@ def spa_index(request, path):
     index_file = settings.STATIC_ROOT / "index.html"
     if not index_file.is_file():
         raise Http404("Frontend build is not available.")
+    headers = {"Cache-Control": "no-cache"}
+    # Assets may load before React removes the OAuth state. Send only the
+    # origin so HTTPS POSTs retain Django's CSRF referer fallback.
+    if path == "connections":
+        headers = {"Cache-Control": "no-store", "Referrer-Policy": "strict-origin"}
     return HttpResponse(
         index_file.read_bytes(),
         content_type="text/html",
         status=200,
-        headers={"Cache-Control": "no-cache"},
+        headers=headers,
     )

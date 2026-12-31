@@ -2,14 +2,14 @@ from datetime import date
 from decimal import Decimal
 
 from django.db.models import Count, DecimalField, Q, Sum
-from django.utils import timezone
+from django.db.models.functions import Coalesce
 
 from accounts.selectors import owned_accounts_with_balances
 from budgets.selectors import budgets_with_spending
-from transactions.models import Transaction, TransactionType
+from transactions.models import TransactionType
 from transactions.selectors import (
     counting_transactions,
-    reporting_transactions_q,
+    reporting_transactions,
 )
 
 
@@ -50,6 +50,22 @@ def total_balance(user):
     )
 
 
+def _report_totals(rows):
+    return rows.aggregate(
+        income_total=Sum(
+            "report_amount",
+            filter=Q(report_type=TransactionType.INCOME),
+            default=Decimal("0.00"),
+        ),
+        expense_total=Sum(
+            "report_amount",
+            filter=Q(report_type=TransactionType.EXPENSE),
+            default=Decimal("0.00"),
+        ),
+        transaction_count=Count("id"),
+    )
+
+
 def current_month_totals(user, month_start, next_month_start):
     """Income and expense sums for the user's transactions in the month.
 
@@ -57,28 +73,12 @@ def current_month_totals(user, month_start, next_month_start):
     on not-yet-anchored linked accounts, and user-confirmed transfer legs
     never move month totals.
     """
-    totals = (
-        Transaction.objects.filter(
-            user=user,
-            date__gte=month_start,
-            date__lt=next_month_start,
-        )
-        .filter(reporting_transactions_q())
-        .aggregate(
-            income_total=Sum(
-                "amount",
-                filter=Q(transaction_type=TransactionType.INCOME),
-            ),
-            expense_total=Sum(
-                "amount",
-                filter=Q(transaction_type=TransactionType.EXPENSE),
-            ),
+    totals = _report_totals(
+        reporting_transactions(user).filter(
+            date__gte=month_start, date__lt=next_month_start
         )
     )
-    return (
-        totals["income_total"] or Decimal("0.00"),
-        totals["expense_total"] or Decimal("0.00"),
-    )
+    return totals["income_total"], totals["expense_total"]
 
 
 def budget_totals(user, month_start):
@@ -94,9 +94,9 @@ def recent_transactions(user):
     return list(counting_transactions(user)[:5])
 
 
-def dashboard_summary(user):
+def dashboard_summary(user, *, today: date):
     """Aggregate dashboard values for the authenticated user."""
-    month_start, next_month_start = month_bounds(timezone.localdate())
+    month_start, next_month_start = month_bounds(today)
     income_total, expense_total = current_month_totals(
         user,
         month_start,
@@ -124,8 +124,8 @@ def cash_flow_summary(user, month_key):
     neither move a total nor leak a foreign category name.
     """
     month_start, next_month_start = month_bounds_for_key(month_key)
-    rows = Transaction.objects.filter(
-        user=user,
+    rows = reporting_transactions(user).filter(
+        category__user=user,
         date__gte=month_start,
     )
     if next_month_start is None:
@@ -135,43 +135,35 @@ def cash_flow_summary(user, month_key):
         )
     else:
         rows = rows.filter(date__lt=next_month_start)
-    rows = rows.filter(reporting_transactions_q()).filter(category__user=user)
-
-    totals = rows.aggregate(
-        income_total=Sum(
-            "amount",
-            filter=Q(transaction_type=TransactionType.INCOME),
-        ),
-        expense_total=Sum(
-            "amount",
-            filter=Q(transaction_type=TransactionType.EXPENSE),
-        ),
-        transaction_count=Count("id"),
-    )
-    income_total = totals["income_total"] or Decimal("0.00")
-    expense_total = totals["expense_total"] or Decimal("0.00")
+    totals = _report_totals(rows)
+    income_total = totals["income_total"]
+    expense_total = totals["expense_total"]
 
     grouped = (
-        rows.values("category_id", "category__name", "transaction_type")
+        rows.values(
+            "report_category_id",
+            "report_type",
+            report_category_name=Coalesce("refund_category__name", "category__name"),
+        )
         .annotate(
             amount_total=Sum(
-                "amount",
+                "report_amount",
                 output_field=DecimalField(max_digits=30, decimal_places=2),
             ),
             category_count=Count("id"),
         )
-        .order_by("-amount_total", "category__name", "category_id")
+        .order_by("-amount_total", "report_category_name", "report_category_id")
     )
     income_categories = []
     expense_categories = []
     for row in grouped:
         item = {
-            "category_id": row["category_id"],
-            "category_name": row["category__name"],
+            "category_id": row["report_category_id"],
+            "category_name": row["report_category_name"],
             "amount": row["amount_total"],
             "transaction_count": row["category_count"],
         }
-        if row["transaction_type"] == TransactionType.INCOME:
+        if row["report_type"] == TransactionType.INCOME:
             income_categories.append(item)
         else:
             expense_categories.append(item)

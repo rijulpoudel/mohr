@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   fetchCashFlowSummary,
@@ -9,6 +9,7 @@ import { ApiError, userMessage } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { BankSyncNotice } from '../components/BankSyncNotice'
 import { formatMonthLabel } from '../format/month'
+import { reportingMonth } from '../format/reporting'
 import {
   clampedPercent,
   decimalToCents,
@@ -23,11 +24,6 @@ type SummaryState =
   | { status: 'idle' }
   | { status: 'ready'; summary: CashFlowSummary }
   | { status: 'error'; message: string }
-
-function currentLocalMonth(): string {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-}
 
 function netValueClassName(net: string): string | undefined {
   const cents = decimalToCents(net)
@@ -66,6 +62,8 @@ function ComparisonRegion({
   income: string
   expenses: string
 }) {
+  // The metrics already show the signed total. A zero-based bar would hide it.
+  if (decimalToCents(expenses) < 0n) return null
   const larger =
     decimalToCents(income) >= decimalToCents(expenses) ? income : expenses
   const incomeWidth = clampedPercent(income, larger)
@@ -162,25 +160,21 @@ function buildCompositionSegments(
   return [...head.map(toSegment), other]
 }
 
-// Rounds the exact bigint share to a whole percent while keeping the edges
-// honest: a strictly positive share never reads 0%, and a share among siblings
-// never claims the whole 100%.
-function compositionPercentLabel(
-  cents: bigint,
-  totalCents: bigint,
-  hasSiblings: boolean,
-): string {
+// Check the exact fraction before rounding so only a true zero or full
+// share is labeled 0% or 100%, even alongside a zero-value category.
+function compositionPercentLabel(cents: bigint, totalCents: bigint): string {
   if (cents <= 0n || totalCents <= 0n) return '0%'
-  const percent = (cents * 100n + totalCents / 2n) / totalCents
-  if (percent <= 0n) return '<1%'
-  if (hasSiblings && percent >= 100n) return '>99%'
-  return `${percent}%`
+  if (cents >= totalCents) return '100%'
+  const scaled = cents * 100n
+  if (scaled < totalCents) return '<1%'
+  if (scaled > totalCents * 99n) return '>99%'
+  return `${(scaled + totalCents / 2n) / totalCents}%`
 }
 
-// Money and ratios stay in bigint cents; this float is only the bounded visual
-// width for the decorative strip.
+// Only the decorative bars use a floating-point width.
 function compositionWidthPercent(cents: bigint, totalCents: bigint): number {
-  if (totalCents <= 0n) return 0
+  if (cents <= 0n || totalCents <= 0n) return 0
+  if (cents >= totalCents) return 100
   return Number((cents * 1_000_000n) / totalCents) / 10_000
 }
 
@@ -200,12 +194,37 @@ function ExpenseComposition({
   items: CashFlowCategory[]
   total: string
 }) {
-  const segments = buildCompositionSegments(items)
   // The overall expense total is authoritative: it is what the metrics and the
   // comparison report, so it is both the displayed Total and the denominator
   // for shares. The aggregated "Other" segment still keeps its own exact sum.
   const totalCents = decimalToCents(total)
-  const hasSiblings = segments.length > 1
+  const totalLabel = (
+    <p className="cash-flow-composition-total">
+      Total{' '}
+      <span className="cash-flow-composition-total-value">
+        {formatMoney(total)}
+      </span>
+    </p>
+  )
+  // One net refund makes a part-to-whole chart misleading. Show all categories
+  // so a negative balance cannot disappear into an aggregate.
+  if (totalCents < 0n || items.some((item) => decimalToCents(item.amount) < 0n)) {
+    return (
+      <CategoryBreakdown
+        headingId={headingId}
+        title="Money out by category"
+        emptyMessage="No category details available."
+        items={items}
+        sideTotal={total}
+      >
+        {totalLabel}
+        <p className="field-hint">
+          Negative amounts mean refunds exceeded purchases in that category this month.
+        </p>
+      </CategoryBreakdown>
+    )
+  }
+  const segments = buildCompositionSegments(items)
   return (
     <section
       className="cash-flow-card cash-flow-categories"
@@ -218,12 +237,7 @@ function ExpenseComposition({
         </p>
       ) : (
         <>
-          <p className="cash-flow-composition-total">
-            Total{' '}
-            <span className="cash-flow-composition-total-value">
-              {formatMoney(total)}
-            </span>
-          </p>
+          {totalLabel}
           <div className="cash-flow-composition-strip" aria-hidden="true">
             {segments.map((segment) => (
               <span
@@ -254,7 +268,6 @@ function ExpenseComposition({
                   )} · ${compositionPercentLabel(
                     segment.cents,
                     totalCents,
-                    hasSiblings,
                   )} of money out`}
                 </span>
               </li>
@@ -273,26 +286,30 @@ function CategoryBreakdown({
   emptyMessage,
   items,
   sideTotal,
+  children,
 }: {
   headingId: string
   title: string
-  percentLabel: string
+  percentLabel?: string
   emptyMessage: string
   items: CashFlowCategory[]
   sideTotal: string
+  children?: ReactNode
 }) {
+  const totalCents = decimalToCents(sideTotal)
   return (
     <section
       className="cash-flow-card cash-flow-categories"
       aria-labelledby={headingId}
     >
       <h3 id={headingId}>{title}</h3>
+      {children}
       {items.length === 0 ? (
         <p className="cash-flow-categories-empty">{emptyMessage}</p>
       ) : (
         <ul className="cash-flow-category-list">
           {items.map((item) => {
-            const percent = clampedPercent(item.amount, sideTotal)
+            const cents = decimalToCents(item.amount)
             return (
               <li className="cash-flow-category-row" key={item.category_id}>
                 <div className="cash-flow-category-main">
@@ -307,16 +324,20 @@ function CategoryBreakdown({
                   <span className="cash-flow-category-count">
                     {item.transaction_count} {transactionWord(item.transaction_count)}
                   </span>
-                  <span className="cash-flow-category-percent">
-                    {percent}% of {percentLabel}
-                  </span>
+                  {percentLabel !== undefined && (
+                    <span className="cash-flow-category-percent">
+                      {compositionPercentLabel(cents, totalCents)} of {percentLabel}
+                    </span>
+                  )}
                 </div>
-                <div className="cash-flow-category-bar" aria-hidden="true">
-                  <span
-                    className="cash-flow-category-fill"
-                    style={{ width: `${percent}%` }}
-                  />
-                </div>
+                {percentLabel !== undefined && (
+                  <div className="cash-flow-category-bar" aria-hidden="true">
+                    <span
+                      className="cash-flow-category-fill"
+                      style={{ width: `${compositionWidthPercent(cents, totalCents)}%` }}
+                    />
+                  </div>
+                )}
               </li>
             )
           })}
@@ -365,7 +386,7 @@ function CashFlowSummaryPanel({ summary }: { summary: CashFlowSummary }) {
 
 export function CashFlowScreen() {
   const { clearSession } = useAuth()
-  const [month, setMonth] = useState(currentLocalMonth)
+  const [month, setMonth] = useState(() => reportingMonth())
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<SummaryState>({ status: 'loading' })
 
@@ -416,25 +437,29 @@ export function CashFlowScreen() {
   }
 
   return (
-    <div className="screen">
-      <h2>Cash Flow</h2>
-      {state.status === 'ready' && (
-        <p className="cash-flow-period">
-          {formatMonthLabel(state.summary.month)}
-        </p>
-      )}
-      <div className="cash-flow-month-control">
-        <label htmlFor="cash-flow-month">Month</label>
-        <input
-          id="cash-flow-month"
-          className="input"
-          type="month"
-          value={month}
-          onChange={(event) => {
-            handleMonthChange(event.target.value)
-          }}
-        />
-      </div>
+    <div className="screen cash-flow-screen">
+      <header className="cash-flow-header">
+        <div>
+          <h2>Cash Flow</h2>
+          {state.status === 'ready' && (
+            <p className="cash-flow-period">
+              {formatMonthLabel(state.summary.month)}
+            </p>
+          )}
+        </div>
+        <div className="cash-flow-month-control">
+          <label htmlFor="cash-flow-month">Month</label>
+          <input
+            id="cash-flow-month"
+            className="input"
+            type="month"
+            value={month}
+            onChange={(event) => {
+              handleMonthChange(event.target.value)
+            }}
+          />
+        </div>
+      </header>
       <BankSyncNotice />
       {state.status === 'loading' && (
         <div className="cash-flow-status" role="status">
@@ -459,6 +484,7 @@ export function CashFlowScreen() {
       )}
       <Link to="/transactions" className="cash-flow-ledger-link">
         Open the full ledger
+        <span aria-hidden="true">→</span>
       </Link>
     </div>
   )

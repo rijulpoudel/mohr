@@ -280,13 +280,12 @@ describe('GoogleSignInButton', () => {
     await waitFor(() => expect(onAuthorize).toHaveBeenCalledWith(GOOGLE_URL))
   })
 
-  it('refuses a userinfo-bearing authorization URL and never navigates', async () => {
+  it.each(['evil@', '@'])('refuses authorization URL userinfo %s', async (userinfo) => {
     const onAuthorize = vi.fn()
     installFetchMock(
       configHandler({ enabled: true, linked: false }, () =>
         jsonResponse({
-          authorization_url:
-            'https://evil@accounts.google.com/o/oauth2/v2/auth?client_id=x',
+          authorization_url: `https://${userinfo}accounts.google.com/o/oauth2/v2/auth?client_id=x`,
         }),
       ),
     )

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from 'react'
 import { fetchAccounts, type Account } from '../api/accounts'
 import { fetchCategories, type Category } from '../api/categories'
 import {
@@ -7,6 +14,7 @@ import {
   fetchTransactions,
   resetTransactionsRequest,
   updateTransaction,
+  validateTransactionSearch,
   type Transaction,
   type TransactionFilters,
   type TransactionPatch,
@@ -15,20 +23,45 @@ import {
 import { ApiError, userMessage, type FieldErrors } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import SegmentedControl from '../components/arc/SegmentedControl'
+import { FuturePlanHint, PlanBadge, PlanPosting } from '../components/PlanPosting'
 import {
   groupByMonth,
+  isSettledRow,
   summarizeTransactions,
   type LedgerRow,
 } from '../format/ledger'
 import { decimalToCents, formatMoney, formatSignedMoney } from '../format/money'
 import { formatMonthLabel } from '../format/month'
+import { normalizeTransactionAmount } from '../format/transactionAmount'
+import { transactionsToCsv } from '../format/transactionsCsv'
+import { reportingDate as getLocalToday } from '../format/reporting'
+import RefundCategoryField from './RefundCategoryField'
+import { TransactionSetup } from './TransactionSetup'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
+const EXPORT_FAILURE_MESSAGE = 'Could not prepare the CSV download.'
+const CSV_FILENAME = 'mohr-transactions.csv'
 const FIELD_ERROR_SUMMARY = 'Please check the highlighted fields.'
 const REVERSED_RANGE_MESSAGE = 'Start date must not be after end date.'
+const SEARCH_LIMIT_MESSAGE = 'Search must be 200 characters or fewer.'
+const SEARCH_INVALID_MESSAGE =
+  'Search contains characters that cannot be used.'
+const SEARCH_HINT = 'Search notes and bank descriptions.'
+const SEARCH_HINT_ID = 'transactions-search-hint'
+const SEARCH_ERROR_ID = 'transactions-search-error'
+const COMPACT_LEDGER_QUERY = '(max-width: 64rem)'
+
+function subscribeToLedgerWidth(onChange: () => void) {
+  const query = window.matchMedia?.(COMPACT_LEDGER_QUERY)
+  query?.addEventListener('change', onChange)
+  return () => query?.removeEventListener('change', onChange)
+}
+
+function isCompactLedger() {
+  return window.matchMedia?.(COMPACT_LEDGER_QUERY).matches ?? false
+}
+
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-const AMOUNT_PATTERN = /^\d+\.\d{2}$/
-const ZERO_AMOUNT_PATTERN = /^0+\.00$/
 
 const CREATE_ACCOUNT_REQUIRED = 'Choose an account.'
 const CREATE_ACCOUNT_INVALID = 'Choose an active account.'
@@ -37,13 +70,10 @@ const CREATE_CATEGORY_INVALID =
   'Choose an active category matching the transaction type.'
 const CREATE_TYPE_REQUIRED = 'Choose a transaction type.'
 const CREATE_AMOUNT_ERROR =
-  'Enter an amount with exactly 2 decimals and at most 12 digits.'
+  'Enter a positive amount with up to 10 whole digits and up to 2 decimal places.'
 const CREATE_DATE_ERROR = 'Enter a real date in YYYY-MM-DD format.'
-const NO_ACTIVE_ACCOUNTS_MESSAGE =
-  'Create an active account before adding transactions.'
-const NO_ACTIVE_CATEGORIES_MESSAGE =
-  'Create an active category for this type before adding transactions.'
 
+const PLAN_SAVED_MESSAGE = 'Plan saved. Choose “Edit plan” to mark it as posted.'
 const NO_CHANGES_MESSAGE = 'Make at least one change before saving.'
 
 const TRANSFER_LABEL = 'Mark as transfer or card payment'
@@ -51,15 +81,23 @@ const TRANSFER_HINT =
   'Only this transaction is marked. The other side is not verified.'
 const TRANSFER_LOCKED_HINT = 'Wait for posting or history import before marking.'
 
-// The two money figures count only rows that have settled: pending and
+// The two money figures count only settled rows. Plans, pending and
 // still-importing bank rows, and every row on an account whose Plaid anchor
 // is still pending (Account.sync_pending), are visible in the list but never
 // counted, so the scope is always stated instead of implied. Confirming a
 // transfer changes reporting only, never account direction, so a marked row
 // still appears in these direction totals.
 const SUMMARY_CAPTION =
-  'Settled account movement in this view, including transfers. Pending/importing rows and accounts are omitted. Marked transfers are excluded from Dashboard, Cash Flow, and budgets.'
+  'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Refunds count as money in here. Dashboard, Cash Flow, and budgets exclude transfers and subtract refunds from spending.'
 const UNCATEGORIZED_LABEL = 'Uncategorized'
+const graphemes = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : null
+
+function categoryInitial(name: string | undefined): string {
+  if (!name) return '?'
+  return graphemes?.segment(name).containing(0)?.segment ?? Array.from(name)[0]
+}
 
 function monthSubtotal(
   rows: readonly LedgerRow[],
@@ -72,10 +110,13 @@ function monthSubtotal(
 function ResultSummary({
   transactions,
   syncPendingAccountIds,
+  compact,
 }: {
   transactions: readonly LedgerRow[]
   syncPendingAccountIds: ReadonlySet<number>
+  compact: boolean
 }) {
+  const [expanded, setExpanded] = useState(false)
   const summary = summarizeTransactions(transactions, syncPendingAccountIds)
   const moneyInPositive = decimalToCents(summary.moneyIn) > 0n
   const moneyOutPositive = decimalToCents(summary.moneyOut) > 0n
@@ -86,6 +127,21 @@ function ResultSummary({
   return (
     <div className="transactions-summary">
       <p className="transactions-summary-count">{countLabel}</p>
+      {compact && (
+        <button
+          type="button"
+          className="transactions-summary-info"
+          aria-label="How totals work"
+          aria-controls="transactions-summary-caption"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+            <circle cx="10" cy="10" r="8" />
+            <path d="M10 9v5M10 6h.01" />
+          </svg>
+        </button>
+      )}
       <p
         className={
           moneyInPositive
@@ -104,7 +160,13 @@ function ResultSummary({
       >
         {`Money out ${formatMoney(summary.moneyOut)}`}
       </p>
-      <p className="transactions-summary-caption">{SUMMARY_CAPTION}</p>
+      <p
+        id="transactions-summary-caption"
+        className="transactions-summary-caption"
+        hidden={compact && !expanded}
+      >
+        {SUMMARY_CAPTION}
+      </p>
     </div>
   )
 }
@@ -118,9 +180,8 @@ const KNOWN_CREATE_FIELDS = [
   'note',
 ] as const
 
-// Only the edit form can send `is_transfer`, so the create form must not
-// surface a backend error for a field it never submits.
-const KNOWN_EDIT_FIELDS = [...KNOWN_CREATE_FIELDS, 'is_transfer'] as const
+// The create form does not submit reporting classifications.
+const KNOWN_EDIT_FIELDS = [...KNOWN_CREATE_FIELDS, 'is_transfer', 'refund_category'] as const
 
 type TransactionsState =
   | { status: 'loading' }
@@ -155,35 +216,11 @@ function isStrictDate(value: string): boolean {
   return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
-function hasActiveFilters(draft: FilterDraft): boolean {
-  return (
-    draft.account !== '' ||
-    draft.category !== '' ||
-    draft.type !== '' ||
-    draft.start !== '' ||
-    draft.end !== ''
-  )
-}
-
-function getLocalToday(): string {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-function isValidCreateAmount(value: string): boolean {
-  if (!AMOUNT_PATTERN.test(value)) return false
-  if (ZERO_AMOUNT_PATTERN.test(value)) return false
-  return value.length - 1 <= 12
-}
-
 function validateCreateFields(
   account: string,
   category: string,
   transactionType: string,
-  amount: string,
+  amount: string | null,
   date: string,
   accounts: Account[],
   categories: Category[],
@@ -217,7 +254,7 @@ function validateCreateFields(
       errors.category = [CREATE_CATEGORY_INVALID]
     }
   }
-  if (!isValidCreateAmount(amount)) {
+  if (amount === null) {
     errors.amount = [CREATE_AMOUNT_ERROR]
   }
   if (!isStrictDate(date)) {
@@ -238,7 +275,7 @@ function validateEditFields(
   account: string,
   category: string,
   transactionType: string,
-  amount: string,
+  amount: string | null,
   date: string,
   accounts: Account[],
   categories: Category[],
@@ -291,7 +328,7 @@ function validateEditFields(
       errors.category = [CREATE_CATEGORY_INVALID]
     }
   }
-  if (!isValidCreateAmount(amount)) {
+  if (amount === null) {
     errors.amount = [CREATE_AMOUNT_ERROR]
   }
   if (!isStrictDate(date)) {
@@ -309,6 +346,7 @@ function buildEditPatch(
   date: string,
   note: string,
   isTransfer: boolean,
+  refundCategory: number | null,
 ): TransactionPatch {
   const patch: TransactionPatch = {}
   if (account !== String(original.account)) {
@@ -332,7 +370,43 @@ function buildEditPatch(
   if (isTransfer !== original.is_transfer) {
     patch.is_transfer = isTransfer
   }
+  if (refundCategory !== original.refund_category) {
+    patch.refund_category = refundCategory
+  }
   return patch
+}
+
+function reportingCategory(transaction: Transaction): number {
+  return transaction.refund_category ?? transaction.category
+}
+
+// Normalize the offset but preserve Django's microseconds beyond JS Date precision.
+function creationKey(timestamp: string): string {
+  const seconds = new Date(timestamp).toISOString().slice(0, 19)
+  const fraction = timestamp.match(/\.(\d+)/)?.[1] ?? ''
+  return seconds + fraction.padEnd(6, '0')
+}
+
+function replaceTransaction(rows: Transaction[], updated: Transaction): Transaction[] {
+  const previous = rows.findIndex((row) => row.id === updated.id)
+  if (previous < 0) return rows
+  const next = rows.slice()
+  if (next[previous].date === updated.date) {
+    next[previous] = updated
+    return next
+  }
+
+  // Match Transaction.Meta.ordering (-date, -created_at, -id) while leaving
+  // every other row in server order. The list and CSV share this snapshot.
+  next.splice(previous, 1)
+  const created = creationKey(updated.created_at)
+  const position = next.findIndex((row) => {
+    if (row.date !== updated.date) return row.date < updated.date
+    const other = creationKey(row.created_at)
+    return other === created ? row.id < updated.id : other < created
+  })
+  next.splice(position < 0 ? next.length : position, 0, updated)
+  return next
 }
 
 function transactionMatchesFilters(
@@ -342,7 +416,7 @@ function transactionMatchesFilters(
   if (filters.account !== undefined && transaction.account !== filters.account) {
     return false
   }
-  if (filters.category !== undefined && transaction.category !== filters.category) {
+  if (filters.category !== undefined && reportingCategory(transaction) !== filters.category) {
     return false
   }
   if (
@@ -373,6 +447,7 @@ function transactionContext(
     formatSignedMoney(transaction.amount, transaction.transaction_type),
     transaction.date,
   ]
+  if (transaction.refund_category !== null) parts.unshift('Refund')
   if (accountName !== undefined) parts.push(accountName)
   return parts.join(', ')
 }
@@ -395,17 +470,26 @@ function TransactionItem({
   onDelete: () => void
 }) {
   const accountName = accountById.get(transaction.account)?.name
-  const categoryName = categoryById.get(transaction.category)?.name
+  const categoryName = categoryById.get(reportingCategory(transaction))?.name
   const context = transactionContext(transaction, categoryName, accountName)
-  const mark = (categoryName ?? '?').slice(0, 1) || '?'
+  const mark = categoryInitial(categoryName)
   const hasNote = transaction.note.trim() !== ''
   const title = hasNote ? transaction.note : categoryName ?? UNCATEGORIZED_LABEL
-  // A marked transfer is neutral regardless of the signed direction it was
-  // entered with, so card payments are never tinted like income. Every tone
-  // is derived from these semantic fields, never from the formatted amount.
-  const tone = transaction.is_transfer
-    ? 'transfer'
-    : transaction.transaction_type
+  // Keep the sign of the bank movement, even when it offsets spending.
+  const classification = transaction.refund_category !== null
+    ? 'refund'
+    : transaction.is_transfer
+      ? 'transfer'
+      : transaction.transaction_type
+  const tone = transaction.is_planned ? 'planned' : classification
+  const label = {
+    transfer: 'Transfer',
+    refund: 'Refund',
+    income: 'Income',
+    expense: 'Expense',
+  }[classification]
+  const editLabel = transaction.is_planned ? 'Edit plan' : 'Edit transaction'
+  const deleteLabel = transaction.is_planned ? 'Delete plan' : 'Delete transaction'
   return (
     <li className="transaction-item">
       <div className="transaction-main">
@@ -418,11 +502,7 @@ function TransactionItem({
         <div className="transactions-identity">
           <span className="transactions-title">{title}</span>
           <span className={`transaction-type transaction-type-${tone}`}>
-            {transaction.is_transfer
-              ? 'Transfer'
-              : transaction.transaction_type === 'income'
-                ? 'Income'
-                : 'Expense'}
+            {label}
           </span>
         </div>
         <span className={`transaction-amount transaction-amount-${tone}`}>
@@ -434,6 +514,7 @@ function TransactionItem({
         {accountName !== undefined && <span>{accountName}</span>}
         {hasNote && <span>{categoryName ?? UNCATEGORIZED_LABEL}</span>}
         {transaction.is_transfer && <span>Other side unverified</span>}
+        {transaction.is_planned && <PlanBadge />}
         {transaction.source === 'plaid' && (
           <span className="transaction-source transactions-badge transactions-badge-synced">
             From your bank
@@ -462,18 +543,18 @@ function TransactionItem({
           type="button"
           id={`transaction-edit-${transaction.id}`}
           className="btn-edit"
-          aria-label={`Edit transaction ${context}`}
+          aria-label={`${editLabel} ${context}`}
           onClick={onEdit}
           disabled={editDisabled}
         >
-          Edit
+          {transaction.is_planned ? 'Edit plan' : 'Edit'}
         </button>
         {transaction.source !== 'plaid' && (
           <button
             type="button"
             id={`transaction-delete-${transaction.id}`}
             className="btn-delete"
-            aria-label={`Delete transaction ${context}`}
+            aria-label={`${deleteLabel} ${context}`}
             onClick={onDelete}
             disabled={deleteDisabled}
           >
@@ -573,7 +654,9 @@ function DeleteTransactionConfirm({
             {formatSignedMoney(transaction.amount, transaction.transaction_type)}
           </span>
           {accountName !== undefined && <span>{accountName}</span>}
+          {transaction.refund_category !== null && <span>Refund</span>}
           {categoryName !== undefined && <span>{categoryName}</span>}
+          {transaction.is_planned && <PlanBadge />}
         </div>
         <p id={permanenceId}>Deleting is permanent and cannot be undone.</p>
         <div className="transaction-delete-actions">
@@ -605,6 +688,7 @@ function EditTransactionForm({
   transaction,
   accounts,
   categories,
+  syncPendingAccountIds,
   onCancel,
   onUpdated,
   onPendingChange,
@@ -612,8 +696,9 @@ function EditTransactionForm({
   transaction: Transaction
   accounts: Account[]
   categories: Category[]
+  syncPendingAccountIds: ReadonlySet<number>
   onCancel: () => void
-  onUpdated: (updated: Transaction) => void
+  onUpdated: (updated: Transaction, wasPlanned: boolean) => void
   onPendingChange: (pending: boolean) => void
 }) {
   const { clearSession } = useAuth()
@@ -623,9 +708,12 @@ function EditTransactionForm({
     transaction.transaction_type,
   )
   const [amount, setAmount] = useState(transaction.amount)
+  const bankSynced = transaction.source === 'plaid'
   const [date, setDate] = useState(transaction.date)
+  const [postPlan, setPostPlan] = useState(false)
   const [note, setNote] = useState(transaction.note)
   const [isTransfer, setIsTransfer] = useState(transaction.is_transfer)
+  const [refundCategory, setRefundCategory] = useState(transaction.refund_category)
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -666,6 +754,11 @@ function EditTransactionForm({
   // remain markable even if their account is importing bank history.
   const transferLocked =
     transaction.is_pending || transaction.is_pending_initial_import
+  const today = getLocalToday()
+  const futureDate = !bankSynced && isStrictDate(date) && date > today
+  const refundSettled =
+    isSettledRow(transaction, syncPendingAccountIds) &&
+    !syncPendingAccountIds.has(Number(account))
   const originalCategory = categories.find(
     (item) => item.id === transaction.category,
   )
@@ -682,6 +775,7 @@ function EditTransactionForm({
   }
 
   function handleTypeChange(value: string): void {
+    if (bankSynced || refundCategory !== null) return
     if (value !== initialTypeRef.current) {
       categoryDirtyRef.current = true
     }
@@ -697,11 +791,13 @@ function EditTransactionForm({
   }
 
   function handleAccountChange(value: string): void {
+    if (bankSynced) return
     if (value !== initialAccountRef.current) {
       accountDirtyRef.current = true
     }
     setAccount(value)
     clearEditFieldError('account')
+    clearEditFieldError('refund_category')
   }
 
   function handleCategoryChange(value: string): void {
@@ -718,11 +814,14 @@ function EditTransactionForm({
     if (pending) return
     setSubmitError(null)
 
+    const normalizedAmount = bankSynced
+      ? transaction.amount
+      : normalizeTransactionAmount(amount)
     const clientErrors = validateEditFields(
       account,
       category,
       transactionType,
-      amount,
+      normalizedAmount,
       date,
       accounts,
       categories,
@@ -730,7 +829,25 @@ function EditTransactionForm({
       accountDirtyRef.current,
       categoryDirtyRef.current,
     )
-    if (Object.keys(clientErrors).length > 0) {
+    // A bank may return a previously posted refund to pending status.
+    // A note-only edit must leave that classification untouched.
+    const refundChanged =
+      refundCategory !== transaction.refund_category ||
+      account !== String(transaction.account) ||
+      date !== transaction.date
+    if (
+      refundCategory !== null &&
+      (isTransfer ||
+        transactionType !== 'income' ||
+        (refundChanged && (!refundSettled || futureDate)))
+    ) {
+      clientErrors.refund_category = [
+        futureDate
+          ? 'A plan cannot be a refund.'
+          : 'Choose a settled inflow to record a refund.',
+      ]
+    }
+    if (normalizedAmount === null || Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors)
       return
     }
@@ -741,11 +858,19 @@ function EditTransactionForm({
       account,
       category,
       transactionType,
-      amount,
+      normalizedAmount,
       date,
       note,
       isTransfer,
+      refundCategory,
     )
+    if (transaction.is_planned && postPlan) {
+      if (date > getLocalToday()) {
+        setFieldErrors({ date: ['Enter today or an earlier date to post this plan.'] })
+        return
+      }
+      patch.is_planned = false
+    }
     if (Object.keys(patch).length === 0) {
       setSubmitError(NO_CHANGES_MESSAGE)
       return
@@ -756,7 +881,7 @@ function EditTransactionForm({
     try {
       const updated = await updateTransaction(transaction.id, patch)
       if (mountedRef.current) {
-        onUpdated(updated)
+        onUpdated(updated, transaction.is_planned)
       }
     } catch (caught) {
       if (!mountedRef.current) return
@@ -806,9 +931,19 @@ function EditTransactionForm({
     amountError !== null ||
     dateError !== null ||
     noteError !== null ||
-    isTransferError !== null
+    isTransferError !== null ||
+    firstCreateError(fieldErrors, 'refund_category') !== null
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
   const base = `edit-transaction-${transaction.id}`
+  const bankDetailsHint = bankSynced ? `${base}-bank-details-hint` : undefined
+  const showPlanHint =
+    futureDate &&
+    !transaction.is_planned &&
+    refundCategory === null &&
+    date !== transaction.date &&
+    dateError === null
+  const futureRefund = futureDate && refundCategory !== null
+  const dateHint = futureRefund ? `${base}-refund-category-hint` : bankDetailsHint
   const isTransferDescriptionId = `${base}-is-transfer-hint`
   const isTransferDescribedBy =
     isTransferError !== null
@@ -832,22 +967,26 @@ function EditTransactionForm({
           <label htmlFor={`${base}-account`}>Edit transaction account</label>
           <select
             id={`${base}-account`}
-            ref={firstFieldRef}
+            ref={bankSynced ? undefined : firstFieldRef}
             className="select"
             name="account"
             value={account}
             onChange={(event) => {
               handleAccountChange(event.target.value)
             }}
-            disabled={pending}
-            required
+            disabled={pending || bankSynced}
+            required={!bankSynced}
             aria-invalid={accountError !== null}
             aria-describedby={
-              accountError !== null ? `${base}-account-error` : undefined
+              accountError !== null ? `${base}-account-error` : bankDetailsHint
             }
           >
             {accountOptions.map((item) => (
-              <option key={item.id} value={item.id}>
+              <option
+                key={item.id}
+                value={item.id}
+                disabled={refundCategory !== null && item.sync_pending}
+              >
                 {item.is_archived ? `${item.name} (archived, current)` : item.name}
               </option>
             ))}
@@ -868,11 +1007,11 @@ function EditTransactionForm({
             name="transaction_type"
             value={transactionType}
             onChange={(event) => handleTypeChange(event.target.value)}
-            disabled={pending}
-            required
+            disabled={pending || bankSynced || refundCategory !== null}
+            required={!bankSynced}
             aria-invalid={typeError !== null}
             aria-describedby={
-              typeError !== null ? `${base}-type-error` : undefined
+              typeError !== null ? `${base}-type-error` : bankDetailsHint
             }
           >
             <option value="income">Income</option>
@@ -890,6 +1029,7 @@ function EditTransactionForm({
           <label htmlFor={`${base}-category`}>Edit transaction category</label>
           <select
             id={`${base}-category`}
+            ref={bankSynced ? firstFieldRef : undefined}
             className="select"
             name="category"
             value={category}
@@ -926,19 +1066,26 @@ function EditTransactionForm({
             type="text"
             inputMode="decimal"
             name="amount"
+            readOnly={bankSynced}
             autoComplete="off"
             value={amount}
             onChange={(event) => {
+              if (bankSynced) return
               setAmount(event.target.value)
               clearEditFieldError('amount')
             }}
             disabled={pending}
-            required
+            required={!bankSynced}
             aria-invalid={amountError !== null}
             aria-describedby={
-              amountError !== null ? `${base}-amount-error` : undefined
+              amountError !== null ? `${base}-amount-error` : bankDetailsHint
             }
           />
+          {bankSynced && (
+            <p id={bankDetailsHint} className="field-hint">
+              Your bank provides the account, type, amount and date.
+            </p>
+          )}
           {amountError !== null && (
             <ul id={`${base}-amount-error`} className="field-errors">
               {fieldErrors?.amount?.map((message) => (
@@ -956,16 +1103,25 @@ function EditTransactionForm({
             name="date"
             value={date}
             onChange={(event) => {
+              if (bankSynced) return
               setDate(event.target.value)
+              setPostPlan(false)
               clearEditFieldError('date')
+              clearEditFieldError('refund_category')
             }}
             disabled={pending}
-            required
-            aria-invalid={dateError !== null}
+            readOnly={bankSynced}
+            required={!bankSynced}
+            aria-invalid={dateError !== null || futureRefund}
             aria-describedby={
-              dateError !== null ? `${base}-date-error` : undefined
+              dateError !== null
+                ? `${base}-date-error`
+                : showPlanHint
+                  ? `${base}-plan-hint`
+                  : dateHint
             }
           />
+          {showPlanHint && <FuturePlanHint id={`${base}-plan-hint`} />}
           {dateError !== null && (
             <ul id={`${base}-date-error`} className="field-errors">
               {fieldErrors?.date?.map((message) => (
@@ -974,6 +1130,15 @@ function EditTransactionForm({
             </ul>
           )}
         </div>
+        {transaction.is_planned && (
+          <PlanPosting
+            id={`${base}-post-hint`}
+            canPost={isStrictDate(date) && date <= today}
+            checked={postPlan}
+            pending={pending}
+            onChange={setPostPlan}
+          />
+        )}
         <div className="form-field">
           <label htmlFor={`${base}-note`}>Edit transaction note</label>
           <input
@@ -1001,6 +1166,22 @@ function EditTransactionForm({
             </ul>
           )}
         </div>
+        {transaction.transaction_type === 'income' && transactionType === 'income' && (
+          <RefundCategoryField
+            id={`${base}-refund-category`}
+            categories={categories}
+            value={refundCategory}
+            onChange={(value) => {
+              setRefundCategory(value)
+              clearEditFieldError('refund_category')
+            }}
+            settled={refundSettled}
+            futureDate={futureDate}
+            pending={pending}
+            transfer={isTransfer}
+            errors={fieldErrors?.refund_category}
+          />
+        )}
         <div className="form-field">
           <label htmlFor={`${base}-is-transfer`}>
             <input
@@ -1012,14 +1193,18 @@ function EditTransactionForm({
                 setIsTransfer(event.target.checked)
                 clearEditFieldError('is_transfer')
               }}
-              disabled={pending || transferLocked}
+              disabled={pending || transferLocked || refundCategory !== null}
               aria-invalid={isTransferError !== null}
               aria-describedby={isTransferDescribedBy}
             />{' '}
             {TRANSFER_LABEL}
           </label>
           <p id={isTransferDescriptionId} className="field-hint">
-            {transferLocked ? TRANSFER_LOCKED_HINT : TRANSFER_HINT}
+            {transferLocked
+              ? TRANSFER_LOCKED_HINT
+              : refundCategory !== null
+                ? 'Choose “No refund” to mark a transfer.'
+                : TRANSFER_HINT}
           </p>
           {isTransferError !== null && (
             <ul id={`${base}-is-transfer-error`} className="field-errors">
@@ -1031,7 +1216,11 @@ function EditTransactionForm({
         </div>
         <div className="transaction-edit-actions">
           <button type="submit" className="btn" disabled={pending}>
-            {pending ? 'Updating transaction…' : 'Save changes'}
+            {pending
+              ? 'Updating transaction…'
+              : postPlan
+                ? 'Save and post'
+                : 'Save changes'}
           </button>
           <button
             type="button"
@@ -1051,12 +1240,20 @@ function CreateTransactionForm({
   accounts,
   categories,
   setupLoaded,
+  setupPending,
+  setupRefreshing,
+  onSetupPendingChange,
+  onSetupAdded,
   onCreated,
   submitLocked,
 }: {
   accounts: Account[]
   categories: Category[]
   setupLoaded: boolean
+  setupPending: boolean
+  setupRefreshing: boolean
+  onSetupPendingChange: (pending: boolean) => void
+  onSetupAdded: (created: Account | Category) => void
   onCreated: () => void
   submitLocked: boolean
 }) {
@@ -1071,7 +1268,9 @@ function CreateTransactionForm({
   const [pending, setPending] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [created, setCreated] = useState(false)
+  const [creationNotice, setCreationNotice] = useState<string | null>(null)
+  const initialJump = useRef(window.location.hash === '#transaction-create-heading')
+  const nextField = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const submittingRef = useRef(false)
 
@@ -1081,6 +1280,25 @@ function CreateTransactionForm({
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!setupLoaded) return
+    if (initialJump.current) {
+      initialJump.current = false
+      // WebKit can leave focus on the shared main landmark after a tap.
+      // Respect anyone who has already moved to a control while setup loaded.
+      const active = document.activeElement
+      if (active === document.body || active?.id === 'main') {
+        const heading = document.getElementById('transaction-create-heading')
+        heading?.focus()
+        heading?.scrollIntoView?.({ block: 'start' })
+      }
+    }
+    if (nextField.current) {
+      document.getElementById(nextField.current)?.focus()
+      nextField.current = null
+    }
+  }, [setupLoaded, accounts, categories])
 
   function clearCreateFieldError(field: string): void {
     setFieldErrors((current) => {
@@ -1097,6 +1315,7 @@ function CreateTransactionForm({
   )
 
   function handleTypeChange(value: string): void {
+    if (setupPending) return
     const next = value as TransactionType
     setTransactionType(next)
     clearCreateFieldError('transaction_type')
@@ -1115,18 +1334,19 @@ function CreateTransactionForm({
     if (submittingRef.current) return
     if (pending) return
     setSubmitError(null)
-    setCreated(false)
+    setCreationNotice(null)
 
+    const normalizedAmount = normalizeTransactionAmount(amount)
     const clientErrors = validateCreateFields(
       account,
       category,
       transactionType,
-      amount,
+      normalizedAmount,
       date,
       accounts,
       categories,
     )
-    if (Object.keys(clientErrors).length > 0) {
+    if (normalizedAmount === null || Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors)
       return
     }
@@ -1135,11 +1355,11 @@ function CreateTransactionForm({
     submittingRef.current = true
     setPending(true)
     try {
-      await createTransaction({
+      const saved = await createTransaction({
         account: Number(account),
         category: Number(category),
         transaction_type: transactionType as TransactionType,
-        amount,
+        amount: normalizedAmount,
         date,
         note,
       })
@@ -1150,7 +1370,8 @@ function CreateTransactionForm({
         setAmount('')
         setDate(getLocalToday())
         setNote('')
-        setCreated(true)
+        // A failed list refresh must not erase confirmation of a successful write.
+        setCreationNotice(saved.is_planned ? PLAN_SAVED_MESSAGE : 'Transaction created.')
         onCreated()
       }
     } catch (caught) {
@@ -1200,6 +1421,27 @@ function CreateTransactionForm({
     dateError !== null ||
     noteError !== null
   const summary = submitError ?? (hasFieldErrors ? FIELD_ERROR_SUMMARY : null)
+  const showPlanHint =
+    dateError === null && isStrictDate(date) && date > getLocalToday()
+
+  function handleSetupAdded(item: Account | Category) {
+    const nextAccount = 'account_type' in item
+      ? String(item.id)
+      : account || (activeAccounts.length === 1 ? String(activeAccounts[0].id) : '')
+    const nextCategory = 'category_type' in item
+      ? String(item.id)
+      : category || (visibleCategories.length === 1 ? String(visibleCategories[0].id) : '')
+    setAccount(nextAccount)
+    setCategory(nextCategory)
+    if (nextAccount) clearCreateFieldError('account')
+    if (nextCategory) clearCreateFieldError('category')
+    if (!nextAccount) nextField.current = 'create-transaction-account'
+    else if (!nextCategory) {
+      nextField.current = visibleCategories.length ? 'create-transaction-category' : 'setup-category-name'
+    } else nextField.current = 'create-transaction-amount'
+    onSetupAdded(item)
+  }
+
   const hasActiveAccounts = activeAccounts.length > 0
   const hasVisibleCategories = visibleCategories.length > 0
   const submitDisabled =
@@ -1213,9 +1455,9 @@ function CreateTransactionForm({
       <h3 id="transaction-create-heading" tabIndex={-1}>
         Add transaction
       </h3>
-      {created && (
+      {creationNotice && (
         <p role="status" className="notice">
-          Transaction created.
+          {creationNotice}
         </p>
       )}
       {pending && (
@@ -1228,16 +1470,23 @@ function CreateTransactionForm({
           {summary}
         </div>
       )}
-      {setupLoaded && !hasActiveAccounts && (
-        <p className="notice">{NO_ACTIVE_ACCOUNTS_MESSAGE}</p>
-      )}
-      {setupLoaded && hasActiveAccounts && !hasVisibleCategories && (
-        <p className="notice">{NO_ACTIVE_CATEGORIES_MESSAGE}</p>
+      {setupLoaded && (!hasActiveAccounts || !hasVisibleCategories) && (
+        <TransactionSetup
+          key={hasActiveAccounts ? transactionType : 'account'}
+          accountNeeded={!hasActiveAccounts}
+          categoryType={transactionType}
+          categories={categories}
+          locked={submitLocked || setupRefreshing || pending}
+          pending={setupPending}
+          onPendingChange={onSetupPendingChange}
+          onAdded={handleSetupAdded}
+        />
       )}
       <form className="form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
           <label htmlFor="create-transaction-account">
-            New transaction account
+            <span className="transactions-visually-hidden">New transaction</span>{' '}
+            <span className="transactions-field-name">account</span>
           </label>
           <select
             id="create-transaction-account"
@@ -1248,7 +1497,7 @@ function CreateTransactionForm({
               setAccount(event.target.value)
               clearCreateFieldError('account')
             }}
-            disabled={pending}
+            disabled={pending || setupPending}
             required
             aria-invalid={accountError !== null}
             aria-describedby={
@@ -1273,14 +1522,17 @@ function CreateTransactionForm({
           )}
         </div>
         <div className="form-field">
-          <label htmlFor="create-transaction-type">New transaction type</label>
+          <label htmlFor="create-transaction-type">
+            <span className="transactions-visually-hidden">New transaction</span>{' '}
+            <span className="transactions-field-name">type</span>
+          </label>
           <select
             id="create-transaction-type"
             className="select"
             name="transaction_type"
             value={transactionType}
             onChange={(event) => handleTypeChange(event.target.value)}
-            disabled={pending}
+            disabled={pending || setupPending}
             required
             aria-invalid={typeError !== null}
             aria-describedby={
@@ -1300,7 +1552,8 @@ function CreateTransactionForm({
         </div>
         <div className="form-field">
           <label htmlFor="create-transaction-category">
-            New transaction category
+            <span className="transactions-visually-hidden">New transaction</span>{' '}
+            <span className="transactions-field-name">category</span>
           </label>
           <select
             id="create-transaction-category"
@@ -1311,7 +1564,7 @@ function CreateTransactionForm({
               setCategory(event.target.value)
               clearCreateFieldError('category')
             }}
-            disabled={pending}
+            disabled={pending || setupPending}
             required
             aria-invalid={categoryError !== null}
             aria-describedby={
@@ -1382,9 +1635,14 @@ function CreateTransactionForm({
             required
             aria-invalid={dateError !== null}
             aria-describedby={
-              dateError !== null ? 'create-transaction-date-error' : undefined
+              dateError !== null
+                ? 'create-transaction-date-error'
+                : showPlanHint
+                  ? 'create-transaction-plan-hint'
+                  : undefined
             }
           />
+          {showPlanHint && <FuturePlanHint id="create-transaction-plan-hint" />}
           {dateError !== null && (
             <ul id="create-transaction-date-error" className="field-errors">
               {fieldErrors?.date?.map((message) => (
@@ -1436,6 +1694,11 @@ export function TransactionsScreen() {
   const [categories, setCategories] = useState<Category[]>([])
   const [draft, setDraft] = useState<FilterDraft>(EMPTY_DRAFT)
   const [dateError, setDateError] = useState<string | null>(null)
+  const compact = useSyncExternalStore(subscribeToLedgerWidth, isCompactLedger)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const [searchDraft, setSearchDraft] = useState('')
+  const [searchError, setSearchError] = useState<string | null>(null)
   const [filters, setFilters] = useState<TransactionFilters>({})
   const [editingId, setEditingId] = useState<number | null>(null)
   const [updateNotice, setUpdateNotice] = useState<string | null>(null)
@@ -1443,6 +1706,8 @@ export function TransactionsScreen() {
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
+  const [setupPending, setSetupPending] = useState(false)
   const metaPromiseRef = useRef<Promise<[Account[], Category[]]> | null>(null)
   const requestSeqRef = useRef(0)
   const mountedRef = useRef(true)
@@ -1565,6 +1830,10 @@ export function TransactionsScreen() {
     }
     if (nextDraft.start !== '') next.start_date = nextDraft.start
     if (nextDraft.end !== '') next.end_date = nextDraft.end
+    // Live filter edits reuse the last applied search, never an unsaved draft.
+    if (filtersRef.current.search !== undefined) {
+      next.search = filtersRef.current.search
+    }
 
     if (
       next.start_date !== undefined &&
@@ -1585,9 +1854,45 @@ export function TransactionsScreen() {
     setFilters(next)
   }
 
+  function handleSearchSubmit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault()
+    if (searchDisabled) return
+    const trimmed = searchDraft.trim()
+    if (trimmed !== '') {
+      const validation = validateTransactionSearch(trimmed)
+      if (validation !== null) {
+        setSearchError(
+          validation === 'too_long' ? SEARCH_LIMIT_MESSAGE : SEARCH_INVALID_MESSAGE,
+        )
+        return
+      }
+    }
+    setSearchError(null)
+    const nextSearch = trimmed === '' ? undefined : trimmed
+    if (nextSearch === filtersRef.current.search) return
+    setUpdateNotice(null)
+    if (stateRef.current.status === 'ready') {
+      setRefreshing(true)
+    } else {
+      setState({ status: 'loading' })
+    }
+    const next: TransactionFilters = { ...filtersRef.current }
+    if (nextSearch === undefined) {
+      delete next.search
+    } else {
+      next.search = nextSearch
+    }
+    filtersRef.current = next
+    setFilters(next)
+  }
+
   function handleClearFilters(): void {
+    if (filtersLocked) return
+    searchInputRef.current?.focus()
     setDraft(EMPTY_DRAFT)
     setDateError(null)
+    setSearchDraft('')
+    setSearchError(null)
     setUpdateNotice(null)
     if (stateRef.current.status === 'ready') {
       setRefreshing(true)
@@ -1607,6 +1912,15 @@ export function TransactionsScreen() {
     }
     setAttempt((current) => current + 1)
   }, [])
+
+  function handleSetupAdded(item: Account | Category) {
+    const nextAccounts = 'account_type' in item ? [...accounts, item] : accounts
+    const nextCategories = 'category_type' in item ? [...categories, item] : categories
+    // Filters and transaction refreshes reuse this metadata snapshot.
+    metaPromiseRef.current = Promise.resolve([nextAccounts, nextCategories])
+    setAccounts(nextAccounts)
+    setCategories(nextCategories)
+  }
 
   const handleTransactionCreated = useCallback(() => {
     setUpdateNotice(null)
@@ -1660,8 +1974,30 @@ export function TransactionsScreen() {
     setUpdateNotice('Transaction deleted.')
   }, [])
 
-  const handleEditUpdated = useCallback((updated: Transaction) => {
+  const handleEditUpdated = useCallback((updated: Transaction, wasPlanned: boolean) => {
+    const notice = updated.is_planned
+      ? PLAN_SAVED_MESSAGE
+      : wasPlanned
+        ? 'Transaction posted.'
+        : 'Transaction updated.'
     const currentFilters = filtersRef.current
+    if (currentFilters.search !== undefined) {
+      // The browser cannot reproduce the database's collation, so let the
+      // server decide membership by refetching the applied query instead of
+      // guessing whether the edited row still matches. Focus moves to the
+      // stable heading because the row may change or disappear.
+      setEditingId(null)
+      setEditPending(false)
+      returnFocusRef.current = { kind: 'heading' }
+      setUpdateNotice(notice)
+      if (stateRef.current.status === 'ready') {
+        setRefreshing(true)
+      }
+      requestSeqRef.current += 1
+      resetTransactionsRequest()
+      setAttempt((current) => current + 1)
+      return
+    }
     const matches = transactionMatchesFilters(updated, currentFilters)
     setState((current) => {
       if (current.status !== 'ready') return current
@@ -1675,9 +2011,7 @@ export function TransactionsScreen() {
       }
       return {
         status: 'ready',
-        transactions: current.transactions.map((item) =>
-          item.id === updated.id ? updated : item,
-        ),
+        transactions: replaceTransaction(current.transactions, updated),
       }
     })
     setEditingId(null)
@@ -1685,7 +2019,7 @@ export function TransactionsScreen() {
     returnFocusRef.current = matches
       ? { kind: 'edit', id: updated.id }
       : { kind: 'heading' }
-    setUpdateNotice('Transaction updated.')
+    setUpdateNotice(notice)
   }, [])
 
   const accountById = new Map(accounts.map((account) => [account.id, account]))
@@ -1701,13 +2035,58 @@ export function TransactionsScreen() {
     state.status === 'ready' &&
     state.transactions.some((transaction) => transaction.source === 'plaid')
   const filtersLocked =
-    editPending || editingId !== null || deletePending || deletingId !== null
-  const rowLocked =
-    editPending ||
-    deletePending ||
-    refreshing ||
-    editingId !== null ||
-    deletingId !== null
+    setupPending || editPending || editingId !== null || deletePending || deletingId !== null
+  const rowLocked = filtersLocked || refreshing
+  // Invalid dates keep the last valid filters active, even when the user
+  // changes accounts. Wait for a valid range before searching or exporting.
+  const draftDateInvalid =
+    dateError !== null ||
+    (draft.start !== '' && !isStrictDate(draft.start)) ||
+    (draft.end !== '' && !isStrictDate(draft.end))
+  const searchDisabled = filtersLocked || draftDateInvalid
+  const unappliedSearch = searchDraft.trim() !== (filters.search ?? '')
+  const exportDisabled =
+    rowLocked ||
+    unappliedSearch ||
+    draftDateInvalid ||
+    state.status !== 'ready' ||
+    state.transactions.length === 0
+
+  function handleExportCsv(): void {
+    if (exportDisabled) return
+    if (state.status !== 'ready') return
+    setExportError(null)
+    let objectUrl: string | null = null
+    let anchor: HTMLAnchorElement | null = null
+    try {
+      const csv = transactionsToCsv(state.transactions, accounts, categories)
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+      objectUrl = URL.createObjectURL(blob)
+      anchor = document.createElement('a')
+      anchor.href = objectUrl
+      anchor.download = CSV_FILENAME
+      document.body.appendChild(anchor)
+      anchor.click()
+    } catch {
+      setExportError(EXPORT_FAILURE_MESSAGE)
+    } finally {
+      if (anchor !== null) anchor.remove()
+      if (objectUrl !== null) {
+        // Give the browser one task to start the native download before the
+        // object URL is revoked. The browser alone decides whether a file is
+        // written to disk, so no saved-to-disk claim is made.
+        const url = objectUrl
+        window.setTimeout(() => {
+          URL.revokeObjectURL(url)
+        }, 0)
+      }
+    }
+  }
+  const searchApplied = filters.search !== undefined
+  const filterCount = Object.values(draft).filter(Boolean).length
+  const showFilters = !compact || filtersOpen || draftDateInvalid
+  const hasQueryContext = filterCount > 0 || searchApplied
+  const clearAllVisible = hasQueryContext || searchDraft.trim() !== ''
 
   return (
     <div className="screen">
@@ -1715,10 +2094,36 @@ export function TransactionsScreen() {
         <h2 ref={headingRef} tabIndex={-1}>
           Transactions
         </h2>
-        <a className="btn btn-secondary" href="#transaction-create-heading">
-          Add transaction
-        </a>
+        <div className="transactions-header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleExportCsv}
+            disabled={exportDisabled}
+            aria-describedby="transactions-export-hint"
+          >
+            Export CSV
+          </button>
+          <a className="btn transactions-add" href="#transaction-create-heading">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+              <path d="M8 2v12M2 8h12" />
+            </svg>
+            Add transaction
+          </a>
+        </div>
       </header>
+      <p
+        id="transactions-export-hint"
+        className="field-hint transactions-export-hint"
+      >
+        {unappliedSearch && 'Apply your search before exporting. '}
+        CSV includes only the results shown. Keep it private.
+      </p>
+      {exportError !== null && (
+        <div className="error-summary" role="alert">
+          {exportError}
+        </div>
+      )}
       <div className="transactions-layout">
         <section
           className="transactions-history"
@@ -1742,100 +2147,179 @@ export function TransactionsScreen() {
                 Finish or cancel your deletion to change filters.
               </p>
             )}
-            <div className="form-field">
-              <label htmlFor="transactions-account">Account</label>
-              <select
-                id="transactions-account"
-                className="select"
-                name="account"
-                value={draft.account}
-                onChange={(event) => handleDraftChange({ account: event.target.value })}
-                disabled={filtersLocked}
+            <div className="transactions-tools">
+              <form
+                className="transaction-search"
+                onSubmit={handleSearchSubmit}
+                noValidate
               >
-                <option value="">All</option>
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-field">
-              <label htmlFor="transactions-category">Category</label>
-              <select
-                id="transactions-category"
-                className="select"
-                name="category"
-                value={draft.category}
-                onChange={(event) =>
-                  handleDraftChange({ category: event.target.value })
-                }
-                disabled={filtersLocked}
-              >
-                <option value="">All</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-field">
-              <label aria-hidden="true">Transaction type</label>
-              <SegmentedControl
-                options={TYPE_FILTER_OPTIONS}
-                value={draft.type}
-                onValueChange={(value) => handleDraftChange({ type: value })}
-                label="Transaction type"
-                disabled={filtersLocked}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="transactions-start">Start date</label>
-              <input
-                id="transactions-start"
-                className="input"
-                type="date"
-                name="start_date"
-                value={draft.start}
-                onChange={(event) => handleDraftChange({ start: event.target.value })}
-                disabled={filtersLocked}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="transactions-end">End date</label>
-              <input
-                id="transactions-end"
-                className="input"
-                type="date"
-                name="end_date"
-                value={draft.end}
-                onChange={(event) => handleDraftChange({ end: event.target.value })}
-                disabled={filtersLocked}
-                aria-invalid={dateError !== null}
-                aria-describedby={
-                  dateError !== null ? 'transactions-end-date-error' : undefined
-                }
-              />
-              {dateError !== null && (
-                <p id="transactions-end-date-error" className="field-errors" role="alert">
-                  {dateError}
-                </p>
+                <label className="transactions-visually-hidden" htmlFor="transactions-search">
+                  Search
+                </label>
+                <input
+                  ref={searchInputRef}
+                  id="transactions-search"
+                  className="input"
+                  type="search"
+                  name="search"
+                  autoComplete="off"
+                  placeholder={
+                    compact ? 'Note or merchant' : 'Search notes and bank descriptions'
+                  }
+                  value={searchDraft}
+                  onChange={(event) => {
+                    setSearchDraft(event.target.value)
+                    if (searchError !== null) setSearchError(null)
+                  }}
+                  disabled={filtersLocked}
+                  aria-invalid={searchError !== null}
+                  aria-describedby={
+                    searchError !== null ? SEARCH_ERROR_ID : SEARCH_HINT_ID
+                  }
+                />
+                <button
+                  type="submit"
+                  className="btn transactions-search-submit"
+                  disabled={searchDisabled}
+                >
+                  Search
+                </button>
+                <span id={SEARCH_HINT_ID} className="transactions-visually-hidden">
+                  {SEARCH_HINT}
+                </span>
+                {searchError !== null && (
+                  <ul id={SEARCH_ERROR_ID} className="field-errors" role="alert">
+                    <li>{searchError}</li>
+                  </ul>
+                )}
+              </form>
+              {compact && (
+                <button
+                  type="button"
+                  className="btn btn-secondary transactions-filter-toggle"
+                  aria-expanded={showFilters}
+                  aria-controls="transactions-advanced"
+                  aria-label={filterCount > 0 ? `Filters, ${filterCount} active` : 'Filters'}
+                  aria-describedby={dateError ? 'transactions-end-date-error' : undefined}
+                  onClick={() => setFiltersOpen(!filtersOpen)}
+                  disabled={filtersLocked || draftDateInvalid}
+                >
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+                    <path d="M2 5h3m3 0h6M2 11h6m3 0h3" />
+                    <circle cx="6.5" cy="5" r="1.5" />
+                    <circle cx="9.5" cy="11" r="1.5" />
+                  </svg>
+                  Filters
+                  {filterCount > 0 && (
+                    <span className="transactions-filter-count">{filterCount}</span>
+                  )}
+                  <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+                    <path d="m2 4 4 4 4-4" />
+                  </svg>
+                </button>
+              )}
+              {clearAllVisible && (
+                <button
+                  type="button"
+                  className="btn transactions-clear-filters"
+                  onClick={handleClearFilters}
+                  disabled={filtersLocked}
+                >
+                  Clear all filters
+                </button>
               )}
             </div>
-            {hasActiveFilters(draft) && (
-              <button
-                type="button"
-                className="btn transactions-clear-filters"
-                onClick={handleClearFilters}
-                disabled={filtersLocked}
-              >
-                Clear all filters
-              </button>
-            )}
+            <div
+              id="transactions-advanced"
+              className="transactions-advanced"
+              hidden={!showFilters}
+            >
+              <div className="form-field">
+                <label htmlFor="transactions-account">Account</label>
+                <select
+                  id="transactions-account"
+                  className="select"
+                  name="account"
+                  value={draft.account}
+                  onChange={(event) => handleDraftChange({ account: event.target.value })}
+                  disabled={filtersLocked}
+                >
+                  <option value="">All</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label htmlFor="transactions-category">Category</label>
+                <select
+                  id="transactions-category"
+                  className="select"
+                  name="category"
+                  value={draft.category}
+                  onChange={(event) =>
+                    handleDraftChange({ category: event.target.value })
+                  }
+                  disabled={filtersLocked}
+                >
+                  <option value="">All</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label aria-hidden="true">Transaction type</label>
+                <SegmentedControl
+                  options={TYPE_FILTER_OPTIONS}
+                  value={draft.type}
+                  onValueChange={(value) => handleDraftChange({ type: value })}
+                  label="Transaction type"
+                  disabled={filtersLocked}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="transactions-start">Start date</label>
+                <input
+                  id="transactions-start"
+                  className="input"
+                  type="date"
+                  name="start_date"
+                  value={draft.start}
+                  onChange={(event) => handleDraftChange({ start: event.target.value })}
+                  disabled={filtersLocked}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="transactions-end">End date</label>
+                <input
+                  id="transactions-end"
+                  className="input"
+                  type="date"
+                  name="end_date"
+                  value={draft.end}
+                  onChange={(event) => handleDraftChange({ end: event.target.value })}
+                  disabled={filtersLocked}
+                  aria-invalid={dateError !== null}
+                  aria-describedby={
+                    dateError !== null ? 'transactions-end-date-error' : undefined
+                  }
+                />
+                {dateError !== null && (
+                  <p id="transactions-end-date-error" className="field-errors" role="alert">
+                    {dateError}
+                  </p>
+                )}
+              </div>
+            </div>
           </section>
           {state.status === 'ready' && state.transactions.length > 0 && (
             <ResultSummary
+              compact={compact}
               transactions={state.transactions}
               syncPendingAccountIds={syncPendingAccountIds}
             />
@@ -1871,7 +2355,7 @@ export function TransactionsScreen() {
           )}
           {state.status === 'ready' &&
             (state.transactions.length === 0 ? (
-              hasActiveFilters(draft) ? (
+              hasQueryContext ? (
                 <p className="empty-state transactions-empty">
                   No matches for these filters. Try clearing or changing a filter.
                 </p>
@@ -1902,6 +2386,7 @@ export function TransactionsScreen() {
                             transaction={transaction}
                             accounts={accounts}
                             categories={categories}
+                            syncPendingAccountIds={syncPendingAccountIds}
                             onCancel={() => handleEditCancel(transaction.id)}
                             onUpdated={handleEditUpdated}
                             onPendingChange={handleEditPendingChange}
@@ -1911,7 +2396,7 @@ export function TransactionsScreen() {
                             key={transaction.id}
                             transaction={transaction}
                             accountName={accountById.get(transaction.account)?.name}
-                            categoryName={categoryById.get(transaction.category)?.name}
+                            categoryName={categoryById.get(reportingCategory(transaction))?.name}
                             onCancel={() => handleDeleteCancel(transaction.id)}
                             onDeleted={handleDeleteDeleted}
                             onPendingChange={handleDeletePendingChange}
@@ -1939,6 +2424,10 @@ export function TransactionsScreen() {
           accounts={accounts}
           categories={categories}
           setupLoaded={state.status === 'ready'}
+          setupPending={setupPending}
+          setupRefreshing={refreshing}
+          onSetupPendingChange={setSetupPending}
+          onSetupAdded={handleSetupAdded}
           onCreated={handleTransactionCreated}
           submitLocked={filtersLocked}
         />

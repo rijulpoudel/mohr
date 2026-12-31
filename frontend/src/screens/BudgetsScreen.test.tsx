@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetBudgetsRequest } from '../api/budgets'
 import { resetCategoriesRequest } from '../api/categories'
 import {
@@ -308,6 +308,21 @@ describe('budgets list', () => {
     expect(within(items[3]).getByText('-$25.00')).toBeInTheDocument()
   })
 
+  it('explains negative spending when refunds exceed purchases for a category', async () => {
+    installFetchMock(
+      authenticatedBudgetsHandler(() =>
+        jsonResponse([budgetFixture({ spent: '-25.00', remaining: '325.00' })]),
+      ),
+    )
+    renderApp('/budgets')
+    const item = await screen.findByRole('listitem')
+    expect(item).toHaveTextContent('-$25.00')
+    expect(item).toHaveTextContent('$325.00')
+    expect(item).toHaveTextContent('Refunds exceeded purchases this month.')
+    expect(item).not.toHaveTextContent('Overspent')
+    expect(item.querySelector('.budget-use-bar')).toBeNull()
+  })
+
   it('marks only a genuinely negative remaining as overspent, not negative zero or positive', async () => {
     installFetchMock(
       authenticatedBudgetsHandler(() =>
@@ -538,8 +553,10 @@ describe('budgets list', () => {
     expect(await screen.findByText('Loading your budgets…')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('link', { name: 'Accounts' }))
+    // The loading heading is replaced when the Accounts page is ready.
+    await screen.findByText(/No accounts yet/)
     expect(
-      await screen.findByRole('heading', { name: 'Accounts' }),
+      screen.getByRole('heading', { name: 'Accounts' }),
     ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/accounts')
 
@@ -592,6 +609,74 @@ describe('budgets list', () => {
 })
 
 describe('budget month filter', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('selects the local reporting month and preserves a manual draft month', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2027-01-01T02:00:00Z'))
+    const options = Intl.DateTimeFormat().resolvedOptions()
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ ...options, timeZone: 'America/Chicago' })
+    installFetchMock(
+      authenticatedBudgetsHandler(() =>
+        jsonResponse([
+          budgetFixture({
+            id: 2,
+            month: '2027-01-01',
+            budgeted: '200.00',
+            spent: '5.00',
+            remaining: '195.00',
+          }),
+          budgetFixture({
+            id: 1,
+            month: '2026-12-01',
+            budgeted: '200.00',
+            spent: '150.00',
+            remaining: '50.00',
+          }),
+        ]),
+      ),
+    )
+    renderApp('/budgets')
+
+    expect(await screen.findAllByRole('listitem')).toHaveLength(2)
+    const filter = screen.getByLabelText('Budget month')
+    const draft = screen.getByLabelText('Month')
+    fireEvent.click(screen.getByRole('button', { name: 'This month' }))
+    expect(filter).toHaveValue('2026-12')
+    expect(draft).toHaveValue('2026-12')
+    const december = within(screen.getByRole('listitem'))
+    expect(december.getByText('December 2026')).toBeInTheDocument()
+    expect(december.getByText('$150.00')).toBeInTheDocument()
+    expect(december.getByText('$50.00')).toBeInTheDocument()
+
+    fireEvent.change(draft, { target: { value: '2026-11' } })
+    fireEvent.change(filter, { target: { value: '2027-01' } })
+    const january = within(screen.getByRole('listitem'))
+    expect(january.getByText('January 2027')).toBeInTheDocument()
+    expect(january.getByText('$5.00')).toBeInTheDocument()
+    expect(january.getByText('$195.00')).toBeInTheDocument()
+    expect(draft).toHaveValue('2026-11')
+  })
+
+  it('removes the missing month error when a filter fills an untouched draft', async () => {
+    installFetchMock(authenticatedBudgetsHandler(() => jsonResponse([])))
+    renderApp('/budgets')
+    await screen.findByText(/no budgets exist yet/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Create budget' }))
+    const draft = screen.getByLabelText('Month')
+    expect(draft).toHaveAttribute('aria-invalid', 'true')
+
+    fireEvent.change(screen.getByLabelText('Budget month'), {
+      target: { value: '2027-02' },
+    })
+    expect(draft).toHaveValue('2027-02')
+    expect(draft).toHaveAttribute('aria-invalid', 'false')
+  })
+
   it('filters loaded budgets by exact month, shows a friendly empty state, and restores all months on clear with no requests', async () => {
     const mock = installFetchMock(
       authenticatedBudgetsHandler(() => jsonResponse(serverOrderedBudgets()), {
@@ -608,11 +693,11 @@ describe('budget month filter', () => {
       'aria-describedby',
       'budget-filter-month-help',
     )
-    expect(
-      screen.getByText('Clear the month to show budgets for all months.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Showing all months.')).toBeInTheDocument()
 
     fireEvent.change(filter, { target: { value: '2026-09' } })
+    expect(filter).toHaveAccessibleDescription('Clear the month to show budgets for all months.')
+    expect(screen.queryByText('Showing all months.')).not.toBeInTheDocument()
 
     const september = screen.getAllByRole('listitem')
     expect(september).toHaveLength(1)
@@ -634,6 +719,7 @@ describe('budget month filter', () => {
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
 
     fireEvent.change(filter, { target: { value: '' } })
+    expect(filter).toHaveAccessibleDescription('Showing all months.')
     const restored = screen.getAllByRole('listitem')
     expect(restored).toHaveLength(3)
     expect(within(restored[0]).getByText('October 2026')).toBeInTheDocument()
@@ -746,6 +832,11 @@ describe('budgets workspace shell', () => {
     expect(within(collection).getAllByRole('listitem')).toHaveLength(3)
 
     const addHeading = screen.getByRole('heading', { name: 'Add budget' })
+    expect(addHeading).toHaveAttribute('id', 'budget-create-heading')
+    expect(addHeading).toHaveAttribute('tabindex', '-1')
+    expect(
+      within(header as HTMLElement).getByRole('link', { name: 'Add budget' }),
+    ).toHaveAttribute('href', '#budget-create-heading')
     expect(
       collection.compareDocumentPosition(addHeading) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -754,6 +845,20 @@ describe('budgets workspace shell', () => {
 })
 
 describe('budget creation form', () => {
+  it('shows a saved category of 100 Unicode code points in budgets and choices', async () => {
+    const name = 'x'.repeat(99) + '💰'
+    installFetchMock(
+      authenticatedBudgetsHandler(() => jsonResponse([budgetFixture()]), {
+        categories: [categoryFixture({ name })],
+      }),
+    )
+    renderApp('/budgets')
+
+    expect(await screen.findByRole('option', { name })).toBeInTheDocument()
+    const list = screen.getByRole('region', { name: 'Category budgets' })
+    expect(within(list).getByText(name)).toBeInTheDocument()
+  })
+
   it('renders an accessible Add budget form after the list offering only active expense categories', async () => {
     installFetchMock(
       authenticatedBudgetsHandler(() => jsonResponse([]), {
@@ -1632,9 +1737,7 @@ describe('budget inline editing controls', () => {
       budgetActionButton('edit', 10),
     ).toHaveFocus()
     expect(screen.getByLabelText('Budget month')).toBeEnabled()
-    expect(
-      screen.getByText('Clear the month to show budgets for all months.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Showing all months.')).toBeInTheDocument()
     expect(calls(mock, '/api/budgets/10/', 'PATCH')).toHaveLength(0)
     expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
   })

@@ -117,6 +117,9 @@ function authenticatedHandler(
   }> = {},
 ) {
   return (url: string, init?: RequestInit) => {
+    if (url === '/api/plaid/configuration/') {
+      return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
+    }
     if (url === '/api/auth/me/') {
       return jsonResponse({ id: 1, email: 'student@example.com' })
     }
@@ -381,8 +384,8 @@ describe('connect bank exchange and first sync', () => {
     await openLinkViaButton()
     linkSuccess()
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      /Still importing/,
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(/Still importing/),
     )
     expect(screen.queryByText(/Bank connected/)).not.toBeInTheDocument()
   })
@@ -398,8 +401,8 @@ describe('connect bank exchange and first sync', () => {
     await openLinkViaButton()
     linkSuccess()
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      /Importing your bank data/,
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(/Importing your bank data/),
     )
     expect(screen.getByRole('button', { name: 'Connect a bank' })).toBeDisabled()
 
@@ -424,8 +427,8 @@ describe('connect bank exchange and first sync', () => {
     await openLinkViaButton()
     linkSuccess()
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      /Still importing/,
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(/Still importing/),
     )
     expect(screen.getByRole('button', { name: 'Connect a bank' })).toBeEnabled()
   })

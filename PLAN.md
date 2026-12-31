@@ -7,8 +7,12 @@
 - v0.1 (manual tracking MVP) is complete and preserved unchanged below as
   the historical contract. The live preview runbook is in
   `docs/deployment.md`.
-- Active work is the bounded v0.2 Plaid Sandbox milestone, defined in the
-  v0.2 section below and frozen in `docs/plaid.md`.
+- The bounded v0.2 Plaid Sandbox milestone is complete and preserved below as
+  the historical contract, frozen in `docs/plaid.md`.
+- Active work is the bounded v0.3 private Production Plaid pilot, defined in
+  the v0.3 section below and frozen in `docs/plaid-production-pilot.md`. Its
+  real-provider, deployed, and bank acceptance remains pending user
+  configuration and consent.
 - Current visual rules live in `DESIGN.md`; the older MVP-era styling notes
   below are historical and no longer describe the app.
 
@@ -120,7 +124,7 @@ These features remain out until the core ledger, ownership rules, tests, and dep
 - React
 - TypeScript
 - Vite
-- A minimal dark interface with one accent color: `#5eead4`
+- Paper and Ink themes with an original mohar mark, described in [DESIGN.md](DESIGN.md)
 
 ### Delivery
 
@@ -332,6 +336,44 @@ owned-account transfer or credit-card payment moves account balances without
 inflating income, spending, budgets, or Cash Flow, while the v0.1/v0.2
 ledger, opening-balance anchor, and ownership rules stay unchanged. The
 separately reviewed Q03 slice implements user-confirmed transfers and card
-payments, their reporting exclusions, and balance invariance. Refund
-subtraction is contract for a later slice and is not implemented by Q03.
+payments, their reporting exclusions, and balance invariance. Issue #133
+adds user-confirmed refunds that reduce spending and budget use in their
+posting month without changing account balances.
 Safe-to-spend is part of neither the contract nor Q03.
+
+## v0.3 private Production Plaid pilot (active)
+
+[Issue 117](https://github.com/rijulpoudel/mohr/issues/117) covers one owner
+connecting their own bank in a private HTTPS deployment. Mohr requests
+read-only Transactions access. The [operator runbook](docs/plaid-production-pilot.md)
+defines the activation and recovery steps.
+
+- Production stays off by default. It requires both Plaid enable flags,
+  production Django settings with debug off, one designated owner and one
+  approved HTTPS `/connections` redirect.
+- Sandbox and Production use separate deployments and databases. Connection
+  and exchange-handle rows carry their environment. Existing rows remain
+  Sandbox. Stored-token operations check environment and pilot ownership
+  before decryption or provider calls.
+- The initial Link lease prevents simultaneous starts. The local cap defaults
+  to one Item and counts disconnected Items. An existing connection can be
+  repaired at capacity.
+- The Connections page identifies the environment and explains consent.
+  Initial and update Link use the same callback. OAuth returns resume once
+  in the original session, with a short-lived encrypted token on the server.
+  The webhook URL comes from the approved origin.
+- The authenticated `GET /api/plaid/configuration/` reports environment,
+  eligibility and cap. `plaid_preflight` checks local readiness without
+  mutations or provider calls.
+
+Code review and offline tests come first. Live acceptance remains pending
+the private deployment, verified provider settings and explicit owner consent.
+Additional owners, banks, Plaid products, household budgets, multiple currencies,
+AI advice, billing and self-host packaging remain outside this pilot.
+
+## After v0.3 (planned)
+
+Evaluate the private pilot before expanding bank access. The ledger work
+above and optional Google sign-in remain separate from Plaid consent.
+Safe-to-spend and other product expansions require a dedicated issue and
+an updated plan.

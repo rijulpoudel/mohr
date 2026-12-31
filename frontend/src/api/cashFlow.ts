@@ -1,6 +1,7 @@
 // Shared month-key validator reused from the budget module.
 import { isValidBudgetMonth } from '../format/month'
 import { isDecimalString } from '../format/money'
+import { isValidAccountOrCategoryName } from '../format/name'
 import { apiFetch } from './client'
 import { ApiError } from './types'
 
@@ -73,16 +74,13 @@ function isNonNegativeDecimalString(value: unknown): value is string {
   return isDecimalString(value) && !value.startsWith('-')
 }
 
-function parseCategory(value: unknown): CashFlowCategory | null {
+function parseCategory(value: unknown, side: 'income' | 'expense'): CashFlowCategory | null {
   if (!isRecord(value) || !hasExactKeys(value, CATEGORY_KEYS)) return null
   const { category_id, category_name, amount, transaction_count } = value
   if (!isPositiveInteger(category_id)) return null
-  if (typeof category_name !== 'string' || category_name.length === 0) {
-    return null
-  }
-  if (category_name.length > 100) return null
-  if (category_name.trim().length === 0) return null
-  if (!isNonNegativeDecimalString(amount)) return null
+  if (!isValidAccountOrCategoryName(category_name)) return null
+  if (!isDecimalString(amount)) return null
+  if (side === 'income' && amount.startsWith('-')) return null
   if (!isNonNegativeInteger(transaction_count)) return null
   return {
     category_id,
@@ -92,11 +90,14 @@ function parseCategory(value: unknown): CashFlowCategory | null {
   }
 }
 
-function parseCategoryList(value: unknown): CashFlowCategory[] | null {
+function parseCategoryList(
+  value: unknown,
+  side: 'income' | 'expense',
+): CashFlowCategory[] | null {
   if (!Array.isArray(value)) return null
   const categories: CashFlowCategory[] = []
   for (const item of value) {
-    const category = parseCategory(item)
+    const category = parseCategory(item, side)
     if (category === null) return null
     categories.push(category)
   }
@@ -125,12 +126,13 @@ export function parseCashFlowSummary(
   } = payload
   if (!isMonthEcho(month) || month !== requestedMonth) throw malformed()
   if (!isNonNegativeDecimalString(income)) throw malformed()
-  if (!isNonNegativeDecimalString(expenses)) throw malformed()
+  // Refunds posted this month can exceed its purchases.
+  if (!isDecimalString(expenses)) throw malformed()
   if (!isDecimalString(net)) throw malformed()
   if (!isNonNegativeInteger(transaction_count)) throw malformed()
-  const parsedIncomeCategories = parseCategoryList(income_categories)
+  const parsedIncomeCategories = parseCategoryList(income_categories, 'income')
   if (parsedIncomeCategories === null) throw malformed()
-  const parsedExpenseCategories = parseCategoryList(expense_categories)
+  const parsedExpenseCategories = parseCategoryList(expense_categories, 'expense')
   if (parsedExpenseCategories === null) throw malformed()
   return {
     month,

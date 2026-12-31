@@ -186,12 +186,10 @@ def google_callback(request):
         return _finish_google_flow("/login?google=failed")
 
     state = _single_param(request, "state", google.MAX_STATE_LENGTH)
-    code = _single_param(request, "code", google.MAX_CODE_LENGTH)
-    if state is None or code is None:
-        return _finish_google_flow("/login?google=failed")
-
+    # A cancellation completes the matching attempt, even without a code.
     flow = google.consume_flow(request, state)
-    if flow is None:
+    code = _single_param(request, "code", google.MAX_CODE_LENGTH)
+    if flow is None or "error" in request.GET or code is None:
         return _finish_google_flow("/login?google=failed")
 
     try:

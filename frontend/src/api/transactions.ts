@@ -1,3 +1,4 @@
+import { reportingTimeZone } from '../format/reporting'
 import { getCsrfToken } from './auth'
 import { apiFetch, decodeNoContent } from './client'
 import { ApiError } from './types'
@@ -18,9 +19,11 @@ export interface Transaction {
   note: string
   source: 'manual' | 'plaid'
   provider_name: string
+  is_planned: boolean
   is_pending: boolean
   is_pending_initial_import: boolean
   is_transfer: boolean
+  refund_category: number | null
   created_at: string
   updated_at: string
 }
@@ -31,6 +34,29 @@ export interface TransactionFilters {
   transaction_type?: TransactionType
   start_date?: string
   end_date?: string
+  search?: string
+}
+
+// The backend caps `search` at 200 characters, trims the edges, and rejects NUL
+// and unpaired surrogate input with a field error. A pure validator keeps the
+// screen's field message and the query builder agreeing on what is invalid.
+export const SEARCH_MAX_LENGTH = 200
+
+export type TransactionSearchError = 'too_long' | 'invalid_characters'
+
+const LONE_SURROGATE_PATTERN = /[\uD800-\uDFFF]/u
+
+export function validateTransactionSearch(
+  value: unknown,
+): TransactionSearchError | null {
+  if (typeof value !== 'string') return 'invalid_characters'
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+  if (trimmed.includes('\u0000') || LONE_SURROGATE_PATTERN.test(trimmed)) {
+    return 'invalid_characters'
+  }
+  if (Array.from(trimmed).length > SEARCH_MAX_LENGTH) return 'too_long'
+  return null
 }
 
 export interface TransactionInput {
@@ -49,7 +75,9 @@ export interface TransactionPatch {
   amount?: string
   date?: string
   note?: string
+  is_planned?: boolean
   is_transfer?: boolean
+  refund_category?: number | null
 }
 
 // Mirrors backend/transactions/serializers.py TransactionSerializer.Meta.fields.
@@ -63,9 +91,11 @@ const TRANSACTION_KEYS = [
   'note',
   'source',
   'provider_name',
+  'is_planned',
   'is_pending',
   'is_pending_initial_import',
   'is_transfer',
+  'refund_category',
   'created_at',
   'updated_at',
 ] as const
@@ -85,6 +115,7 @@ const FILTER_KEYS = [
   'transaction_type',
   'start_date',
   'end_date',
+  'search',
 ] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -136,9 +167,11 @@ function parseTransaction(value: unknown): Transaction | null {
     note,
     source,
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   } = value
@@ -155,12 +188,24 @@ function parseTransaction(value: unknown): Transaction | null {
   if (!isCalendarDate(date)) return null
   if (typeof note !== 'string') return null
   if (typeof source !== 'string' || !TRANSACTION_SOURCES.has(source)) return null
-  if (typeof provider_name !== 'string' || provider_name.length > 200) {
+  // Django counts Unicode code points. An emoji can use two UTF-16 units.
+  if (typeof provider_name !== 'string' || Array.from(provider_name).length > 200) {
     return null
   }
+  if (typeof is_planned !== 'boolean') return null
+  if (is_planned && source !== 'manual') return null
   if (typeof is_pending !== 'boolean') return null
   if (typeof is_pending_initial_import !== 'boolean') return null
   if (typeof is_transfer !== 'boolean') return null
+  if (
+    refund_category !== null &&
+    (!isPositiveInteger(refund_category) ||
+      transaction_type !== 'income' ||
+      is_transfer ||
+      is_planned)
+  ) {
+    return null
+  }
   if (source === 'manual' && (provider_name !== '' || is_pending !== false)) {
     return null
   }
@@ -176,9 +221,11 @@ function parseTransaction(value: unknown): Transaction | null {
     note,
     source: source as 'manual' | 'plaid',
     provider_name,
+    is_planned,
     is_pending,
     is_pending_initial_import,
     is_transfer,
+    refund_category,
     created_at,
     updated_at,
   }
@@ -216,6 +263,10 @@ function buildTransactionQuery(filters: TransactionFilters): string {
     } else if (key === 'start_date' || key === 'end_date') {
       if (!isCalendarDate(value)) throw invalid()
       params.append(key, value)
+    } else if (key === 'search') {
+      if (validateTransactionSearch(value) !== null) throw invalid()
+      const trimmed = (value as string).trim()
+      if (trimmed !== '') params.append(key, trimmed)
     }
   }
   const query = params.toString()
@@ -299,7 +350,11 @@ export async function createTransaction(
   })
   return apiFetch(
     '/api/transactions/',
-    { method: 'POST', headers: { 'X-CSRFToken': token }, body },
+    {
+      method: 'POST',
+      headers: { 'X-CSRFToken': token, 'X-Mohr-Time-Zone': reportingTimeZone() },
+      body,
+    },
     parseTransactionWithStatus(201),
   )
 }
@@ -318,13 +373,15 @@ export async function updateTransaction(
   if (patch.amount !== undefined) body.amount = patch.amount
   if (patch.date !== undefined) body.date = patch.date
   if (patch.note !== undefined) body.note = patch.note
+  if (patch.is_planned !== undefined) body.is_planned = patch.is_planned
   if (patch.is_transfer !== undefined) body.is_transfer = patch.is_transfer
+  if (patch.refund_category !== undefined) body.refund_category = patch.refund_category
   const token = await getCsrfToken()
   return apiFetch(
     `/api/transactions/${transactionId}/`,
     {
       method: 'PATCH',
-      headers: { 'X-CSRFToken': token },
+      headers: { 'X-CSRFToken': token, 'X-Mohr-Time-Zone': reportingTimeZone() },
       body: JSON.stringify(body),
     },
     parseUpdatedTransaction(transactionId),

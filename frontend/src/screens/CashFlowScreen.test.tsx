@@ -15,6 +15,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -90,7 +91,7 @@ function metricValue(label: string): string {
 }
 
 describe('cash flow navigation', () => {
-  it('shows the Cash Flow link directly after Dashboard with aria-current on /cash-flow', async () => {
+  it('shows the Cash Flow link after Budgets with aria-current on /cash-flow', async () => {
     installFetchMock(
       authenticatedHandler(() => jsonResponse(cashFlowFixture())),
     )
@@ -100,12 +101,12 @@ describe('cash flow navigation', () => {
     const links = within(nav).getAllByRole('link')
     expect(links.map((link) => link.textContent)).toEqual([
       'Dashboard',
-      'Cash Flow',
-      'Accounts',
-      'Connections',
-      'Categories',
       'Transactions',
       'Budgets',
+      'Cash Flow',
+      'Accounts',
+      'Categories',
+      'Connections',
       'Download data',
     ])
     expect(within(nav).getByRole('link', { name: 'Cash Flow' })).toHaveAttribute(
@@ -119,6 +120,22 @@ describe('cash flow navigation', () => {
 })
 
 describe('cash flow screen states', () => {
+  it('shows an expense category of 100 Unicode code points in Cash Flow', async () => {
+    const name = 'x'.repeat(99) + '💰'
+    const expense = categoryFixture({
+      category_id: 3,
+      category_name: name,
+      amount: '500.00',
+      transaction_count: 6,
+    })
+    const summary = cashFlowFixture({ expense_categories: [expense] })
+    installFetchMock(authenticatedHandler(() => jsonResponse(summary)))
+    renderApp('/cash-flow')
+
+    const spending = await screen.findByRole('region', { name: 'Money out by category' })
+    expect(within(spending).getByText(name)).toBeInTheDocument()
+  })
+
   it('flags a broken bank connection beside the saved cash-flow numbers', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/auth/me/') {
@@ -169,6 +186,57 @@ describe('cash flow screen states', () => {
     expect(
       calls(mock, '/api/cash-flow/summary/?month=2026-09'),
     ).toHaveLength(1)
+  })
+
+  it('keeps small income shares distinct from zero and the full total', async () => {
+    const summary = cashFlowFixture({
+      income: '6481.75',
+      net: '5981.75',
+      income_categories: [
+        categoryFixture({ amount: '6460.00' }),
+        categoryFixture({
+          category_id: 2,
+          category_name: 'Interest',
+          amount: '21.75',
+          transaction_count: 1,
+        }),
+      ],
+    })
+    installFetchMock(authenticatedHandler(() => jsonResponse(summary)))
+    renderApp('/cash-flow')
+
+    const panel = await screen.findByRole('region', { name: 'Money in by category' })
+    const [salary, interest] = within(panel).getAllByRole('listitem')
+    expect(within(salary).getByText('>99% of money in')).toBeInTheDocument()
+    expect(within(interest).getByText('<1% of money in')).toBeInTheDocument()
+    expect(interest).toHaveTextContent('$21.75')
+    const bars = panel.querySelectorAll<HTMLElement>('.cash-flow-category-fill')
+    expect(Number.parseFloat(bars[0].style.width)).toBeCloseTo(99.6644, 3)
+    expect(Number.parseFloat(bars[1].style.width)).toBeCloseTo(0.3355, 3)
+  })
+
+  it('shows zero and full income shares exactly when one category makes up all income', async () => {
+    const summary = cashFlowFixture({
+      income_categories: [
+        categoryFixture({ amount: '2000.00' }),
+        categoryFixture({
+          category_id: 2,
+          category_name: 'Interest',
+          amount: '0.00',
+          transaction_count: 1,
+        }),
+      ],
+    })
+    installFetchMock(authenticatedHandler(() => jsonResponse(summary)))
+    renderApp('/cash-flow')
+
+    const panel = await screen.findByRole('region', { name: 'Money in by category' })
+    const [salary, interest] = within(panel).getAllByRole('listitem')
+    expect(within(salary).getByText('100% of money in')).toBeInTheDocument()
+    expect(within(interest).getByText('0% of money in')).toBeInTheDocument()
+    const bars = panel.querySelectorAll<HTMLElement>('.cash-flow-category-fill')
+    expect(bars[0].style.width).toBe('100%')
+    expect(bars[1].style.width).toBe('0%')
   })
 
   it('renders the three metrics, comparison, categories, note, and ledger link from the payload', async () => {
@@ -507,6 +575,68 @@ describe('cash flow screen states', () => {
 })
 
 describe('cash flow money-out composition', () => {
+  it('shows a later refund as negative spending and a positive net flow', async () => {
+    installFetchMock(
+      authenticatedHandler(() =>
+        jsonResponse(cashFlowFixture({
+          income: '0.00',
+          expenses: '-25.00',
+          net: '25.00',
+          transaction_count: 1,
+          income_categories: [],
+          expense_categories: [
+            categoryFixture({
+              category_name: 'Shoes',
+              amount: '-25.00',
+              transaction_count: 1,
+            }),
+          ],
+        })),
+      ),
+    )
+    renderApp('/cash-flow')
+    const region = await screen.findByRole('region', { name: 'Money out by category' })
+    expect(metricValue('Money in')).toContain('$0.00')
+    expect(metricValue('Money out')).toContain('-$25.00')
+    expect(metricValue('Net flow')).toContain('$25.00')
+    expect(region).toHaveTextContent(/refunds exceeded purchases/i)
+    const item = within(region).getByRole('listitem')
+    expect(item).toHaveTextContent('Shoes')
+    expect(item).toHaveTextContent('-$25.00')
+    expect(item).toHaveTextContent('1 transaction')
+    expect(region).not.toHaveTextContent('%')
+    expect(screen.queryByRole('region', { name: 'Money in vs money out' })).toBeNull()
+  })
+
+  it.each([
+    { refund: '-25.00', expenses: '55.00', net: '1945.00' },
+    { refund: '-80.00', expenses: '0.00', net: '2000.00' },
+  ])('preserves mixed signed categories when net spending is $expenses', async ({ refund, expenses, net }) => {
+    installFetchMock(
+      authenticatedHandler(() =>
+        jsonResponse(cashFlowFixture({
+          expenses,
+          net,
+          expense_categories: [
+            categoryFixture({ category_id: 3, category_name: 'Food', amount: '80.00' }),
+            categoryFixture({ category_id: 4, category_name: 'Shoes', amount: refund }),
+          ],
+        })),
+      ),
+    )
+    renderApp('/cash-flow')
+    const region = await screen.findByRole('region', { name: 'Money out by category' })
+    const items = within(region).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent('$80.00')
+    expect(items[1]).toHaveTextContent(`-$${refund.slice(1)}`)
+    expect(region).toHaveTextContent(`Total $${expenses}`)
+    expect(region).not.toHaveTextContent('%')
+    expect(region.querySelector('.cash-flow-composition-strip')).toBeNull()
+    expect(region.querySelector('.cash-flow-category-bar')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Money in vs money out' })).toBeInTheDocument()
+  })
+
   it('renders two ordinary expense categories as a keyed strip and legend with exact amounts and shares', async () => {
     installFetchMock(
       authenticatedHandler(() => jsonResponse(cashFlowFixture())),
@@ -793,6 +923,7 @@ describe('cash flow money-out composition', () => {
       name: 'Money out by category',
     })
     const items = within(expenseRegion).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('100% of money out')
     expect(items[1]).toHaveTextContent('0% of money out')
     expect(items[1]).not.toHaveTextContent('<1% of money out')
   })
@@ -877,6 +1008,46 @@ describe('cash flow money-out composition', () => {
 })
 
 describe('cash flow month selection', () => {
+  it.each([
+    ['America/Chicago', '2026-12', 'December 2026', '150.00'],
+    ['Asia/Kathmandu', '2027-01', 'January 2027', '5.00'],
+  ])(
+    'opens the reporting month in %s at the year boundary',
+    async (timeZone, month, label, expenses) => {
+      vi.setSystemTime(new Date('2027-01-01T02:00:00Z'))
+      const options = Intl.DateTimeFormat().resolvedOptions()
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+        .mockReturnValue({ ...options, timeZone })
+      const flow = cashFlowFixture({
+        month,
+        expenses,
+        income: '0.00',
+        net: `-${expenses}`,
+        transaction_count: 1,
+        income_categories: [],
+        expense_categories: [
+          categoryFixture({
+            category_name: 'Food',
+            amount: expenses,
+            transaction_count: 1,
+          }),
+        ],
+      })
+      const mock = installFetchMock(
+        authenticatedHandler(cashFlowForMonth({ [month]: flow })),
+      )
+      renderApp('/cash-flow')
+
+      expect(await screen.findByText('Money out', {
+        selector: '.cash-flow-metrics-grid dt',
+      })).toBeInTheDocument()
+      expect(metricValue('Money out')).toContain(`$${expenses}`)
+      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(screen.getByLabelText('Month')).toHaveValue(month)
+      expect(calls(mock, `/api/cash-flow/summary/?month=${month}`)).toHaveLength(1)
+    },
+  )
+
   it('refetches when the month changes and updates the heading', async () => {
     const mock = installFetchMock(
       authenticatedHandler(

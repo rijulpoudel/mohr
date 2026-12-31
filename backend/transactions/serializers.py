@@ -4,14 +4,15 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from accounts.models import Account
-from categories.models import Category
+from categories.models import Category, CategoryType
+from config.reporting import reporting_date
 from transactions.models import Transaction, TransactionSource, TransactionType
 
 ARCHIVED_ACCOUNT_MESSAGE = "Archived accounts cannot be used for new transactions."
 ARCHIVED_CATEGORY_MESSAGE = "Archived categories cannot be used for new transactions."
 CATEGORY_TYPE_MISMATCH_MESSAGE = "Category type must match the transaction type."
 SYNCED_PATCH_MESSAGE = (
-    "Synced transactions accept only category, note, and transfer edits."
+    "Synced transactions accept only category, note, transfer, and refund edits."
 )
 SYNCED_DELETE_MESSAGE = (
     "Synced transactions are retained for audit and cannot be deleted."
@@ -75,6 +76,12 @@ class TransactionFilterSerializer(serializers.Serializer):
     )
     start_date = StrictDateField(required=False)
     end_date = StrictDateField(required=False)
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        trim_whitespace=True,
+        max_length=200,
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -92,6 +99,17 @@ class TransactionFilterSerializer(serializers.Serializer):
         return attrs
 
 
+class PlanFlagField(serializers.BooleanField):
+    # Confirmation must be explicit. An omitted checkbox, numeric zero or
+    # string such as "off" must never turn a plan into posted income.
+    default_empty_html = serializers.empty
+
+    def to_internal_value(self, data):
+        if not isinstance(data, bool):
+            self.fail("invalid", input=data)
+        return data
+
+
 class TransactionSerializer(serializers.ModelSerializer):
     account = serializers.PrimaryKeyRelatedField(
         queryset=Account.objects.none(),
@@ -100,6 +118,13 @@ class TransactionSerializer(serializers.ModelSerializer):
     category = serializers.PrimaryKeyRelatedField(
         queryset=Category.objects.none(),
         error_messages={"does_not_exist": "Invalid category."},
+    )
+    refund_category = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.none(),
+        required=False,
+        allow_null=True,
+        pk_field=serializers.IntegerField(min_value=1, max_value=2**63 - 1),
+        error_messages={"does_not_exist": "Choose an active expense category."},
     )
     amount = serializers.DecimalField(
         max_digits=12,
@@ -110,6 +135,7 @@ class TransactionSerializer(serializers.ModelSerializer):
     note = serializers.CharField(required=False, allow_blank=True, trim_whitespace=True)
     source = serializers.CharField(read_only=True)
     provider_name = serializers.CharField(read_only=True)
+    is_planned = PlanFlagField(required=False)
     is_pending = serializers.BooleanField(read_only=True)
     is_pending_initial_import = serializers.SerializerMethodField()
 
@@ -125,9 +151,11 @@ class TransactionSerializer(serializers.ModelSerializer):
             "note",
             "source",
             "provider_name",
+            "is_planned",
             "is_pending",
             "is_pending_initial_import",
             "is_transfer",
+            "refund_category",
             "created_at",
             "updated_at",
         )
@@ -145,9 +173,66 @@ class TransactionSerializer(serializers.ModelSerializer):
         request = self.context["request"]
         self.fields["account"].queryset = Account.objects.filter(user=request.user)
         self.fields["category"].queryset = Category.objects.filter(user=request.user)
+        self.fields["refund_category"].queryset = Category.objects.filter(
+            user=request.user, category_type=CategoryType.EXPENSE, is_archived=False
+        )
 
     def get_is_pending_initial_import(self, transaction):
         return transaction.is_pending_initial_import
+
+    def _validate_refund(self, attrs, transaction_type):
+        row = self.instance
+        if "refund_category" in attrs:
+            # DRF maps blank relationship values to null. Only explicit null
+            # should undo a refund.
+            if self.initial_data.get("refund_category") == "":
+                raise serializers.ValidationError(
+                    {"refund_category": "Choose an expense category or send null."}
+                )
+            if row is not None and (
+                row.is_pending
+                or row.is_provider_removed
+                or row.is_superseded
+                or row.is_pending_initial_import
+            ):
+                raise serializers.ValidationError(
+                    {"refund_category": "Only posted transactions can be classified."}
+                )
+        refund = attrs.get("refund_category", getattr(row, "refund_category_id", None))
+        if refund is None:
+            return
+        if (
+            transaction_type != TransactionType.INCOME
+            or attrs.get("is_transfer", getattr(row, "is_transfer", False))
+            or attrs.get("is_planned", getattr(row, "is_planned", False))
+        ):
+            raise serializers.ValidationError(
+                {"refund_category": "Choose a posted inflow that is not a transfer."}
+            )
+        if (row is None or row.source == TransactionSource.MANUAL) and (
+            "refund_category" in attrs or "account" in attrs
+        ):
+            account = attrs.get("account") or row.account
+            if account.sync_pending:
+                raise serializers.ValidationError(
+                    {"refund_category": "Wait for the bank import to finish."}
+                )
+
+    def _validate_plan(self, attrs):
+        # Unrelated edits leave posting state alone, even after the due date.
+        if "date" not in attrs and attrs.get("is_planned") is not False:
+            return
+        entry_date = attrs.get("date", getattr(self.instance, "date", None))
+        if entry_date > reporting_date(self.context["request"]):
+            if attrs.get("is_planned") is False:
+                raise serializers.ValidationError(
+                    {
+                        "date": [
+                            "To post this transaction, choose today or an earlier date."
+                        ]
+                    }
+                )
+            attrs["is_planned"] = True
 
     def validate(self, attrs):
         account = attrs.get("account")
@@ -186,11 +271,19 @@ class TransactionSerializer(serializers.ModelSerializer):
         if getattr(
             self.instance, "source", None
         ) == TransactionSource.PLAID and isinstance(self.initial_data, Mapping):
-            blocked = set(self.initial_data) - {"category", "note", "is_transfer"}
+            blocked = set(self.initial_data) - {
+                "category",
+                "note",
+                "is_transfer",
+                "refund_category",
+            }
             if blocked:
                 raise serializers.ValidationError(
                     {"non_field_errors": [SYNCED_PATCH_MESSAGE]}
                 )
+        else:
+            self._validate_plan(attrs)
+        self._validate_refund(attrs, transaction_type)
         return attrs
 
     def update(self, instance, validated_data):
@@ -206,6 +299,10 @@ class TransactionSerializer(serializers.ModelSerializer):
                 instance.note_customized = True
             if is_transfer is not None:
                 instance.is_transfer = is_transfer
+            if "refund_category" in validated_data:
+                instance.refund_category = validated_data["refund_category"]
             instance.save()
+            return instance
+        if not instance.is_planned and validated_data == {"is_planned": False}:
             return instance
         return super().update(instance, validated_data)

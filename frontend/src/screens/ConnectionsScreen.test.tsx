@@ -104,6 +104,9 @@ function authenticatedHandler(
   connections: (url: string, init?: RequestInit) => Response | Promise<Response>,
 ) {
   return (url: string, init?: RequestInit) => {
+    if (url === '/api/plaid/configuration/') {
+      return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
+    }
     if (url === '/api/auth/me/') {
       return jsonResponse({ id: 1, email: 'student@example.com' })
     }
@@ -161,6 +164,9 @@ function lifecycleHandler(
   }> = {},
 ) {
   return (url: string, init?: RequestInit) => {
+    if (url === '/api/plaid/configuration/') {
+      return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
+    }
     if (url === '/api/auth/me/') {
       return jsonResponse({ id: 1, email: 'student@example.com' })
     }
@@ -801,6 +807,9 @@ describe('connections error handling', () => {
   it('clears the session when the live dashboard shares a late connections 401', async () => {
     const pending = deferred<Response>()
     const mock = installFetchMock((url: string) => {
+      if (url === '/api/plaid/configuration/') {
+        return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
+      }
       if (url === '/api/auth/me/') {
         return jsonResponse({ id: 1, email: 'student@example.com' })
       }
@@ -849,6 +858,9 @@ describe('connections error handling', () => {
   it('ignores a late connections 401 after leaving for Accounts', async () => {
     const pending = deferred<Response>()
     const mock = installFetchMock((url: string) => {
+      if (url === '/api/plaid/configuration/') {
+        return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
+      }
       if (url === '/api/auth/me/') {
         return jsonResponse({ id: 1, email: 'student@example.com' })
       }
@@ -862,7 +874,8 @@ describe('connections error handling', () => {
     await user.click(
       within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', { name: 'Accounts' }),
     )
-    expect(await screen.findByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
+    await screen.findByText(/No accounts yet/)
+    expect(screen.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument()
 
     await act(async () => {
       pending.resolve(jsonResponse({ detail: 'Authentication credentials were not provided.' }, 401))
@@ -957,6 +970,9 @@ describe('connections manual sync', () => {
     }> = {},
   ) {
     return (url: string, init?: RequestInit) => {
+      if (url === '/api/plaid/configuration/') {
+        return jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null })
+      }
       if (url === '/api/auth/me/') {
         return jsonResponse({ id: 1, email: 'student@example.com' })
       }
@@ -1547,8 +1563,12 @@ describe('connections reconnect (update mode)', () => {
       screen.getByRole('button', { name: 'Reconnect First Plaid Bank' }),
     )
     await waitFor(() => expect(plaidLink.open).toHaveBeenCalledTimes(2))
-    expect(plaidLink.optionsForToken(`${UPDATE_LINK_TOKEN}-fresh`)).not.toBeNull()
+    const fresh = plaidLink.optionsForToken(`${UPDATE_LINK_TOKEN}-fresh`)
+    expect(fresh).not.toBeNull()
+    // A late success callback from the dismissed window must do nothing.
     linkUpdateSuccess()
+    expect(calls(mock, UPDATE_COMPLETE_URL, 'POST')).toHaveLength(0)
+    act(() => fresh?.onSuccess('public-sandbox-update-abc', {}))
     await waitFor(() => expect(connectionsCalls).toBe(3))
 
     expect(calls(mock, EXCHANGE_URL, 'POST')).toHaveLength(0)

@@ -711,6 +711,7 @@ class DataExportAPITests(APITestCase):
         "date",
         "note",
         "source",
+        "is_planned",
         "is_pending",
         "is_provider_removed",
         "is_superseded",
@@ -718,6 +719,7 @@ class DataExportAPITests(APITestCase):
         "category_customized",
         "note_customized",
         "is_transfer",
+        "refund_category_id",
         "created_at",
         "updated_at",
     }
@@ -898,6 +900,7 @@ class DataExportAPITests(APITestCase):
                     "date": "2026-09-15",
                     "note": "weekly shop",
                     "source": "manual",
+                    "is_planned": False,
                     "is_pending": False,
                     "is_provider_removed": False,
                     "is_superseded": False,
@@ -905,6 +908,7 @@ class DataExportAPITests(APITestCase):
                     "category_customized": False,
                     "note_customized": False,
                     "is_transfer": False,
+                    "refund_category_id": None,
                     "created_at": transaction.created_at.isoformat(),
                     "updated_at": transaction.updated_at.isoformat(),
                 }

@@ -27,9 +27,11 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     note: 'Groceries',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-09-10T10:00:00Z',
     updated_at: '2026-09-10T10:00:00Z',
     ...overrides,
@@ -147,6 +149,86 @@ function plaidTransactionFixture(overrides: Record<string, unknown> = {}) {
   })
 }
 
+function searchableRows() {
+  return [
+    transactionFixture({
+      id: 1,
+      account: 1,
+      category: 2,
+      amount: '12.50',
+      date: '2026-09-10',
+      note: 'Weekly groceries run',
+    }),
+    transactionFixture({
+      id: 2,
+      account: 1,
+      category: 2,
+      amount: '45.00',
+      date: '2026-09-09',
+      note: 'Unrelated coffee payment',
+    }),
+    plaidTransactionFixture({
+      id: 3,
+      account: 1,
+      category: 2,
+      amount: '30.00',
+      date: '2026-09-08',
+      note: '',
+      provider_name: 'Corner Coffee Roasters',
+    }),
+    transactionFixture({
+      id: 4,
+      account: 2,
+      category: 1,
+      transaction_type: 'income',
+      amount: '2500.00',
+      date: '2026-09-11',
+      note: 'shared token income',
+    }),
+  ]
+}
+
+// Mirrors the backend contract: literal, case-insensitive substring over note
+// OR provider_name, combined with the existing relation/date filters.
+function filterTransactionsByUrl(
+  rows: Array<Record<string, unknown>>,
+  url: string,
+): Array<Record<string, unknown>> {
+  const params = new URL(url, 'http://localhost').searchParams
+  return rows.filter((row) => {
+    const account = params.get('account')
+    if (account !== null && String(row.account) !== account) return false
+    const category = params.get('category')
+    if (category !== null && String(row.refund_category ?? row.category) !== category) {
+      return false
+    }
+    const type = params.get('transaction_type')
+    if (type !== null && row.transaction_type !== type) return false
+    const start = params.get('start_date')
+    if (start !== null && String(row.date) < start) return false
+    const end = params.get('end_date')
+    if (end !== null && String(row.date) > end) return false
+    const search = params.get('search')
+    if (search !== null) {
+      const needle = search.toLowerCase()
+      const note = typeof row.note === 'string' ? row.note.toLowerCase() : ''
+      const provider =
+        typeof row.provider_name === 'string'
+          ? row.provider_name.toLowerCase()
+          : ''
+      if (!note.includes(needle) && !provider.includes(needle)) return false
+    }
+    return true
+  })
+}
+
+function searchAwareHandler(rows: Array<Record<string, unknown>>) {
+  return authenticatedTransactionsHandler(
+    (url) => jsonResponse(filterTransactionsByUrl(rows, url)),
+    { accounts: defaultAccounts(), categories: defaultCategories() },
+  )
+}
+
 function transactionRequests(mock: FetchMock): number {
   return mock.mock.calls.filter(([input]) =>
     String(input).startsWith('/api/transactions/'),
@@ -174,7 +256,7 @@ afterEach(() => {
 })
 
 describe('transactions navigation', () => {
-  it('shows Transactions nav after Categories with current-page state when authenticated', async () => {
+  it('shows Transactions nav before Categories with current-page state when authenticated', async () => {
     installFetchMock(
       authenticatedTransactionsHandler(
         () => jsonResponse(serverOrderedTransactions()),
@@ -190,7 +272,7 @@ describe('transactions navigation', () => {
     expect(transactionsLink).toHaveAttribute('aria-current', 'page')
     expect(categoriesLink).not.toHaveAttribute('aria-current', 'page')
     expect(
-      categoriesLink.compareDocumentPosition(transactionsLink) &
+      transactionsLink.compareDocumentPosition(categoriesLink) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     expect(
@@ -295,6 +377,21 @@ describe('transactions list', () => {
     expect(screen.queryByText('1')).not.toBeInTheDocument()
     expect(screen.queryByText('2')).not.toBeInTheDocument()
     expect(screen.queryByText('3')).not.toBeInTheDocument()
+  })
+
+  it.each(['🧑🏽‍🍳', 'कि'])('keeps the complete category initial %s in the row', async (initial) => {
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse([transactionFixture({ category: 2 })]),
+        {
+          accounts: defaultAccounts(),
+          categories: [categoryFixture({ id: 2, name: initial + ' Food' })],
+        },
+      ),
+    )
+    renderApp('/transactions')
+    const item = await screen.findByRole('listitem')
+    expect(item.querySelector('.transaction-mark')?.textContent).toBe(initial)
   })
 
   it('renders historical names for transactions linked to archived accounts and categories without exposing their ids', async () => {
@@ -610,10 +707,10 @@ describe('transactions list', () => {
     const nav = await screen.findByRole('navigation', { name: 'Primary' })
     await user.click(within(nav).getByRole('link', { name: 'Accounts' }))
 
-    expect(
-      await screen.findByRole('heading', { name: 'Accounts' }),
-    ).toBeInTheDocument()
     expect(await screen.findAllByText('Everyday Checking')).not.toHaveLength(0)
+    expect(
+      screen.getByRole('heading', { name: 'Accounts' }),
+    ).toBeInTheDocument()
     expect(window.location.pathname).toBe('/accounts')
     expect(calls(mock, '/api/transactions/')).toHaveLength(1)
     expect(calls(mock, '/api/accounts/')).toHaveLength(2)
@@ -1353,6 +1450,556 @@ describe('transactions filters', () => {
   })
 })
 
+describe('compact transaction controls', () => {
+  function compactLedger() {
+    const listeners = new Set<() => void>()
+    let compact = true
+    vi.stubGlobal('matchMedia', (query: string) => {
+      const ledger = query === '(max-width: 64rem)'
+      return {
+        get matches() { return ledger && compact },
+        addEventListener: (_: string, fn: () => void) => { if (ledger) listeners.add(fn) },
+        removeEventListener: (_: string, fn: () => void) => { listeners.delete(fn) },
+      }
+    })
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    return {
+      mock,
+      showDesktop: () => act(() => {
+        compact = false
+        listeners.forEach((listener) => listener())
+      }),
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps search, reset and the selected filter count available with the controls closed', async () => {
+    const { mock } = compactLedger()
+    const user = userEvent.setup()
+    await screen.findByText('Weekly groceries run')
+    const search = screen.getByRole('searchbox', { name: 'Search' })
+    const toggle = screen.getByRole('button', { name: 'Filters' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'New transaction account' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toHaveAccessibleDescription(/private/)
+    await user.click(toggle)
+    const account = screen.getByRole('combobox', { name: 'Account' })
+    expect(search.compareDocumentPosition(account) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await user.selectOptions(account, '1')
+    await user.selectOptions(screen.getByLabelText('Category'), '2')
+    await user.click(toggle)
+    expect(toggle).toHaveAccessibleName('Filters, 2 active')
+    expect(account).not.toBeVisible()
+    await user.type(search, 'grocer{Enter}')
+    expect(await screen.findByText('1 transaction shown')).toBeVisible()
+    expect(toggle).toHaveAccessibleName('Filters, 2 active')
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }))
+    expect(search).toHaveFocus()
+    expect(search).toHaveValue('')
+    expect(toggle).toHaveAccessibleName('Filters')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(await screen.findByText('4 transactions shown')).toBeVisible()
+    expect(calls(mock, '/api/transactions/')).toHaveLength(2)
+  })
+
+  it('keeps invalid dates visible and locks search, filters and reset while editing', async () => {
+    compactLedger()
+    const user = userEvent.setup()
+    await screen.findByText('Weekly groceries run')
+    const filters = screen.getByRole('button', { name: 'Filters' })
+    await user.click(filters)
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-09-10' } })
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-09-01' } })
+    await user.click(filters)
+    expect(filters).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Start date must not be after end date.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }))
+    await user.click(filters)
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await openEditorFor(user)
+    expect(filters).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeDisabled()
+    expect(screen.getByLabelText('Search')).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(filters).toBeEnabled()
+    expect(screen.getByLabelText('Search')).toHaveValue('grocer')
+  })
+
+  it('explains the totals on demand and restores all fields when the viewport widens', async () => {
+    const { showDesktop } = compactLedger()
+    const user = userEvent.setup()
+    await screen.findByText('Weekly groceries run')
+    const info = screen.getByRole('button', { name: 'How totals work' })
+    const explanation = screen.getByText(/Plans stay out of totals/)
+    expect(explanation).not.toBeVisible()
+    await user.click(info)
+    expect(info).toHaveAttribute('aria-expanded', 'true')
+    expect(explanation).toBeVisible()
+    await user.click(info)
+    await showDesktop()
+    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Account' })).toBeVisible()
+    expect(explanation).toBeVisible()
+  })
+})
+
+describe('transactions search', () => {
+  it('keeps an unsaved search draft out of requests and the rendered result', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+    const before = transactionRequests(mock)
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'coffee')
+
+    expect(transactionRequests(mock)).toBe(before)
+    expect(screen.getByText('Weekly groceries run')).toBeInTheDocument()
+    expect(screen.getByText('Unrelated coffee payment')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Clear all filters' }),
+    ).toBeInTheDocument()
+  })
+
+  it('applies a trimmed search on Enter and hides non-matching rows', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    const input = screen.getByLabelText('Search')
+    await user.type(input, '  grocer  ')
+    await user.keyboard('{Enter}')
+
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/?search=grocer')).toHaveLength(1),
+    )
+    expect(await screen.findByText('Weekly groceries run')).toBeInTheDocument()
+    expect(screen.queryByText('Unrelated coffee payment')).not.toBeInTheDocument()
+    expect(screen.queryByText('Corner Coffee Roasters')).not.toBeInTheDocument()
+  })
+
+  it('combines a submitted search with applied filters and uses the last applied search for live filter changes', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Account'), '1')
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/?account=1')).toHaveLength(1),
+    )
+
+    await user.type(screen.getByLabelText('Search'), 'coffee')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() =>
+      expect(
+        calls(mock, '/api/transactions/?account=1&search=coffee'),
+      ).toHaveLength(1),
+    )
+    expect(await screen.findByText('Unrelated coffee payment')).toBeInTheDocument()
+    expect(screen.queryByText('Weekly groceries run')).not.toBeInTheDocument()
+
+    // A newer, unsaved draft must not leak into a live filter change; the
+    // request keeps the last applied search.
+    await user.clear(screen.getByLabelText('Search'))
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await user.selectOptions(screen.getByLabelText('Category'), '2')
+    await waitFor(() =>
+      expect(
+        calls(mock, '/api/transactions/?account=1&category=2&search=coffee'),
+      ).toHaveLength(1),
+    )
+    expect(screen.queryByText('Weekly groceries run')).not.toBeInTheDocument()
+  })
+
+  it('keeps the search draft until the displayed date range and account can be applied together', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+    const user = userEvent.setup()
+    const search = screen.getByLabelText('Search')
+    const submit = screen.getByRole('button', { name: 'Search' })
+    const end = screen.getByLabelText('End date')
+    fireEvent.change(screen.getByLabelText('Start date'), {
+      target: { value: '2026-09-09' },
+    })
+    await waitFor(() => expect(screen.queryByText(/Corner Coffee Roasters/)).toBeNull())
+    fireEvent.change(end, { target: { value: '2026-09-08' } })
+    await user.selectOptions(screen.getByLabelText('Account'), '2')
+    await user.type(search, 'shared')
+    const before = transactionRequests(mock)
+    fireEvent.submit(search.closest('form')!)
+    expect(transactionRequests(mock)).toBe(before)
+    expect(submit).toBeDisabled()
+    expect(screen.getByText('Weekly groceries run')).toBeVisible()
+
+    fireEvent.change(end, { target: { value: '2026-09-30' } })
+    await waitFor(() => expect(screen.queryByText('Weekly groceries run')).toBeNull())
+    expect(search).toHaveValue('shared')
+    expect(submit).toBeEnabled()
+    await user.click(submit)
+    const expected =
+      '/api/transactions/?account=2&start_date=2026-09-09&end_date=2026-09-30&search=shared'
+    expect(calls(mock, expected)).toHaveLength(1)
+    expect(screen.getByText('shared token income')).toBeVisible()
+  })
+
+  it('clears only the applied search on a blank submit while preserving other filters', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Account'), '1')
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/?account=1')).toHaveLength(1),
+    )
+    await user.type(screen.getByLabelText('Search'), 'coffee')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() =>
+      expect(
+        calls(mock, '/api/transactions/?account=1&search=coffee'),
+      ).toHaveLength(1),
+    )
+
+    await user.clear(screen.getByLabelText('Search'))
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/?account=1')).toHaveLength(2),
+    )
+    expect(await screen.findByText('Weekly groceries run')).toBeInTheDocument()
+    expect(screen.getByLabelText('Account')).toHaveValue('1')
+    expect(screen.queryByText('Unrelated coffee payment')).toBeInTheDocument()
+  })
+
+  it('Clear all filters resets the search draft, applied search, and other filters', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'coffee')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/?search=coffee')).toHaveLength(1),
+    )
+
+    const unfilteredBefore = calls(mock, '/api/transactions/').length
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }))
+
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/')).toHaveLength(
+        unfilteredBefore + 1,
+      ),
+    )
+    expect(screen.getByLabelText('Search')).toHaveValue('')
+    expect(
+      screen.queryByRole('button', { name: 'Clear all filters' }),
+    ).not.toBeInTheDocument()
+    expect(await screen.findByText('Weekly groceries run')).toBeInTheDocument()
+  })
+
+  it('rejects an over-length search at the field with no request', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+    const before = transactionRequests(mock)
+
+    fireEvent.change(screen.getByLabelText('Search'), {
+      target: { value: 'a'.repeat(201) },
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+
+    const input = screen.getByLabelText('Search')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute(
+      'aria-describedby',
+      'transactions-search-error',
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('200 characters')
+    expect(transactionRequests(mock)).toBe(before)
+  })
+
+  it('rejects a malformed search character at the field with no request', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+    const before = transactionRequests(mock)
+
+    fireEvent.change(screen.getByLabelText('Search'), {
+      target: { value: 'bad\u0000value' },
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+
+    expect(screen.getByLabelText('Search')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('cannot be used')
+    expect(transactionRequests(mock)).toBe(before)
+  })
+
+  it('shows the no-matches empty state with no month groups when search matches nothing', async () => {
+    installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'nothing-matches-this')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+
+    expect(
+      await screen.findByText(/No matches for these filters/),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'September 2026' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+  })
+
+  it('lets the newest submitted search own the rendered result over a stale response', async () => {
+    const first = deferred<Response>()
+    const second = deferred<Response>()
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        (url) => {
+          if (url === '/api/transactions/?search=coffee') return first.promise
+          if (url === '/api/transactions/?search=grocer') return second.promise
+          return jsonResponse(searchableRows())
+        },
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'coffee')
+    await user.keyboard('{Enter}')
+    await user.clear(screen.getByLabelText('Search'))
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await user.keyboard('{Enter}')
+
+    await act(async () => {
+      second.resolve(jsonResponse([searchableRows()[0]]))
+    })
+    expect(await screen.findByText('Weekly groceries run')).toBeInTheDocument()
+
+    await act(async () => {
+      first.resolve(jsonResponse([searchableRows()[1]]))
+    })
+    expect(screen.getByText('Weekly groceries run')).toBeInTheDocument()
+    expect(screen.queryByText('Unrelated coffee payment')).not.toBeInTheDocument()
+  })
+
+  it('keeps the applied search on retry after a safe error', async () => {
+    let searchCalls = 0
+    const mock = installFetchMock(
+      authenticatedTransactionsHandler(
+        (url) => {
+          if (url === '/api/transactions/?search=grocer') {
+            searchCalls += 1
+            if (searchCalls === 1) {
+              return jsonResponse({ detail: 'Server exploded.' }, 500)
+            }
+            return jsonResponse([searchableRows()[0]])
+          }
+          return jsonResponse(searchableRows())
+        },
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Server exploded.',
+    )
+    expect(screen.getByLabelText('Search')).toHaveValue('grocer')
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Weekly groceries run')).toBeInTheDocument()
+    expect(
+      calls(mock, '/api/transactions/?search=grocer'),
+    ).toHaveLength(2)
+  })
+
+  it('clears only in-memory session and returns to login on search 401', async () => {
+    const mock = installFetchMock(
+      authenticatedTransactionsHandler((url) => {
+        if (url === '/api/transactions/?search=grocer') {
+          return jsonResponse(
+            { detail: 'Authentication credentials were not provided.' },
+            401,
+          )
+        }
+        return jsonResponse(searchableRows())
+      }, { accounts: defaultAccounts(), categories: defaultCategories() }),
+    )
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await user.keyboard('{Enter}')
+
+    expect(await screen.findByLabelText('Email')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/login')
+    expect(calls(mock, '/api/transactions/?search=grocer')).toHaveLength(1)
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('refetches the applied search after an edit that removes the note match and focuses the heading', async () => {
+    const rows = searchableRows()
+    const mock = installFetchMock(
+      authenticatedEditHandler({
+        transactions: (url, init) => {
+          if ((init?.method ?? 'GET') === 'PATCH') {
+            const id = Number(url.split('/')[3])
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+            const index = rows.findIndex((row) => row.id === id)
+            rows[index] = { ...rows[index], ...body }
+            return jsonResponse(rows[index])
+          }
+          return jsonResponse(filterTransactionsByUrl(rows, url))
+        },
+      }),
+    )
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/?search=grocer')).toHaveLength(1),
+    )
+    expect(await screen.findByText('Weekly groceries run')).toBeInTheDocument()
+
+    await openEditorFor(user, 0)
+    const noteInput = screen.getByLabelText('Edit transaction note')
+    await user.clear(noteInput)
+    await user.type(noteInput, 'misc')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    // Wait for the refetch to paint the discriminating empty result before
+    // reading notice or focus; a dispatched GET is not a settled render.
+    expect(
+      await screen.findByText(/No matches for these filters/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Weekly groceries run')).not.toBeInTheDocument()
+    expect(screen.getByText('Transaction updated.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Transactions' })).toHaveFocus()
+    expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(1)
+    expect(calls(mock, '/api/transactions/?search=grocer')).toHaveLength(2)
+  })
+
+  it('keeps a row whose provider description still matches the search after an edit', async () => {
+    const rows = searchableRows()
+    const mock = installFetchMock(
+      authenticatedEditHandler({
+        transactions: (url, init) => {
+          if ((init?.method ?? 'GET') === 'PATCH') {
+            const id = Number(url.split('/')[3])
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+            const index = rows.findIndex((row) => row.id === id)
+            rows[index] = { ...rows[index], ...body }
+            return jsonResponse(rows[index])
+          }
+          return jsonResponse(filterTransactionsByUrl(rows, url))
+        },
+      }),
+    )
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'roasters')
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(calls(mock, '/api/transactions/?search=roasters')).toHaveLength(1),
+    )
+    expect(
+      await screen.findByText('Bank description: Corner Coffee Roasters'),
+    ).toBeInTheDocument()
+
+    await openEditorFor(user, 0)
+    const noteInput = screen.getByLabelText('Edit transaction note')
+    await user.clear(noteInput)
+    await user.type(noteInput, 'updated note')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    // The server refetch must paint the updated note before the notice and the
+    // retained provider description are read; dispatch alone does not settle.
+    expect(await screen.findByText('updated note')).toBeInTheDocument()
+    expect(screen.getByText('Transaction updated.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Bank description: Corner Coffee Roasters'),
+    ).toBeInTheDocument()
+    expect(calls(mock, '/api/transactions/3/', 'PATCH')).toHaveLength(1)
+    expect(calls(mock, '/api/transactions/?search=roasters')).toHaveLength(2)
+  })
+
+  it('locks search while an editor or delete confirmation is open and blocks programmatic submit', async () => {
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    // An unsaved, nonempty draft differs from the omitted applied search, so a
+    // dropped lock guard cannot hide behind the equality early-return.
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await openEditorFor(user, 0)
+    expect(screen.getByLabelText('Search')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled()
+    const searchForm = screen
+      .getByLabelText('Search')
+      .closest('form') as HTMLFormElement
+    const before = transactionRequests(mock)
+    await act(async () => {
+      fireEvent.submit(searchForm)
+    })
+    expect(transactionRequests(mock)).toBe(before)
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await screen.findByText('Weekly groceries run')
+    await openDeleteFor(user, 0)
+    expect(screen.getByLabelText('Search')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled()
+    await act(async () => {
+      fireEvent.submit(searchForm)
+    })
+    expect(transactionRequests(mock)).toBe(before)
+  })
+
+  it('never writes a search query to local or session storage', async () => {
+    installFetchMock(searchAwareHandler(searchableRows()))
+    renderApp('/transactions')
+    await screen.findByText('Weekly groceries run')
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search'), 'grocer')
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      screen.getByText('Weekly groceries run'),
+    )
+
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+  })
+})
+
 describe('transactions session expiry', () => {
   it('clears in-memory auth and redirects to login on 401 without logout or storage', async () => {
     const mock = installFetchMock(
@@ -1472,11 +2119,11 @@ async function fillValidCreateForm(
 
 describe('transaction creation form', () => {
   it('renders the ledger history before an accessible Add transaction form with local-date default', async () => {
-    const yearSpy = vi
-      .spyOn(Date.prototype, 'getFullYear')
-      .mockReturnValue(2026)
-    const monthSpy = vi.spyOn(Date.prototype, 'getMonth').mockReturnValue(0)
-    const dateSpy = vi.spyOn(Date.prototype, 'getDate').mockReturnValue(5)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-06T02:00:00Z'))
+    const options = Intl.DateTimeFormat().resolvedOptions()
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ ...options, timeZone: 'America/Chicago' })
     try {
       installFetchMock(authenticatedCreateHandler())
       renderApp('/transactions')
@@ -1525,14 +2172,27 @@ describe('transaction creation form', () => {
       expect(
         screen.getByRole('button', { name: 'Create transaction' }),
       ).toBeInTheDocument()
-      expect(yearSpy).toHaveBeenCalled()
-      expect(monthSpy).toHaveBeenCalled()
-      expect(dateSpy).toHaveBeenCalled()
     } finally {
-      yearSpy.mockRestore()
-      monthSpy.mockRestore()
-      dateSpy.mockRestore()
+      zone.mockRestore()
+      vi.useRealTimers()
     }
+  })
+
+  it('shows account and category names of 100 Unicode code points in the entry form', async () => {
+    const account = 'x'.repeat(99) + '💰'
+    const category = 'y'.repeat(99) + '🧾'
+    installFetchMock(
+      authenticatedCreateHandler({
+        accounts: [accountFixture({ name: account })],
+        categories: [categoryFixture({ name: category })],
+      }),
+    )
+    renderApp('/transactions')
+
+    const accounts = await screen.findByRole('combobox', { name: 'New transaction account' })
+    const categories = screen.getByRole('combobox', { name: 'New transaction category' })
+    expect(await within(accounts).findByRole('option', { name: account })).toBeEnabled()
+    expect(within(categories).getByRole('option', { name: category })).toBeEnabled()
   })
 
   it('limits create options to active accounts and type-matching active categories while archived names still resolve in old rows', async () => {
@@ -1631,12 +2291,44 @@ describe('transaction creation form', () => {
   })
 
   it.each([
+    ['5', '5.00'],
+    ['5.5', '5.50'],
+    ['005.5', '5.50'],
+    ['0.01', '0.01'],
+    ['9999999999.99', '9999999999.99'],
+  ])('submits a typed amount of %s as %s', async (input, expected) => {
+    const mock = installFetchMock(
+      authenticatedCreateHandler({
+        transactions: (_url, init) =>
+          init?.method === 'POST'
+            ? jsonResponse(transactionFixture({ category: 2, amount: expected }), 201)
+            : jsonResponse([]),
+      }),
+    )
+    renderApp('/transactions')
+    await screen.findByText(/No transactions yet/)
+
+    const user = userEvent.setup()
+    await fillValidCreateForm(user, { account: '1', category: '2', amount: input })
+    expect(screen.getByLabelText('Amount')).toHaveValue(input)
+    await user.click(screen.getByRole('button', { name: 'Create transaction' }))
+
+    const posts = calls(mock, '/api/transactions/', 'POST')
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(String(posts[0][1]?.body)).amount).toBe(expected)
+    expect(await screen.findByText('Transaction created.')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['whole zero', '0'],
+    ['tenths zero', '0.0'],
     ['zero', '0.00'],
     ['double-zero', '00.00'],
     ['negative', '-12.50'],
     ['exponent', '1e3'],
-    ['one decimal', '12.5'],
+    ['trailing point', '12.'],
     ['three decimals', '12.345'],
+    ['eleven whole digits', '10000000000'],
     ['thirteen digits', '12345678901.23'],
   ])(
     'rejects an invalid %s amount before any network call',
@@ -1667,6 +2359,9 @@ describe('transaction creation form', () => {
       expect(await screen.findByLabelText('Amount')).toHaveAttribute(
         'aria-invalid',
         'true',
+      )
+      expect(screen.getByLabelText('Amount')).toHaveAccessibleDescription(
+        /positive amount.*up to 2 decimal places/i,
       )
       expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(0)
       expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
@@ -2596,6 +3291,37 @@ describe('transaction creation pending announcement', () => {
 })
 
 describe('transaction creation filtered refresh', () => {
+  it('confirms a saved plan by the add form even if the list fails to refresh', async () => {
+    const plan = transactionFixture({
+      date: '2099-12-20', category: 2, note: 'Holiday dinner', is_planned: true,
+    })
+    let reads = 0
+    const mock = installFetchMock(authenticatedCreateHandler({
+      transactions: (_url, init) => {
+        if (init?.method === 'POST') return jsonResponse(plan, 201)
+        reads += 1
+        if (reads === 1) return jsonResponse([])
+        if (reads === 2) return jsonResponse({}, 500)
+        return jsonResponse([plan])
+      },
+    }))
+    renderApp('/transactions')
+    await screen.findByText(/No transactions yet/)
+    const user = userEvent.setup()
+    await fillValidCreateForm(user, {
+      account: '1', category: '2', amount: '12.50', date: plan.date, note: plan.note,
+    })
+    const add = within(screen.getByRole('region', { name: 'Add transaction' }))
+    await user.click(add.getByRole('button', { name: 'Create transaction' }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(add.getByRole('status')).toHaveTextContent(/Plan saved/)
+    expect(add.getByLabelText('Amount')).toHaveValue('')
+    await user.click(retry)
+    expect(await screen.findByText(plan.note)).toBeVisible()
+    expect(screen.getAllByText(/Plan saved/)).toHaveLength(1)
+    expect(calls(mock, '/api/transactions/', 'POST')).toHaveLength(1)
+  })
+
   it('keeps the created row hidden when the authoritative filtered refresh excludes it', async () => {
     const mock = installFetchMock(
       authenticatedCreateHandler({
@@ -3156,6 +3882,108 @@ async function openEditorFor(user: ReturnType<typeof userEvent.setup>, index = 0
 }
 
 describe('transaction editing', () => {
+  it.each([
+    ['5', '5.00'],
+    ['5.5', '5.50'],
+  ])('edits a typed amount of %s as %s', async (input, expected) => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2 })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    expect(field).toHaveAttribute('inputmode', 'decimal')
+    await user.clear(field)
+    await user.type(field, input)
+    expect(field).toHaveValue(input)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ amount: expected })
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+  })
+
+  it('ignores equivalent amounts when comparing edited fields', async () => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2, amount: '12.50' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    await user.clear(field)
+    await user.type(field, '12.5')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Make at least one change')
+    expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(0)
+    expect(calls(mock, '/api/auth/csrf/')).toHaveLength(0)
+    expect(field).toHaveValue('12.5')
+
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      note: 'Groceries today',
+    })
+  })
+
+  it('focuses the editable category and protects the bank account, date and direction', async () => {
+    const mock = installFetchMock(
+      editListHandler([plaidTransactionFixture({ category: 2, date: '2026-09-10' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const account = screen.getByLabelText('Edit transaction account')
+    const direction = screen.getByLabelText('Edit transaction type')
+    const date = screen.getByLabelText('Edit transaction date')
+    const category = screen.getByLabelText('Edit transaction category')
+    expect(category).toHaveFocus()
+    expect(account).toBeDisabled()
+    expect(direction).toBeDisabled()
+    expect(date).toHaveAttribute('readonly')
+    for (const field of [account, direction, date]) {
+      expect(field).toHaveAccessibleDescription('Your bank provides the account, type, amount and date.')
+    }
+
+    fireEvent.change(account, { target: { value: '2' } })
+    fireEvent.change(direction, { target: { value: 'income' } })
+    fireEvent.change(date, { target: { value: '2026-01-10' } })
+    expect(account).toHaveValue('1')
+    expect(direction).toHaveValue('expense')
+    expect(date).toHaveValue('2026-09-10')
+    await user.selectOptions(category, '3')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ category: 3 })
+  })
+
+  it('keeps the bank amount read-only while allowing a note edit', async () => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ category: 2, source: 'plaid' })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Edit transaction amount')
+    expect(field).toHaveAttribute('readonly')
+    expect(field).toHaveAccessibleDescription('Your bank provides the account, type, amount and date.')
+    await user.type(field, '5')
+    expect(field).toHaveValue('12.50')
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      note: 'Groceries today',
+    })
+  })
+
   it('shows an Edit action on every row including archived-linked rows; cancel sends no request and restores the row', async () => {
     const mock = installFetchMock(
       authenticatedEditHandler({
@@ -3783,6 +4611,48 @@ describe('transaction editing', () => {
     expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
   })
 
+  it.each([
+    { action: 'editing a date', plan: false },
+    { action: 'posting a plan early', plan: true },
+  ])('keeps one subtotal per month after $action', async ({ plan }) => {
+    const rows = [
+      transactionFixture({ id: 1, category: 2, date: '2025-09-11', note: 'First' }),
+      transactionFixture({
+        id: 2, category: 2, date: '2025-09-10', note: 'Moved', is_planned: plan,
+        created_at: '2025-09-12T10:00:00.000002Z',
+      }),
+      transactionFixture({ id: 3, category: 2, date: '2025-09-09', note: 'Second' }),
+      transactionFixture({
+        id: 5, category: 2, date: '2025-08-15', note: 'Same time', amount: '5.00',
+        created_at: '2025-09-12T04:00:00.000002-06:00',
+      }),
+      transactionFixture({
+        id: 4, category: 2, date: '2025-08-15', note: 'Existing', amount: '7.50',
+        created_at: '2025-09-12T10:00:00.000001Z',
+      }),
+    ]
+    const mock = installFetchMock(editListHandler(rows))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user, 1)
+    fireEvent.change(screen.getByLabelText('Edit transaction date'), {
+      target: { value: '2025-08-15' },
+    })
+    if (plan) await user.click(screen.getByLabelText('Mark as posted'))
+    await user.click(screen.getByRole('button', { name: plan ? 'Save and post' : 'Save changes' }))
+    await screen.findByText(plan ? 'Transaction posted.' : 'Transaction updated.')
+
+    expect(screen.getAllByRole('heading', { name: 'September 2025' })).toHaveLength(1)
+    expect(screen.getAllByRole('heading', { name: 'August 2025' })).toHaveLength(1)
+    expect(screen.getAllByText('In $0.00 · Out $25.00')).toHaveLength(2)
+    const items = screen.getAllByRole('listitem')
+    expect(items.map((item) => item.querySelector('.transactions-title')?.textContent))
+      .toEqual(['First', 'Second', 'Same time', 'Moved', 'Existing'])
+    expect(within(items[3]).getByRole('button', { name: /^Edit transaction/ })).toHaveFocus()
+    expect(calls(mock, '/api/transactions/2/', 'PATCH')).toHaveLength(1)
+    expect(calls(mock, '/api/transactions/')).toHaveLength(1)
+  })
+
   it('replaces only the matching row at the same position without refetching list or metadata', async () => {
     const rows = serverOrderedTransactions()
     const mock = installFetchMock(
@@ -4134,6 +5004,236 @@ describe('transaction editing', () => {
     expect(calls(mock, '/api/accounts/')).toHaveLength(accountCalls)
     expect(calls(mock, '/api/categories/')).toHaveLength(categoryCalls)
     expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(1)
+  })
+})
+
+describe('transaction refunds', () => {
+  const credit = {
+    transaction_type: 'income',
+    category: 1,
+    amount: '25.00',
+    note: 'Returned shoes',
+  }
+  const transfer = 'Mark as transfer or card payment'
+
+  it.each(['manual', 'plaid'])('marks and undoes a settled %s inflow', async (source) => {
+    const mock = installFetchMock(
+      editListHandler([transactionFixture({ ...credit, source })]),
+    )
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    expect(field).toHaveValue('')
+    expect(within(field).queryByText('Salary')).not.toBeInTheDocument()
+    expect(within(field).getByText('Transport')).toBeInTheDocument()
+    await user.selectOptions(field, '2')
+    expect(screen.getByLabelText(transfer)).toBeDisabled()
+    expect(screen.getByLabelText('Edit transaction type')).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    const [, mark] = calls(mock, '/api/transactions/1/', 'PATCH')[0]
+    expect(JSON.parse(String(mark?.body))).toEqual({ refund_category: 2 })
+    const row = within(screen.getByText(credit.note).closest('li')!)
+    expect(row.getByText('Refund')).toBeInTheDocument()
+    expect(row.getByText('Food')).toBeInTheDocument()
+    expect(row.getByText('+$25.00')).toBeInTheDocument()
+    expect(row.queryByText('Income')).not.toBeInTheDocument()
+    expect(row.getByRole('button', { name: /^Edit.*Refund.*Food/ })).toBeEnabled()
+    expect(screen.getByText('Money in $25.00')).toBeInTheDocument()
+
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Edit transaction category')).toHaveValue('1')
+    expect(screen.getByLabelText('Refund category')).toHaveValue('2')
+    await user.selectOptions(screen.getByLabelText('Refund category'), '')
+    expect(screen.getByLabelText(transfer)).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    const [, undo] = calls(mock, '/api/transactions/1/', 'PATCH')[1]
+    expect(JSON.parse(String(undo?.body))).toEqual({ refund_category: null })
+    const restored = within(screen.getByText(credit.note).closest('li')!)
+    expect(restored.getByText('Salary')).toBeInTheDocument()
+    expect(restored.getByText('Income')).toBeInTheDocument()
+  })
+
+  it('requires posting a plan before classifying it as a refund', async () => {
+    const mock = installFetchMock(editListHandler([
+      transactionFixture({ ...credit, is_planned: true, date: '2025-01-01' }),
+    ]))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    expect(field).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: 'Mark as posted' }))
+    expect(field).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save and post' }))
+    expect(await screen.findByText('Transaction posted.')).toBeInTheDocument()
+    expect(JSON.parse(String(calls(mock, '/api/transactions/1/', 'PATCH')[0][1]?.body)))
+      .toEqual({ is_planned: false })
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Refund category')).toBeEnabled()
+  })
+
+  it('requires clearing a refund before moving the inflow into the future', async () => {
+    const mock = installFetchMock(editListHandler([
+      transactionFixture({ ...credit, refund_category: 2 }),
+    ], (_url, init) => jsonResponse(transactionFixture({
+      ...credit, ...JSON.parse(String(init?.body)), is_planned: true,
+    }))))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await openEditorFor(user)
+    const date = screen.getByLabelText('Edit transaction date')
+    const field = screen.getByLabelText('Refund category')
+    fireEvent.change(date, { target: { value: '2099-12-31' } })
+    expect(date).toHaveAttribute('aria-invalid', 'true')
+    expect(date).toHaveAccessibleDescription(/No refund/)
+    expect(field).toHaveAccessibleDescription(/No refund/)
+    expect(within(field).getByRole('option', { name: 'Transport' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(calls(mock, '/api/transactions/1/', 'PATCH')).toHaveLength(0)
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    await user.selectOptions(field, '')
+    expect(field).toBeDisabled()
+    expect(field).toHaveAttribute('aria-invalid', 'false')
+    expect(date).toHaveAttribute('aria-invalid', 'false')
+    expect(date).toHaveAccessibleDescription(/saved as a plan/i)
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Planned')).toBeVisible()
+    expect(screen.getByText('Money in $0.00')).toBeInTheDocument()
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({
+      date: '2099-12-31', refund_category: null,
+    })
+  })
+
+  it('does not offer a refund on an expense', async () => {
+    installFetchMock(editListHandler([transactionFixture({ category: 2 })]))
+    renderApp('/transactions')
+    await screen.findByText('Groceries')
+    await openEditorFor(userEvent.setup())
+    expect(screen.queryByLabelText('Refund category')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { label: 'pending', flags: { is_pending: true }, sync_pending: false },
+    { label: 'importing', flags: { is_pending_initial_import: true }, sync_pending: false },
+    { label: 'unsettled account', flags: {}, sync_pending: true },
+    { label: 'transfer', flags: { is_transfer: true }, sync_pending: false },
+  ])('prevents a new refund when the status is $label', async ({ flags, sync_pending }) => {
+    installFetchMock(authenticatedEditHandler({
+      accounts: [accountFixture({ sync_pending })],
+      transactions: () => jsonResponse([plaidTransactionFixture({ ...credit, ...flags })]),
+    }))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Refund category')).toBeDisabled()
+    if ('is_transfer' in flags) {
+      await user.click(screen.getByLabelText(transfer))
+      expect(screen.getByLabelText('Refund category')).toBeEnabled()
+    }
+  })
+
+  it('prevents moving a refund to an unsettled account until the classification is cleared', async () => {
+    installFetchMock(authenticatedEditHandler({
+      accounts: [
+        accountFixture(),
+        accountFixture({ id: 2, name: 'Importing', sync_pending: true }),
+      ],
+      transactions: () => jsonResponse([transactionFixture(credit)]),
+    }))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    const account = screen.getByLabelText('Edit transaction account')
+    const importing = within(account).getByRole('option', { name: 'Importing' })
+    await user.selectOptions(field, '2')
+    expect(importing).toBeDisabled()
+    await user.selectOptions(field, '')
+    expect(importing).toBeEnabled()
+    await user.selectOptions(account, '2')
+    expect(field).toBeDisabled()
+  })
+
+  it('preserves a previously marked bank refund on a note-only edit while pending', async () => {
+    const mock = installFetchMock(editListHandler([
+      plaidTransactionFixture({ ...credit, refund_category: 2, is_pending: true }),
+    ]))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    expect(screen.getByLabelText('Refund category')).toBeDisabled()
+    await user.type(screen.getByLabelText('Edit transaction note'), ' today')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    const [, init] = calls(mock, '/api/transactions/1/', 'PATCH')[0]
+    expect(JSON.parse(String(init?.body))).toEqual({ note: 'Returned shoes today' })
+  })
+
+  it('lets the user clear a historic refund when all expense categories are archived', async () => {
+    installFetchMock(authenticatedEditHandler({
+      categories: [
+        defaultCategories()[0],
+        categoryFixture({ id: 2, name: 'Food', is_archived: true }),
+        categoryFixture({ id: 3, name: 'Former bill', is_archived: true }),
+      ],
+      transactions: () => jsonResponse([transactionFixture({ ...credit, refund_category: 2 })]),
+    }))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    expect(field).toHaveValue('2')
+    expect(within(field).getByRole('option', { name: /Food.*archived/ })).toBeDisabled()
+    expect(within(field).queryByText(/Former bill/)).not.toBeInTheDocument()
+    await user.selectOptions(field, '')
+    expect(field).toHaveValue('')
+    expect(screen.getByLabelText(transfer)).toBeEnabled()
+  })
+
+  it('removes an inflow from a matching income category filter after marking a refund', async () => {
+    const mock = installFetchMock(editListHandler([transactionFixture(credit)]))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await user.selectOptions(screen.getByLabelText('Category'), '1')
+    await waitFor(() => expect(calls(mock, '/api/transactions/?category=1')).toHaveLength(1))
+    await openEditorFor(user)
+    await user.selectOptions(screen.getByLabelText('Refund category'), '2')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Transaction updated.')).toBeInTheDocument()
+    expect(screen.queryByText(credit.note)).not.toBeInTheDocument()
+  })
+
+  it('links server validation errors to the refund category and keeps the draft editable', async () => {
+    const message = 'This expense category has been archived.'
+    installFetchMock(editListHandler(
+      [transactionFixture(credit)],
+      () => jsonResponse({ refund_category: [message] }, 400),
+    ))
+    renderApp('/transactions')
+    const user = userEvent.setup()
+    await screen.findByText(credit.note)
+    await openEditorFor(user)
+    const field = screen.getByLabelText('Refund category')
+    await user.selectOptions(field, '2')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveAccessibleDescription(/This expense category has been archived/)
+    await user.selectOptions(field, '3')
+    expect(field).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
   })
 })
 
@@ -6367,7 +7467,7 @@ describe('transactions result summary', () => {
     await screen.findByText('Monthly paycheck')
     expect(
       screen.getByText(
-        'Settled account movement in this view, including transfers. Pending/importing rows and accounts are omitted. Marked transfers are excluded from Dashboard, Cash Flow, and budgets.',
+        'Totals include settled transfers and exclude pending and importing activity. Plans stay out of totals until you mark them as posted. Refunds count as money in here. Dashboard, Cash Flow, and budgets exclude transfers and subtract refunds from spending.',
       ),
     ).toBeInTheDocument()
   })
@@ -6985,5 +8085,386 @@ describe('transaction action accessible names', () => {
 
     expect(calls(mock, '/api/transactions/2/', 'DELETE')).toHaveLength(0)
     expect(document.getElementById('transaction-delete-2')).toHaveFocus()
+  })
+})
+
+function installDownloadCapture() {
+  const blobs: Blob[] = []
+  const createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+    blobs.push(blob as Blob)
+    return `blob:mohr-${blobs.length}`
+  })
+  const revokeObjectURL = vi.fn()
+  class CapturedUrl extends URL {}
+  Object.assign(CapturedUrl, { createObjectURL, revokeObjectURL })
+  vi.stubGlobal('URL', CapturedUrl)
+  return {
+    blobs,
+    createObjectURL,
+    revokeObjectURL,
+    async readBytes(blob: Blob): Promise<Uint8Array> {
+      return await new Promise<Uint8Array>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () =>
+          resolve(new Uint8Array(reader.result as ArrayBuffer))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsArrayBuffer(blob)
+      })
+    },
+    async readText(blob: Blob): Promise<string> {
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsText(blob)
+      })
+    },
+  }
+}
+
+describe('transactions CSV export', () => {
+  function exportButton(): HTMLElement {
+    return screen.getByRole('button', { name: 'Export CSV' })
+  }
+
+  it('CSV export downloads the shown rows in order with the exact header, filename, and a deferred revoke', async () => {
+    const download = installDownloadCapture()
+    const mock = installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse(serverOrderedTransactions()),
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clicks: HTMLAnchorElement[] = []
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clicks.push(this)
+        // The object URL must still be alive while the native click runs; the
+        // revoke is deferred to a later task.
+        expect(download.revokeObjectURL).not.toHaveBeenCalled()
+      })
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.click(exportButton())
+
+      expect(download.createObjectURL).toHaveBeenCalledTimes(1)
+      const blob = download.blobs[0]
+      expect(blob.type).toBe('text/csv;charset=utf-8')
+      expect(clicks).toHaveLength(1)
+      expect(clicks[0].download).toBe('mohr-transactions.csv')
+      expect(clicks[0].href).toContain('blob:mohr-1')
+      expect(clicks[0].isConnected).toBe(false)
+
+      const expected =
+        '\uFEFF"Date","Type","Amount (USD)","Account","Category","Note","Bank description","Source","Planned","Pending","Transaction import pending","Account import pending","Transfer","Refund category"\r\n' +
+        '"2026-09-11","income","2500.00","Savings","Salary","Monthly paycheck","","manual","no","no","no","no","no",""\r\n' +
+        '"2026-09-10","expense","12.50","Everyday Checking","Food","","","manual","no","no","no","no","no",""\r\n' +
+        '"2026-09-09","expense","45.00","Everyday Checking","Food","Dinner","","manual","no","no","no","no","no",""\r\n'
+      const bytes = await download.readBytes(blob)
+      expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf])
+      expect(
+        new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes),
+      ).toBe(expected)
+
+      await waitFor(() =>
+        expect(download.revokeObjectURL).toHaveBeenCalledWith('blob:mohr-1'),
+      )
+
+      expect(transactionRequests(mock)).toBe(1)
+      expect(calls(mock, '/api/accounts/')).toHaveLength(1)
+      expect(calls(mock, '/api/categories/')).toHaveLength(1)
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('blocks CSV export for an unapplied search and downloads only the matching result', async () => {
+    const download = installDownloadCapture()
+    const mock = installFetchMock(searchAwareHandler(searchableRows()))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Weekly groceries run')
+      const user = userEvent.setup()
+      const search = screen.getByLabelText('Search')
+      const button = exportButton()
+      const initialCalls = mock.mock.calls.length
+
+      await user.type(search, '  ')
+      expect(button).toBeEnabled()
+      await user.type(search, 'roasters  ')
+      expect(button).toBeDisabled()
+      expect(button).toHaveAccessibleDescription(/Apply your search before exporting/)
+      expect(mock.mock.calls).toHaveLength(initialCalls)
+
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(screen.queryByText('Weekly groceries run')).not.toBeInTheDocument())
+      expect(screen.getByText('Bank description: Corner Coffee Roasters')).toBeInTheDocument()
+      expect(button).toBeEnabled()
+      const beforeDownload = mock.mock.calls.length
+      await user.click(button)
+      expect(download.blobs).toHaveLength(1)
+      const lines = (await download.readText(download.blobs[0])).trimEnd().split('\r\n')
+      expect(lines).toHaveLength(2) // Header and the one matching bank description.
+      expect(lines[1]).toContain('"Corner Coffee Roasters"')
+      expect(mock.mock.calls).toHaveLength(beforeDownload)
+
+      await user.clear(search)
+      expect(button).toBeDisabled()
+      await user.type(search, 'roasters')
+      expect(button).toBeEnabled()
+    } finally {
+      click.mockRestore()
+    }
+  })
+
+  it('CSV export honors the selected account filter after a delayed response and is disabled while the refresh is in flight', async () => {
+    const download = installDownloadCapture()
+    const filtered = deferred<Response>()
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        (url) => {
+          if (url === '/api/transactions/?account=2') return filtered.promise
+          return jsonResponse(serverOrderedTransactions())
+        },
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.selectOptions(screen.getByLabelText('Account'), '2')
+
+      expect(exportButton()).toBeDisabled()
+      expect(download.createObjectURL).not.toHaveBeenCalled()
+
+      await act(async () => {
+        filtered.resolve(
+          jsonResponse([
+            transactionFixture({
+              id: 9,
+              account: 2,
+              category: 1,
+              transaction_type: 'income',
+              amount: '2500.00',
+              date: '2026-09-11',
+              note: 'Filtered paycheck',
+            }),
+          ]),
+        )
+      })
+      expect(await screen.findByText('Filtered paycheck')).toBeInTheDocument()
+      expect(exportButton()).toBeEnabled()
+
+      await user.click(exportButton())
+      const text = await download.readText(download.blobs[0])
+      expect(text).toContain('"Filtered paycheck"')
+      expect(text).not.toContain('Dinner')
+      expect(text).not.toContain('"Monthly paycheck"')
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('CSV export is disabled during initial load', async () => {
+    const loading = deferred<Response>()
+    installFetchMock(authenticatedTransactionsHandler(() => loading.promise))
+    renderApp('/transactions')
+    expect(
+      await screen.findByText('Loading your transactions…'),
+    ).toBeInTheDocument()
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled when there are no results', async () => {
+    installFetchMock(authenticatedTransactionsHandler(() => jsonResponse([])))
+    renderApp('/transactions')
+    expect(await screen.findByText(/No transactions yet/)).toBeInTheDocument()
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled after a list error', async () => {
+    installFetchMock(
+      authenticatedTransactionsHandler(() =>
+        jsonResponse({ detail: 'Server exploded.' }, 500),
+      ),
+    )
+    renderApp('/transactions')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Server exploded.',
+    )
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled while an edit form is open', async () => {
+    const rows = [
+      transactionFixture({
+        id: 1,
+        account: 1,
+        category: 2,
+        transaction_type: 'expense',
+        amount: '12.50',
+        date: '2026-09-10',
+        note: 'Groceries',
+      }),
+    ]
+    installFetchMock(editListHandler(rows))
+    renderApp('/transactions')
+    await screen.findByText('Groceries')
+
+    const user = userEvent.setup()
+    await openEditorFor(user, 0)
+    expect(exportButton()).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await screen.findByRole('button', { name: /^Edit transaction / })
+    expect(exportButton()).toBeEnabled()
+  })
+
+  it('CSV export is disabled while a delete confirmation is open', async () => {
+    const rows = [
+      transactionFixture({
+        id: 1,
+        account: 1,
+        category: 2,
+        transaction_type: 'expense',
+        amount: '12.50',
+        date: '2026-09-10',
+        note: 'Groceries',
+      }),
+    ]
+    installFetchMock(deleteListHandler(rows))
+    renderApp('/transactions')
+    await screen.findByText('Groceries')
+
+    const user = userEvent.setup()
+    await openDeleteFor(user, 0)
+    expect(exportButton()).toBeDisabled()
+  })
+
+  it('CSV export is disabled for a reversed date draft and never creates a file', async () => {
+    const download = installDownloadCapture()
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        (url) => {
+          if (url === '/api/transactions/?start_date=2026-09-30') {
+            return jsonResponse([
+              transactionFixture({
+                id: 11,
+                account: 1,
+                category: 2,
+                transaction_type: 'expense',
+                amount: '77.00',
+                date: '2026-09-30',
+                note: 'After September start',
+              }),
+            ])
+          }
+          return jsonResponse(serverOrderedTransactions())
+        },
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    renderApp('/transactions')
+    await screen.findByText('Monthly paycheck')
+    expect(exportButton()).toBeEnabled()
+
+    fireEvent.change(screen.getByLabelText('Start date'), {
+      target: { value: '2026-09-30' },
+    })
+    expect(await screen.findByText('After September start')).toBeInTheDocument()
+    expect(exportButton()).toBeEnabled()
+
+    fireEvent.change(screen.getByLabelText('End date'), {
+      target: { value: '2026-09-01' },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Start date must not be after end date.',
+    )
+    expect(exportButton()).toBeDisabled()
+    fireEvent.click(exportButton())
+    expect(download.createObjectURL).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('End date'), {
+      target: { value: '2026-10-01' },
+    })
+    await waitFor(() => expect(exportButton()).toBeEnabled())
+  })
+
+  it('CSV export shows a fixed alert and creates no file when the object URL cannot be created', async () => {
+    const createObjectURL = vi.fn(() => {
+      throw new Error('object URL unavailable')
+    })
+    class FailingUrl extends URL {}
+    Object.assign(FailingUrl, {
+      createObjectURL,
+      revokeObjectURL: vi.fn(),
+    })
+    vi.stubGlobal('URL', FailingUrl)
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse(serverOrderedTransactions()),
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.click(exportButton())
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('Could not prepare the CSV download.')
+      expect(alert).not.toHaveTextContent('object URL unavailable')
+      expect(clickSpy).not.toHaveBeenCalled()
+      expect(document.querySelector('a[download]')).toBeNull()
+    } finally {
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('CSV export cleans up the anchor and defers the revoke when the native click fails', async () => {
+    const download = installDownloadCapture()
+    installFetchMock(
+      authenticatedTransactionsHandler(
+        () => jsonResponse(serverOrderedTransactions()),
+        { accounts: defaultAccounts(), categories: defaultCategories() },
+      ),
+    )
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {
+        throw new Error('click blocked')
+      })
+    try {
+      renderApp('/transactions')
+      await screen.findByText('Monthly paycheck')
+
+      const user = userEvent.setup()
+      await user.click(exportButton())
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not prepare the CSV download.',
+      )
+      expect(document.querySelector('a[download]')).toBeNull()
+      await waitFor(() =>
+        expect(download.revokeObjectURL).toHaveBeenCalledWith('blob:mohr-1'),
+      )
+    } finally {
+      clickSpy.mockRestore()
+    }
   })
 })

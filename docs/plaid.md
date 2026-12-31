@@ -477,13 +477,15 @@ settled balance without ever being counted twice.
   an automatic one.
 - Every newly imported transaction defaults to the matching
   `Uncategorized` row.
-- `category_customized` flips true whenever the user changes a synced
-  row's category through `PATCH /api/transactions/<id>/`; `note_customized`
-  flips true on user note edits. These flags are write-once per row from
-  the API path (sync never clears them).
-- Sync and provider `modified` events update Plaid-owned fields only. They
-  must never overwrite `category` when `category_customized` is true, nor
-  `note` when `note_customized` is true.
+- Editing a synced category or note sets `category_customized` or
+  `note_customized`. Sync keeps the user's note and any owned category
+  that still matches the transaction direction. When a correction makes
+  an override invalid, Mohr uses the matching `Uncategorized` category
+  and clears `category_customized`.
+- A refund that becomes an outflow keeps its chosen expense category as
+  the new override and loses the refund marker. If the bank changes it
+  back to an inflow, Mohr restores `Uncategorized` income. Marking it as
+  a refund again requires explicit confirmation.
 - No sync path ever un-archives a category, and no sync path may ever
   insert a second `Uncategorized` row with the same name and type (v0.1's
   `UniqueConstraint(user, Lower(Trim(name)), category_type)` forbids it).
@@ -547,8 +549,8 @@ inflow**, delivered as JSON floats. Mohr uses positive `Decimal` plus an
 - Apply `added`, `modified`, and `removed` idempotently per page:
   - `added`: insert unless `plaid_transaction_id` already exists for this
     user (duplicate delivery safe).
-  - `modified`: update Plaid-owned fields of the matching row; preserve
-    customized category/note; clear or set `is_pending` per provider state.
+  - `modified`: update Plaid-owned fields and pending status. Preserve
+    the user's note and compatible category as described in section 6.
   - `removed`: set `is_provider_removed=true` on matching rows (idempotent
     when the row is already superseded, and the supersession annotation is
     preserved); never hard delete.
@@ -562,6 +564,12 @@ inflow**, delivered as JSON floats. Mohr uses positive `Decimal` plus an
   orders converge to the same final state, and the
   `is_superseded`/`superseded_by` annotation keeps the replacement
   distinguishable from a genuine provider removal.
+- The new posting inherits an explicitly edited note, including a cleared
+  note, and a customized category that belongs to the user and matches
+  the posting direction. The provider's pending ID must link one posting
+  to a pending row in the same account, connection and owner. Ambiguous
+  references never transfer edits. The original row retains its own edits.
+  Replaying the page leaves later edits on the posted row intact.
 - `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION`: Plaid requires
   restarting the pagination sequence from the cursor held at the start of
   that update, not retrying only the failed request. Restart from that
@@ -807,8 +815,8 @@ Store and log the minimum needed to reconcile:
   flag belongs to slice 4 only), Decimal normalization with
   quarantine-and-continue for unconvertible rows, and the section 7 sync
   loop against `/transactions/sync` with mocked Plaid responses.
-- Enforce the synced-row API rules: `PATCH` limited to category and note
-  for `source=plaid`, and `DELETE` on a `source=plaid` row rejected with
+- Limit `PATCH` for `source=plaid` to category, note and settled transfer
+  or refund classification. Reject `DELETE` on a `source=plaid` row with
   `400` (section 3).
 - Exclude not-yet-anchored linked accounts and their synced rows from
   balances, budgets, and dashboard aggregates while keeping the rows

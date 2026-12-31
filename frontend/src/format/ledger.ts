@@ -5,12 +5,13 @@ export interface LedgerRow {
   amount: string
   date: string
   transaction_type: 'income' | 'expense'
+  is_planned: boolean
   is_pending: boolean
   is_pending_initial_import: boolean
 }
 
-// Pending rows have not settled, and neither have rows on an account whose
-// Plaid anchor is still pending, so counting their money would mislead.
+// Manual plans stay outside settled totals until confirmed, even after their
+// date passes. Bank rows also wait for posting and completed account import.
 // This mirrors the backend ledger rule: provider-removed and superseded rows
 // are already hidden upstream, and the backend ledger query excludes every
 // row on an account with anchor_applied_at IS NULL (exposed to the frontend
@@ -19,7 +20,7 @@ export function isSettledRow(
   row: LedgerRow,
   syncPendingAccountIds: ReadonlySet<number>,
 ): boolean {
-  if (row.is_pending || row.is_pending_initial_import) return false
+  if (row.is_planned || row.is_pending || row.is_pending_initial_import) return false
   return !syncPendingAccountIds.has(row.account)
 }
 

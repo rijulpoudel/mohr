@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Before payday · Mohr research</title>
+  <style>
+    :root {
+      --ink: #281b1a;
+      --muted: #6a5950;
+      --vermilion: #a3341c;
+      --line: #ded4c6;
+      --paper: #fff;
+      --tint: #fae5d9;
+      --shortfall: #a03d13;
+      font: 400 100%/1.5 "Figtree", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      background: #f8f4eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      max-width: 60rem;
+      margin: auto;
+      padding: clamp(.875rem, 4vw, 2.5rem);
+    }
+    h1, h2, p, dl, dd, fieldset, legend { margin: 0; padding: 0; }
+    header, .brand, .title, .row, footer, .purchase {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .75rem;
+    }
+    header, .title, footer { flex-wrap: wrap; }
+    header { border-bottom: 1px solid var(--line); padding-bottom: 1rem; }
+    .brand { gap: .5rem; font-size: 1.25rem; font-weight: 700; letter-spacing: -.04em; font-family: Georgia, serif; }
+    .brand svg { color: var(--vermilion); }
+    .brand small {
+      font-size: .8125rem;
+      color: var(--muted);
+      font-weight: 600;
+      letter-spacing: normal;
+      border-left: 1px solid var(--line);
+      padding-left: .875rem;
+      margin-left: .375rem;
+    }
+    button, label, input { cursor: pointer; }
+    button {
+      min-height: 2.75rem;
+      color: var(--vermilion);
+      font: inherit;
+      font-weight: 600;
+      font-size: .875rem;
+      padding: .5rem .875rem;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 2rem;
+    }
+    button:hover, label:hover { border-color: var(--vermilion); }
+    :focus-visible { outline: 3px solid var(--vermilion); outline-offset: 3px; }
+    .title { margin-block: clamp(1.25rem, 4vw, 2.5rem) 1.25rem; align-items: baseline; }
+    h1 { font-size: clamp(1.625rem, 4.5vw, 2.125rem); letter-spacing: -.04em; font-family: Georgia, serif; line-height: 1.15; }
+    .title p, footer, .row small { color: var(--muted); font-size: .875rem; }
+    .sheet {
+      display: grid;
+      grid-template-columns: 45fr 55fr;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 1rem;
+    }
+    form, section { padding: clamp(1rem, 3.2vw, 2rem); min-width: 0; }
+    form {
+      border-radius: 1rem 0 0 1rem;
+      background: var(--tint);
+      display: grid;
+      gap: 1.25rem;
+      align-content: start;
+    }
+    .summary {
+      display: grid;
+      align-content: start;
+      gap: .25rem;
+      min-height: 9rem;
+    }
+    .summary p:first-child { font-size: 1rem; font-weight: 600; }
+    #difference {
+      display: block;
+      font-size: clamp(2.5rem, 6vw, 3.25rem);
+      letter-spacing: -.055em;
+      line-height: 1.2;
+      color: var(--vermilion);
+      margin-bottom: .25rem;
+    }
+    #difference.low { color: var(--shortfall); }
+    #difference.paused { color: var(--ink); font-size: 1.625rem; letter-spacing: -.03em; }
+    #context { color: var(--muted); font-size: .9375rem; }
+    fieldset { border: 0; min-width: 0; }
+    legend, label { font-size: .875rem; font-weight: 600; }
+    .choices {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: .5rem;
+      margin-top: .5rem;
+    }
+    label {
+      display: flex;
+      justify-content: center;
+      gap: .625rem;
+      align-items: center;
+      min-height: 3rem;
+      background: var(--paper);
+      padding: .625rem .5rem;
+      border: 1px solid #c0c6db;
+      border-radius: .625rem;
+    }
+    label:has(:checked) {
+      border-color: var(--vermilion);
+      color: var(--vermilion);
+      box-shadow: inset 0 0 0 1px var(--vermilion);
+    }
+    input { accent-color: var(--vermilion); width: 1.125rem; height: 1.125rem; flex: none; margin: 0; }
+    .purchase { padding-inline: .875rem; }
+    .purchase span { margin-right: auto; }
+    h2 { font-size: 1.125rem; letter-spacing: -.025em; margin-bottom: .625rem; }
+    .row { padding: .875rem 0; border-bottom: 1px solid var(--line); }
+    [hidden] { display: none; }
+    .row dt { font-size: .9375rem; }
+    .row small { display: block; font-size: .8125rem; }
+    .row dd { font-weight: 600; text-align: end; }
+    .row .later { font-weight: 400; color: var(--muted); font-size: .875rem; }
+    .total { border-bottom: 0; font-weight: 700; padding-bottom: 0; }
+    .total dd { font-size: 1.25rem; font-weight: 700; }
+    footer { margin-top: 1.25rem; font-size: .8125rem; }
+    @media (max-width: 47rem) {
+      body { max-width: 32rem; }
+      .sheet { grid-template-columns: minmax(0, 1fr); }
+      form { gap: 1rem; border-radius: 1rem 1rem 0 0; }
+      .title, footer { gap: .375rem; }
+      .summary { min-height: 7.625rem; }
+      .row { padding-block: .75rem; }
+    }
+    @media (max-width: 23rem) {
+      .brand small { padding-left: .5rem; margin-left: 0; }
+      .row { flex-wrap: wrap; gap: .125rem .5rem; }
+      .row dd { margin-left: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="-50 -50 100 100" width="30" height="30" aria-hidden="true" fill="currentColor">
+        <defs><path id="petal" d="M-15 -28Q0 -54 15 -28Q0 -36 -15 -28Z"/></defs>
+        <circle r="46" fill="none" stroke="currentColor" stroke-width="5"/>
+        <use href="#petal" transform="rotate(0)"/>
+        <use href="#petal" transform="rotate(45)"/>
+        <use href="#petal" transform="rotate(90)"/>
+        <use href="#petal" transform="rotate(135)"/>
+        <use href="#petal" transform="rotate(180)"/>
+        <use href="#petal" transform="rotate(225)"/>
+        <use href="#petal" transform="rotate(270)"/>
+        <use href="#petal" transform="rotate(315)"/>
+        <path d="M-3 -20Q4 -23 8 -15L12 -10H18L21 -5H15V18L9 14V-5H4V18L-2 14V7H-8V11Q-18 3 -14 1V-5H-18L-21 -10H9L5 -14Q3 -16 -1 -15ZM-8 -5V2H-2V-5Z" fill-rule="evenodd" transform="scale(1.19)"/>
+      </svg>
+      Mohr <small>Study only</small>
+    </div>
+    <button id="reset" type="button" hidden>Start over</button>
+  </header>
+  <main>
+    <div class="title">
+      <h1>Before payday</h1>
+      <p>Fictional data · Today is Aug 28</p>
+    </div>
+    <noscript>This study needs JavaScript to compare the sample dates.</noscript>
+    <div class="sheet" id="sheet" hidden>
+      <form autocomplete="off" aria-label="Sample plan">
+        <div class="summary" role="status" aria-atomic="true">
+          <p><strong id="difference"></strong> <span id="comparison"></span></p>
+          <p id="context"></p>
+        </div>
+        <fieldset>
+          <legend>Next payday</legend>
+          <div class="choices">
+            <label><input name="payday" type="radio" value="4" checked>Sep 4</label>
+            <label><input name="payday" type="radio" value="8">Sep 8</label>
+          </div>
+        </fieldset>
+        <label class="purchase">
+          <input type="checkbox" name="ticket">
+          <span>Include concert ticket</span>
+          <strong>$90</strong>
+        </label>
+        <fieldset>
+          <legend>Last balance update</legend>
+          <div class="choices">
+            <label><input type="radio" name="updated" value="28" checked>Aug 28</label>
+            <label><input type="radio" name="updated" value="24">Aug 24</label>
+          </div>
+        </fieldset>
+      </form>
+      <section aria-labelledby="checking-title">
+        <h2 id="checking-title">Checking breakdown</h2>
+        <dl>
+          <div class="row">
+            <dt>Posted balance <small id="as-of"></small></dt>
+            <dd>$1,120</dd>
+          </div>
+          <div class="row"><dt>Pending debit</dt><dd>−$35</dd></div>
+          <div class="row" id="ticket-row" hidden>
+            <dt>Concert ticket <small>Aug 28</small></dt><dd>−$90</dd>
+          </div>
+          <div class="row"><dt>Rent <small>Sep 1</small></dt><dd>−$700</dd></div>
+          <div class="row">
+            <dt>Card payment <small>Sep 6<span id="later"> · $120</span></small></dt>
+            <dd id="payment"></dd>
+          </div>
+          <div class="row"><dt>Food and transit <small>Set aside until payday</small></dt><dd>−$150</dd></div>
+          <div class="row total"><dt>Projected checking</dt><dd id="projected"></dd></div>
+          <div class="row"><dt>Cushion to keep</dt><dd>$100</dd></div>
+        </dl>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <span>Estimates in USD. Pay is excluded until it arrives.</span>
+    <span>Offline · No responses saved</span>
+  </footer>
+  <script>
+    const form = document.querySelector('form')
+    const byId = id => document.getElementById(id)
+    const money = dollars => '$' + dollars.toLocaleString('en-US')
+
+    function render() {
+      const payday = form.elements.payday.value
+      const updated = form.elements.updated.value
+      const ticket = form.elements.ticket.checked
+      const paymentDue = payday === '8'
+
+      byId('as-of').textContent = 'As of Aug ' + updated
+      byId('ticket-row').hidden = !ticket
+      byId('later').hidden = paymentDue
+      byId('payment').classList.toggle('later', !paymentDue)
+      byId('payment').textContent = paymentDue ? '−$120' : 'After payday'
+
+      const result = byId('difference')
+      if (updated === '24') {
+        result.className = 'paused'
+        result.textContent = 'Estimate paused'
+        byId('comparison').textContent = 'The last update was Aug 24.'
+        byId('context').textContent = 'Check the current balance before using an estimate.'
+        byId('projected').textContent = 'Unknown'
+        return
+      }
+
+      // Fixed, whole-dollar study amounts. The pending debit is separate from the bills.
+      const checking = 1120n - 35n - 700n - 150n - (ticket ? 90n : 0n) - (paymentDue ? 120n : 0n)
+      const difference = checking - 100n
+      const below = difference < 0n
+      result.className = below ? 'low' : ''
+      result.textContent = money(below ? -difference : difference)
+      byId('comparison').textContent = (below ? 'below' : 'above') + ' the $100 cushion'
+      byId('context').textContent = 'Estimated ' + money(checking) + ' in checking before pay arrives on Sep ' + payday + '.'
+      byId('projected').textContent = money(checking)
+    }
+
+    function startOver() {
+      form.reset()
+      render()
+    }
+
+    form.addEventListener('change', render)
+    byId('reset').addEventListener('click', startOver)
+    window.addEventListener('pageshow', startOver)
+    startOver()
+    byId('reset').hidden = false
+    byId('sheet').hidden = false
+  </script>
+</body>
+</html>

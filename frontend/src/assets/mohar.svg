@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-256 -256 512 512" width="512" height="512" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <g id="leaf">
+      <path stroke-width="5.5" d="M-43 -106 C-64 -146 -40 -182 0 -206 C40 -182 64 -146 43 -106"/>
+      <path stroke-width="2.8" d="M-37 -111 Q-55 -156 0 -195 Q55 -156 37 -111"/>
+      <path stroke-width="3.2" d="M0 -181 Q-25 -153 0 -127 Q25 -153 0 -181Z"/>
+      <path stroke-width="4" d="M0 -127V-157 M-8 -124Q-40 -132 -29 -157 Q-21 -152 -19 -142 M8 -124Q40 -132 29 -157Q21 -152 19 -142"/>
+      <circle cx="0" cy="-117.5" r="3.4" fill="white"/>
+      <g transform="rotate(22.5)">
+        <path stroke-width="3.5" d="M0 -204 Q-6 -178 -24 -174Q-4 -164 0 -141 Q4 -164 24 -174Q6 -178 0 -204Z"/>
+        <path stroke-width="3" d="M0 -182V-167"/>
+        <circle cx="16" cy="-192" r="4.5" fill="white"/>
+        <circle cx="-16" cy="-192" r="4.5" fill="white"/>
+        <circle cy="-128" r="4" fill="white"/>
+      </g>
+    </g>
+    <g id="pair">
+      <use href="#leaf"/><use href="#leaf" transform="rotate(45)"/>
+    </g>
+    <g id="beads" stroke="none" fill="white">
+      <circle cy="-227" r="5.7"/>
+      <circle cy="-227" r="5.7" transform="rotate(4.5)"/>
+      <circle cy="-227" r="5.7" transform="rotate(9)"/>
+      <circle cy="-227" r="5.7" transform="rotate(13.5)"/>
+      <circle cy="-227" r="5.7" transform="rotate(18)"/>
+    </g>
+    <g id="arc">
+      <use href="#beads"/><use href="#beads" transform="rotate(22.5)"/>
+      <use href="#beads" transform="rotate(45)"/><use href="#beads" transform="rotate(67.5)"/>
+    </g>
+  </defs>
+  <circle r="247" stroke-width="8"/>
+  <circle r="239" stroke-width="2.8"/>
+  <use href="#arc"/><use href="#arc" transform="rotate(90)"/>
+  <use href="#arc" transform="rotate(180)"/><use href="#arc" transform="rotate(270)"/>
+  <circle r="215" stroke-width="4.5"/>
+  <use href="#pair"/><use href="#pair" transform="rotate(90)"/>
+  <use href="#pair" transform="rotate(180)"/><use href="#pair" transform="rotate(270)"/>
+  <circle r="109" stroke-width="5.5"/>
+  <circle r="100" stroke-width="2.8"/>
+  <g stroke="none" fill="white">
+    <path fill-rule="evenodd" d="M-13 -77Q9 -86 24 -62L41 -38H62L75 -21H55V62L36 49V-21H14V64L-6 51V24H-29V38Q-63 11 -49 4V-21H-64L-76 -38H31L18 -53Q10 -66 -5 -60ZM-29 -21V7H-6V-21Z"/>
+    <path d="M-53 -63Q-38 -49 -24 -68 C-24 -46 -46 -43 -53 -63Z"/>
+    <path transform="translate(51 -60)" d="M0 -14L3 -6 10 -10 6 -3 14 0 6 3 10 10 3 6 0 14 -3 6 -10 10 -6 3 -14 0 -6 -3 -10 -10 -3 -6Z"/>
+    <path d="M-9 78L0 70 9 78 0 86Z"/>
+    <circle cx="18" cy="76" r="3.5"/><circle cx="-18" cy="76" r="3.5"/>
+  </g>
+  <path d="M26 73Q36 71 44 65M-26 73Q-41 68 -51 55" stroke-width="3.5"/>
+</svg>

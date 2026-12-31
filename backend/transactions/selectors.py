@@ -1,7 +1,9 @@
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Case, Exists, F, OuterRef, Q, Value, When
+from django.db.models.functions import Coalesce
 
+from categories.models import CategoryType
 from plaid_integration.models import PlaidAccountLink
-from transactions.models import Transaction
+from transactions.models import Transaction, TransactionType
 
 
 def ledger_transactions_q():
@@ -10,7 +12,7 @@ def ledger_transactions_q():
     This is the shared lifecycle gate and the base of
     ``reporting_transactions_q``, but it deliberately says nothing about
     transfer classification: a confirmed transfer leg still moves a balance.
-    Manual rows on ordinary manual accounts pass unchanged. Excludes
+    Manual plans stay excluded until explicitly posted. Also excludes
     provider-removed, superseded, and pending rows, plus every row whose
     account is linked by ``PlaidAccountLink`` with ``anchor_applied_at``
     still null (the not-yet-anchored gate from docs/plaid.md section 5).
@@ -22,6 +24,7 @@ def ledger_transactions_q():
     """
     return (
         Q(is_provider_removed=False)
+        & Q(is_planned=False)
         & Q(is_pending=False)
         & Q(is_superseded=False)
         & ~Exists(
@@ -34,6 +37,15 @@ def ledger_transactions_q():
     )
 
 
+def _valid_refund_category_q():
+    # Foreign keys cannot enforce ownership across tables. Even malformed
+    # rows must never reveal another owner's refund category or move a report.
+    return Q(refund_category__isnull=True) | Q(
+        refund_category__user_id=F("user_id"),
+        refund_category__category_type=CategoryType.EXPENSE,
+    )
+
+
 def reporting_transactions_q():
     """Ledger rows that count as earning or spending in reporting.
 
@@ -43,7 +55,26 @@ def reporting_transactions_q():
     anchor deliberately keep using ``ledger_transactions_q`` and therefore
     still move for a confirmed transfer leg.
     """
-    return ledger_transactions_q() & Q(is_transfer=False)
+    return ledger_transactions_q() & Q(is_transfer=False) & _valid_refund_category_q()
+
+
+def reporting_transactions(user):
+    """Project each confirmed refund as negative spending in its target category.
+
+    The stored direction, positive amount and original category remain intact
+    for balances, provider reconciliation and undo.
+    """
+    return Transaction.objects.filter(reporting_transactions_q(), user=user).annotate(
+        report_category_id=Coalesce("refund_category_id", "category_id"),
+        report_type=Case(
+            When(refund_category__isnull=False, then=Value(TransactionType.EXPENSE)),
+            default=F("transaction_type"),
+        ),
+        report_amount=Case(
+            When(refund_category__isnull=False, then=-F("amount")),
+            default=F("amount"),
+        ),
+    )
 
 
 def with_pending_initial_import(queryset):
@@ -68,7 +99,9 @@ def owned_transactions(user):
     v0.2 semantics on owned audit records. Hiding them is the list
     route's job.
     """
-    return with_pending_initial_import(Transaction.objects.filter(user=user))
+    return with_pending_initial_import(
+        Transaction.objects.filter(_valid_refund_category_q(), user=user)
+    )
 
 
 def visible_transactions(user):
@@ -93,5 +126,7 @@ def counting_transactions(user):
     serialization.
     """
     return with_pending_initial_import(
-        Transaction.objects.filter(user=user).filter(ledger_transactions_q())
+        Transaction.objects.filter(
+            _valid_refund_category_q(), ledger_transactions_q(), user=user
+        )
     )

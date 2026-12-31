@@ -30,9 +30,11 @@ function transactionFixture(overrides: Record<string, unknown> = {}) {
     note: 'Groceries',
     source: 'manual',
     provider_name: '',
+    is_planned: false,
     is_pending: false,
     is_pending_initial_import: false,
     is_transfer: false,
+    refund_category: null,
     created_at: '2026-09-11T14:52:48.008850Z',
     updated_at: '2026-09-11T14:52:48.008850Z',
     ...overrides,
@@ -83,7 +85,7 @@ afterEach(() => {
 })
 
 describe('fetchTransactions', () => {
-  it('parses the transaction list in server order with all fourteen fields', async () => {
+  it('parses the transaction list in server order with all required fields', async () => {
     const mock = installFetchMock((url) => {
       if (url === '/api/transactions/') {
         return jsonResponse([
@@ -128,9 +130,11 @@ describe('fetchTransactions', () => {
       note: 'Groceries',
       source: 'manual',
       provider_name: '',
+      is_planned: false,
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-10T10:00:00Z',
       updated_at: '2026-09-10T10:00:00Z',
     })
@@ -144,9 +148,11 @@ describe('fetchTransactions', () => {
       note: '',
       source: 'manual',
       provider_name: '',
+      is_planned: false,
       is_pending: false,
       is_pending_initial_import: false,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-11T16:08:00.000000Z',
       updated_at: '2026-09-11T16:08:00.000000Z',
     })
@@ -166,9 +172,11 @@ describe('fetchTransactions', () => {
             note: 'Groceries',
             source: 'manual',
             provider_name: '',
+            is_planned: false,
             is_pending: false,
             is_pending_initial_import: false,
             is_transfer: false,
+            refund_category: null,
             created_at: '2026-09-10T10:00:00Z',
             updated_at: '2026-09-10T10:00:00Z',
           },
@@ -190,13 +198,26 @@ describe('fetchTransactions', () => {
         note: 'Groceries',
         source: 'manual',
         provider_name: '',
+        is_planned: false,
         is_pending: false,
         is_pending_initial_import: false,
         is_transfer: false,
+        refund_category: null,
         created_at: '2026-09-10T10:00:00Z',
         updated_at: '2026-09-10T10:00:00Z',
       },
     ])
+  })
+
+  it('keeps a manual plan distinct from a pending import', async () => {
+    installFetchMock(() => jsonResponse([
+      transactionFixture({ is_planned: true }),
+      transactionFixture({ id: 2, source: 'plaid', is_pending: true }),
+    ]))
+
+    const [plan, pending] = await fetchTransactions()
+    expect(plan.is_planned).toBe(true)
+    expect(pending.is_planned).toBe(false)
   })
 
   it('parses is_transfer as a boolean classification flag', async () => {
@@ -246,12 +267,26 @@ describe('fetchTransactions', () => {
       note: 'Groceries',
       source: 'plaid',
       provider_name: '',
+      is_planned: false,
       is_pending: true,
       is_pending_initial_import: true,
       is_transfer: false,
+      refund_category: null,
       created_at: '2026-09-11T14:52:48.008850Z',
       updated_at: '2026-09-11T14:52:48.008850Z',
     })
+  })
+
+  it('accepts a matching bank description with 200 Unicode code points', async () => {
+    const provider_name = 'Coffee 🥐' + 'x'.repeat(192)
+    const row = transactionFixture({ source: 'plaid', provider_name })
+    installFetchMock((url) =>
+      url === '/api/transactions/?search=coffee'
+        ? jsonResponse([row])
+        : jsonResponse({}, 404),
+    )
+
+    expect(await fetchTransactions({ search: 'coffee' })).toEqual([row])
   })
 
   const malformedVariants: Array<[string, unknown]> = [
@@ -306,7 +341,10 @@ describe('fetchTransactions', () => {
     ['a null source', [transactionFixture({ source: null })]],
     ['a missing source', [withoutKey(transactionFixture(), 'source')]],
     ['a numeric provider_name', [transactionFixture({ provider_name: 42 })]],
-    ['an overlong provider_name', [transactionFixture({ provider_name: 'x'.repeat(201) })]],
+    ['an overlong provider_name', [transactionFixture({ source: 'plaid', provider_name: 'x'.repeat(201) })]],
+    ['a missing is_planned', [withoutKey(transactionFixture(), 'is_planned')]],
+    ['a string is_planned', [transactionFixture({ is_planned: 'false' })]],
+    ['a planned bank row', [transactionFixture({ is_planned: true, source: 'plaid' })]],
     ['a numeric is_pending', [transactionFixture({ is_pending: 1 })]],
     ['a string is_pending', [transactionFixture({ is_pending: 'true' })]],
     ['a null is_pending', [transactionFixture({ is_pending: null })]],
@@ -379,6 +417,7 @@ describe('fetchTransactions', () => {
     ['transaction_type', { transaction_type: 'income' }, 'transaction_type=income'],
     ['start_date', { start_date: '2026-09-01' }, 'start_date=2026-09-01'],
     ['end_date', { end_date: '2026-09-30' }, 'end_date=2026-09-30'],
+    ['search', { search: 'grocer' }, 'search=grocer'],
   ])('builds the %s filter alone', async (_label, filters, query) => {
     const mock = installFetchMock((url) => {
       if (url === `/api/transactions/?${query}`) return jsonResponse([])
@@ -390,15 +429,16 @@ describe('fetchTransactions', () => {
     expect(requestLog(mock)).toEqual([`GET /api/transactions/?${query}`])
   })
 
-  it('builds combined filters in a deterministic order', async () => {
+  it('builds combined filters with search allowlisted last in a deterministic order', async () => {
     const expected =
-      '/api/transactions/?account=3&category=5&transaction_type=expense&start_date=2026-09-01&end_date=2026-09-30'
+      '/api/transactions/?account=3&category=5&transaction_type=expense&start_date=2026-09-01&end_date=2026-09-30&search=coffee'
     const mock = installFetchMock((url) => {
       if (url === expected) return jsonResponse([])
       return jsonResponse({}, 404)
     })
 
     await fetchTransactions({
+      search: 'coffee',
       end_date: '2026-09-30',
       transaction_type: 'expense',
       start_date: '2026-09-01',
@@ -407,6 +447,58 @@ describe('fetchTransactions', () => {
     })
 
     expect(requestLog(mock)).toEqual([`GET ${expected}`])
+  })
+
+  it('trims search edges and counts length in Unicode code points', async () => {
+    const codepoints = '😀'.repeat(200)
+    const mock = installFetchMock((url) => {
+      if (url === '/api/transactions/?search=coffee') return jsonResponse([])
+      if (
+        url ===
+        `/api/transactions/?${new URLSearchParams({ search: codepoints }).toString()}`
+      ) {
+        return jsonResponse([])
+      }
+      return jsonResponse({}, 404)
+    })
+
+    await fetchTransactions({ search: '  coffee  ' })
+    await fetchTransactions({ search: codepoints })
+
+    expect(requestLog(mock)).toEqual([
+      'GET /api/transactions/?search=coffee',
+      `GET /api/transactions/?${new URLSearchParams({ search: codepoints }).toString()}`,
+    ])
+  })
+
+  it('URL-encodes literal search characters like a real URLSearchParams query', async () => {
+    const search = "O'Brien & 100%_\\"
+    const expected = `/api/transactions/?${new URLSearchParams({ search }).toString()}`
+    const mock = installFetchMock((url) => {
+      if (url === expected) return jsonResponse([])
+      return jsonResponse({}, 404)
+    })
+
+    await fetchTransactions({ search })
+
+    expect(requestLog(mock)).toEqual([`GET ${expected}`])
+  })
+
+  it('skips blank, whitespace, undefined, and empty search values', async () => {
+    const mock = installFetchMock((url) => {
+      if (url === '/api/transactions/?account=3') return jsonResponse([])
+      return jsonResponse({}, 404)
+    })
+
+    await fetchTransactions({ account: 3, search: '   ' })
+    await fetchTransactions({ account: 3, search: '' })
+    await fetchTransactions({ account: 3, search: undefined })
+
+    expect(requestLog(mock)).toEqual([
+      'GET /api/transactions/?account=3',
+      'GET /api/transactions/?account=3',
+      'GET /api/transactions/?account=3',
+    ])
   })
 
   it('omits query params when no filters are provided', async () => {
@@ -444,6 +536,14 @@ describe('fetchTransactions', () => {
     ['an unsafe category id', { category: 9007199254740992 }],
     ['an unknown transaction type', { transaction_type: 'savings' }],
     ['an impossible date', { start_date: '2026-02-30' }],
+    ['an over-length search', { search: 'a'.repeat(201) }],
+    ['a trim-only over-length search', { search: `  ${'a'.repeat(201)}  ` }],
+    ['a 201-code-point search', { search: '😀'.repeat(201) }],
+    ['a NUL search', { search: 'bad\u0000value' }],
+    ['an unpaired high surrogate search', { search: '\uD800' }],
+    ['an unpaired low surrogate search', { search: 'abc\uDC00' }],
+    ['a numeric search', { search: 42 }],
+    ['a null search', { search: null }],
   ]
 
   it.each(invalidFilterVariants)(
@@ -588,6 +688,9 @@ describe('createTransaction', () => {
     const headers = init?.headers as Headers
     expect(headers.get('Content-Type')).toBe('application/json')
     expect(headers.get('X-CSRFToken')).toBe('create-csrf-token')
+    expect(headers.get('X-Mohr-Time-Zone')).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    )
     expect(init?.body).toBe(
       JSON.stringify({
         account: 1,
@@ -860,6 +963,9 @@ describe('updateTransaction', () => {
     const headers = init?.headers as Headers
     expect(headers.get('Content-Type')).toBe('application/json')
     expect(headers.get('X-CSRFToken')).toBe('create-csrf-token')
+    expect(headers.get('X-Mohr-Time-Zone')).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    )
     expect(JSON.parse(String(init?.body))).toEqual({
       amount: '25.00',
       note: 'Updated note',
@@ -867,6 +973,19 @@ describe('updateTransaction', () => {
     expect(transaction.id).toBe(7)
     expect(transaction.amount).toBe('25.00')
     expect(transaction.note).toBe('Updated note')
+  })
+
+  it('preserves an explicit false when posting a plan', async () => {
+    const mock = installFetchMock(
+      mutationHandler(() => jsonResponse(transactionFixture())),
+    )
+
+    const posted = await updateTransaction(1, { is_planned: false })
+    const patches = calls(mock, '/api/transactions/1/', 'PATCH')
+
+    expect(patches).toHaveLength(1)
+    expect(JSON.parse(String(patches[0][1]?.body))).toEqual({ is_planned: false })
+    expect(posted.is_planned).toBe(false)
   })
 
   it('PATCHes is_transfer true and false and omits it when not provided', async () => {
@@ -902,7 +1021,7 @@ describe('updateTransaction', () => {
     ).toEqual({ note: 'No classification change' })
   })
 
-  it('PATCHes all seven writable fields and never server-controlled fields', async () => {
+  it('PATCHes writable transaction fields and never server-controlled fields', async () => {
     const mock = installFetchMock(
       mutationHandler((url, init) => {
         if (url === '/api/transactions/11/') {

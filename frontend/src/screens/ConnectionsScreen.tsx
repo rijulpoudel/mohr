@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { PlaidLinkError } from 'react-plaid-link'
 import { type AccountType } from '../api/accounts'
 import {
   completePlaidUpdate,
   createPlaidUpdateLinkToken,
   disconnectPlaidConnection,
   fetchPlaidConnections,
+  fetchPlaidConfiguration,
   syncPlaidConnection,
+  type PlaidConfiguration,
   type PlaidConnection,
   type PlaidConnectionStatus,
 } from '../api/plaid'
@@ -18,6 +20,17 @@ import {
   isConnectionStale,
 } from '../format/bankSync'
 import { ConnectBankButton } from './ConnectBankButton'
+import { PlaidLinkDialog } from './PlaidLinkDialog'
+import {
+  beginFlow,
+  cancelFlow,
+  canReconnect,
+  forgetFlow,
+  linkingEnabled,
+  resumeFlow,
+  type BankLink,
+  type InitialLink,
+} from '../api/plaidFlow'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 const STILL_IMPORTING_MESSAGE =
@@ -52,7 +65,7 @@ const INITIAL_IMPORT_MESSAGE =
 
 type ConnectionsState =
   | { status: 'loading' }
-  | { status: 'ready'; connections: PlaidConnection[] }
+  | { status: 'ready'; connections: PlaidConnection[]; configuration: PlaidConfiguration }
   | { status: 'error'; message: string }
 
 type SyncNotice =
@@ -90,10 +103,6 @@ interface SyncSummary {
   added: number
   modified: number
   removed: number
-}
-
-function canReconnect(status: PlaidConnectionStatus): boolean {
-  return status === 'updating' || status === 'error' || status === 'revoked'
 }
 
 function syncSummaryMessage(summary: SyncSummary): string {
@@ -160,7 +169,7 @@ function ConnectionCard({
   mutationInFlight: Mutation | null
   confirmationOpen: boolean
   onSync: (connectionId: number) => void
-  onReconnect: (connectionId: number) => void
+  onReconnect: ((connectionId: number) => void) | null
   onOpenDisconnect: (connectionId: number) => void
   onCancelDisconnect: (connectionId: number) => void
   onConfirmDisconnect: (connectionId: number) => void
@@ -282,7 +291,7 @@ function ConnectionCard({
           )}
         </div>
       )}
-      {canReconnect(connection.status) && (
+      {onReconnect && (canReconnect(connection.status) || reconnectNoticeForConnection) && (
         <div className="connection-sync">
           <button
             type="button"
@@ -444,10 +453,13 @@ export function ConnectionsScreen() {
     useState<DisconnectNotice | null>(null)
   const [confirmingId, setConfirmingId] = useState<number | null>(null)
   const [mutationInFlight, setMutationInFlight] = useState<Mutation | null>(null)
-  const [linkToken, setLinkToken] = useState<string | null>(null)
+  const [initialLink, setInitialLink] = useState<InitialLink | null>(null)
+  const [connecting, setConnecting] = useState(false)
+  const [reconnectLink, setReconnectLink] = useState<BankLink | null>(null)
+  const redirect = useRef<string | null>(null)
   const mutationInFlightRef = useRef<Mutation | null>(null)
   const reconnectStatusRef = useRef<ReconnectStatus>('idle')
-  const openedTokenRef = useRef<string | null>(null)
+  const reconnectFlow = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const disconnectFocusRef = useRef<number | null>(null)
 
@@ -458,15 +470,19 @@ export function ConnectionsScreen() {
     }
   }, [])
 
-  const settleReconnect = useCallback(() => {
+  const settleReconnect = useCallback((cancel = true) => {
     mutationInFlightRef.current = null
     setMutationInFlight(null)
-    setLinkToken(null)
-    openedTokenRef.current = null
+    setReconnectLink(null)
+    const current = reconnectFlow.current
+    reconnectFlow.current = null
+    if (current === null) return
+    if (cancel) void cancelFlow(current)
+    else forgetFlow(current)
   }, [])
 
   const finishReconnect = useCallback(() => {
-    settleReconnect()
+    settleReconnect(false)
     reconnectStatusRef.current = 'idle'
     setReconnectNotice(null)
     setAttempt((current) => current + 1)
@@ -480,6 +496,7 @@ export function ConnectionsScreen() {
     // stays stored server-side, so the browser's onSuccess payload carries no
     // credential that should be stored, logged, or sent anywhere. The repair
     // finishes with the authenticated completion handshake.
+    if (reconnectFlow.current) forgetFlow(reconnectFlow.current)
     reconnectStatusRef.current = 'completing'
     setReconnectNotice({ status: 'completing', connectionId: mutation.connectionId })
     void completePlaidUpdate(mutation.connectionId)
@@ -493,7 +510,7 @@ export function ConnectionsScreen() {
         if (!mountedRef.current) return
         if (mutationInFlightRef.current !== mutation) return
         if (caught instanceof ApiError && caught.status === 401) {
-          settleReconnect()
+          settleReconnect(false)
           reconnectStatusRef.current = 'idle'
           setReconnectNotice(null)
           clearSession()
@@ -537,84 +554,58 @@ export function ConnectionsScreen() {
     [settleReconnect],
   )
 
-  const { open, ready, error } = usePlaidLink({
-    token: linkToken,
-    onSuccess: handleReconnectSuccess,
-    onExit: handleReconnectExit,
-  })
-
   const startReconnect = useCallback(
-    (connectionId: number) => {
-      if (mutationInFlightRef.current !== null) return
+    async (connectionId: number) => {
+      if (connecting || mutationInFlightRef.current !== null) return
       const mutation: Mutation = { kind: 'reconnect', connectionId }
       mutationInFlightRef.current = mutation
       setMutationInFlight(mutation)
       reconnectStatusRef.current = 'preparing'
       setReconnectNotice({ status: 'preparing', connectionId })
-      void createPlaidUpdateLinkToken(connectionId)
-        .then((tokenInfo) => {
-          if (!mountedRef.current) return
-          if (mutationInFlightRef.current !== mutation) return
-          if (reconnectStatusRef.current !== 'preparing') return
-          reconnectStatusRef.current = 'linking'
-          setReconnectNotice({ status: 'linking', connectionId })
-          setLinkToken(tokenInfo.link_token)
+      try {
+        const flow = beginFlow()
+        reconnectFlow.current = flow
+        const tokenInfo = await createPlaidUpdateLinkToken(connectionId, flow)
+        if (!mountedRef.current || mutationInFlightRef.current !== mutation) return
+        reconnectStatusRef.current = 'linking'
+        setReconnectNotice({ status: 'linking', connectionId })
+        setReconnectLink({ flow, link_token: tokenInfo.link_token })
+      } catch (caught) {
+        if (!mountedRef.current || mutationInFlightRef.current !== mutation) return
+        if (caught instanceof ApiError && caught.status === 401) {
+          settleReconnect(false)
+          reconnectStatusRef.current = 'idle'
+          setReconnectNotice(null)
+          clearSession()
+          return
+        }
+        settleReconnect()
+        reconnectStatusRef.current = 'error'
+        setReconnectNotice({
+          status: 'error',
+          connectionId,
+          message:
+            caught instanceof ApiError
+              ? userMessage(caught)
+              : GENERIC_ERROR_MESSAGE,
         })
-        .catch((caught: unknown) => {
-          if (!mountedRef.current) return
-          if (mutationInFlightRef.current !== mutation) return
-          if (caught instanceof ApiError && caught.status === 401) {
-            settleReconnect()
-            reconnectStatusRef.current = 'idle'
-            setReconnectNotice(null)
-            clearSession()
-            return
-          }
-          settleReconnect()
-          reconnectStatusRef.current = 'error'
-          setReconnectNotice({
-            status: 'error',
-            connectionId,
-            message:
-              caught instanceof ApiError
-                ? userMessage(caught)
-                : GENERIC_ERROR_MESSAGE,
-          })
-        })
+      }
     },
-    [clearSession, settleReconnect],
+    [clearSession, connecting, settleReconnect],
   )
 
-  useEffect(() => {
-    if (reconnectNotice?.status !== 'linking') return
-    if (linkToken === null) return
-    if (!ready) return
-    if (openedTokenRef.current === linkToken) return
-    openedTokenRef.current = linkToken
-    open()
-  }, [linkToken, open, ready, reconnectNotice])
-
-  useEffect(() => {
-    if (reconnectNotice?.status !== 'linking') return
-    if (error === null) return
-    // The Plaid script failed to load: fail the flow with a retryable message
-    // instead of leaving the control stuck disabled. The state transition runs
-    // in a microtask callback so the effect stays free of synchronous setState
-    // calls, matching the connect flow's load-failure handling.
-    queueMicrotask(() => {
-      if (!mountedRef.current) return
-      if (reconnectStatusRef.current !== 'linking') return
-      const mutation = mutationInFlightRef.current
-      if (mutation === null || mutation.kind !== 'reconnect') return
-      settleReconnect()
-      reconnectStatusRef.current = 'error'
-      setReconnectNotice({
-        status: 'error',
-        connectionId: mutation.connectionId,
-        message: LINK_LOAD_ERROR_MESSAGE,
-      })
+  const handleReconnectLoadError = useCallback(() => {
+    if (reconnectStatusRef.current !== 'linking') return
+    const mutation = mutationInFlightRef.current
+    if (mutation === null || mutation.kind !== 'reconnect') return
+    settleReconnect()
+    reconnectStatusRef.current = 'error'
+    setReconnectNotice({
+      status: 'error',
+      connectionId: mutation.connectionId,
+      message: LINK_LOAD_ERROR_MESSAGE,
     })
-  }, [error, reconnectNotice, settleReconnect])
+  }, [settleReconnect])
 
   const openDisconnect = useCallback((connectionId: number) => {
     setConfirmingId(connectionId)
@@ -680,12 +671,40 @@ export function ConnectionsScreen() {
     }
   }, [])
 
+  useLayoutEffect(() => {
+    if (new URLSearchParams(window.location.search).has('oauth_state_id')) {
+      redirect.current = window.location.href
+      window.history.replaceState(window.history.state, '', '/connections')
+    }
+  }, [])
+
   useEffect(() => {
     let cancelled = false
-    void fetchPlaidConnections()
-      .then((connections) => {
+    let resuming = false
+    void Promise.all([fetchPlaidConnections(), fetchPlaidConfiguration()])
+      .then(async ([connections, configuration]) => {
         if (cancelled) return
-        setState({ status: 'ready', connections })
+        if (redirect.current !== null) {
+          const uri = redirect.current
+          redirect.current = null
+          resuming = true
+          const link = await resumeFlow(uri, configuration, connections)
+          if (cancelled) return
+          if (link.connection_id === null) {
+            setInitialLink(link)
+            setConnecting(true)
+          } else {
+            const connectionId = link.connection_id
+            const mutation: Mutation = { kind: 'reconnect', connectionId }
+            mutationInFlightRef.current = mutation
+            setMutationInFlight(mutation)
+            reconnectStatusRef.current = 'linking'
+            reconnectFlow.current = link.flow
+            setReconnectLink(link)
+            setReconnectNotice({ status: 'linking', connectionId })
+          }
+        }
+        setState({ status: 'ready', connections, configuration })
         setNow(Date.now())
       })
       .catch((error: unknown) => {
@@ -696,8 +715,9 @@ export function ConnectionsScreen() {
         }
         setState({
           status: 'error',
-          message:
-            error instanceof ApiError ? userMessage(error) : GENERIC_ERROR_MESSAGE,
+          message: resuming
+            ? 'We couldn’t resume this bank connection. Return to Connections and start again.'
+            : error instanceof ApiError ? userMessage(error) : GENERIC_ERROR_MESSAGE,
         })
       })
     return () => {
@@ -829,11 +849,27 @@ export function ConnectionsScreen() {
       }}
     >
       <h2>Connections</h2>
-      <ConnectBankButton onConnectionAdded={handleConnectionAdded} />
+      <ConnectBankButton
+        configuration={state.configuration}
+        reconnecting={mutationInFlight?.kind === 'reconnect'}
+        link={initialLink}
+        onLinkChange={setInitialLink}
+        onBusyChange={setConnecting}
+        onConnectionAdded={handleConnectionAdded}
+      />
+      {reconnectLink && reconnectNotice?.status === 'linking' && (
+        <PlaidLinkDialog
+          link={reconnectLink}
+          onSuccess={handleReconnectSuccess}
+          onExit={handleReconnectExit}
+          onLoadError={handleReconnectLoadError}
+        />
+      )}
       {state.connections.length === 0 ? (
-        <p className="empty-state">
-          No bank connections yet. Connections you add will appear here.
-        </p>
+        <section className="connections-empty" aria-labelledby="connections-empty-title">
+          <h3 id="connections-empty-title">No bank connections yet</h3>
+          <p>Linked banks and their last updates will appear here.</p>
+        </section>
       ) : (
         <ul className="connection-list" aria-label="Bank connections">
           {state.connections.map((connection) => (
@@ -846,9 +882,9 @@ export function ConnectionsScreen() {
               disconnectNotice={disconnectNotice}
               confirmingDisconnect={confirmingId === connection.id}
               mutationInFlight={mutationInFlight}
-              confirmationOpen={confirmingId !== null}
+              confirmationOpen={confirmingId !== null || connecting}
               onSync={startSync}
-              onReconnect={startReconnect}
+              onReconnect={linkingEnabled(state.configuration) ? startReconnect : null}
               onOpenDisconnect={openDisconnect}
               onCancelDisconnect={cancelDisconnect}
               onConfirmDisconnect={confirmDisconnect}
