@@ -1,0 +1,90 @@
+from django.db import connection, transaction
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import NotFound
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from planning.models import Bill, SpendPlan
+from planning.serializers import BillSerializer, SpendPlanSerializer
+from planning.snapshot import account_snapshot
+
+
+def owned_bills(user):
+    return Bill.objects.filter(user=user, account__user=user)
+
+
+def owned_plan(user):
+    return SpendPlan.objects.filter(user=user, account__user=user)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def planning(request):
+    # Pending debits can post during a sync. Read them and the posted balance
+    # from one snapshot to avoid counting the same debit twice or missing it.
+    new_snapshot = connection.vendor == "postgresql" and connection.get_autocommit()
+    with transaction.atomic():
+        if new_snapshot:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                )
+        context = {"request": request}
+        plan = owned_plan(request.user).first()
+        data = {
+            "bills": BillSerializer(
+                owned_bills(request.user), many=True, context=context
+            ).data,
+            "plan": SpendPlanSerializer(plan, context=context).data if plan else None,
+            **account_snapshot(request.user),
+        }
+    return Response(data, headers={"Cache-Control": "private, no-store"})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def create_bill(request):
+    serializer = BillSerializer(data=request.data, context={"request": request})
+    serializer.is_valid(raise_exception=True)
+    serializer.save(user=request.user)
+    return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def bill_detail(request, pk):
+    bill = get_object_or_404(
+        owned_bills(request.user).select_for_update(of=("self",)), pk=pk
+    )
+    if request.method == "DELETE":
+        bill.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    serializer = BillSerializer(
+        bill, data=request.data, partial=True, context={"request": request}
+    )
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    return Response(serializer.data)
+
+
+@api_view(["PUT", "DELETE"])
+@permission_classes([IsAuthenticated])
+@transaction.atomic
+def spend_plan(request):
+    if request.method == "DELETE":
+        deleted, _ = owned_plan(request.user).delete()
+        if not deleted:
+            raise NotFound()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    context = {"request": request}
+    serializer = SpendPlanSerializer(data=request.data, context=context)
+    serializer.is_valid(raise_exception=True)
+    plan, _ = SpendPlan.objects.update_or_create(
+        user=request.user, defaults=serializer.validated_data
+    )
+    return Response(SpendPlanSerializer(plan, context=context).data)
