@@ -2,7 +2,7 @@ import { isValidBudgetMonth } from '../format/month'
 import { reportingDate } from '../format/reporting'
 import { writeCollection } from './collections'
 import { DemoError } from './model'
-import { planningSnapshot, seedPlanning, writeBill, writePlan } from './planning'
+import { paymentHistory, planningSnapshot, seedPlanning, writeBill, writeDismissal, writePlan } from './planning'
 import {
   demoAccounts, demoBudgets, demoCashFlow, demoDashboard, demoTransactions, demoTrend,
 } from './reports'
@@ -24,7 +24,10 @@ function unavailable(): never {
   throw new DemoError('This action is unavailable in the demo.', undefined, 404)
 }
 
+const dismissalPath = /^\/api\/planning\/dismissals\/(\d+)\/$/
+
 function read(path: string, query: URLSearchParams, today: string) {
+  if (dismissalPath.test(path)) throw new DemoError('Method not allowed.', undefined, 405)
   switch (path) {
     case '/api/auth/me/':
       return json({ id: 1, email: 'demo@mohr.example' })
@@ -42,6 +45,8 @@ function read(path: string, query: URLSearchParams, today: string) {
       return json(demoTransactions(ledger, query))
     case '/api/planning/':
       return json(planningSnapshot(ledger, planning))
+    case '/api/planning/history/':
+      return json(paymentHistory(ledger, planning, today))
     case '/api/dashboard/summary/': {
       const month = today.slice(0, 7)
       return json(demoDashboard(ledger, month), 200, { 'X-Mohr-Reporting-Month': month })
@@ -70,6 +75,13 @@ function fields(body: RequestInit['body']): Record<string, unknown> {
 }
 
 function write(path: string, method: string, body: RequestInit['body'], today: string) {
+  if (path === '/api/planning/history/') throw new DemoError('Method not allowed.', undefined, 405)
+  const dismissal = dismissalPath.exec(path)
+  if (dismissal) {
+    if (method !== 'POST' && method !== 'DELETE') throw new DemoError('Method not allowed.', undefined, 405)
+    writeDismissal(ledger, planning, method, Number(dismissal[1]), today)
+    return new Response(null, { status: 204 })
+  }
   if (path === '/api/planning/plan/') {
     if (method !== 'PUT' && method !== 'DELETE') throw new DemoError('Method not allowed.', undefined, 405)
     const plan = writePlan(ledger, planning, method, fields(body))
@@ -93,7 +105,7 @@ function write(path: string, method: string, body: RequestInit['body'], today: s
   if (resource === 'transactions' || resource === 'planning/bills') {
     const entry = resource === 'transactions'
       ? writeTransaction(ledger, method, id, data, today)
-      : writeBill(ledger, planning, method, id, data)
+      : writeBill(ledger, planning, method, id, data, today)
     if (entry) return json(entry, status)
   } else {
     const saved = writeCollection(ledger, resource, method, id, data)

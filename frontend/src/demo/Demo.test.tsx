@@ -31,7 +31,7 @@ it('opens the sample dashboard and keeps in-app links in the demo', async () => 
   expect(screen.queryByText('Download data')).not.toBeInTheDocument()
   expect(screen.queryByText('demo@mohr.example')).not.toBeInTheDocument()
   await user.click(screen.getByRole('link', { name: 'Transactions' }))
-  expect(await screen.findByText('97 transactions shown')).toBeInTheDocument()
+  expect(await screen.findByText('103 transactions shown')).toBeInTheDocument()
   expect(fetch).not.toHaveBeenCalled()
 })
 

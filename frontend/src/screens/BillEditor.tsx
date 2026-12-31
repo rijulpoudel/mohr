@@ -1,32 +1,56 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { createBill, deleteBill, updateBill } from '../api/planning'
+import { createBill, deleteBill, fetchChargeHistory, fetchPlanning, updateBill } from '../api/planning'
 import { ApiError, userMessage } from '../api/types'
 import { isValidAccountOrCategoryName } from '../format/name'
 import { formatMoney } from '../format/money'
+import { reportingDate } from '../format/reporting'
 import { normalizeTransactionAmount } from '../format/transactionAmount'
 import { dueDate, frequencyLabel, isCalendarDate } from '../planning/calendar'
+import { detectRecurring, type Suggestion } from '../planning/detection'
 import type { Bill, BillInput, PlanningAccount } from '../planning/types'
+import { ChargeEvidence } from './DetectedPayments'
 import styles from './BillsScreen.module.css'
 
 type BillEditorProps = {
   bill?: Bill
+  suggestion?: Suggestion
   accounts: PlanningAccount[]
   today: string
   busy: boolean
   setBusy: (busy: boolean) => void
   handleError: (error: unknown) => void
-  onSaved: (message: string, removed?: boolean) => void
+  onSaved: (message: string, removed?: boolean, addedId?: number) => void
+  onRefresh: () => void
 }
 
-export function BillEditor({ bill, accounts, today, busy, setBusy, handleError, onSaved }: BillEditorProps) {
+// A payment may have posted or been scheduled in another tab while the
+// editor was open. Recheck the evidence before reserving it in a plan.
+async function isCurrent(suggestion: Suggestion) {
+  const [history, data] = await Promise.all([fetchChargeHistory(), fetchPlanning()])
+  const match = detectRecurring(history, data.bills, reportingDate())
+    .find(row => row.sourceId === suggestion.sourceId)
+  return match && !match.dismissed && match.charges.length === suggestion.charges.length &&
+    match.charges.every((row, i) => {
+      const before = suggestion.charges[i]
+      return row.id === before.id && row.account === before.account && row.name === before.name &&
+        row.date === before.date && row.amount === before.amount
+    })
+}
+
+export function BillEditor({
+  bill, suggestion, accounts, today, busy, setBusy, handleError, onSaved, onRefresh,
+}: BillEditorProps) {
+  const initial = bill ?? suggestion?.input
+  const [kind, setKind] = useState(initial?.kind ?? 'bill')
   const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const cancel = useRef<HTMLButtonElement>(null)
   const remove = useRef<HTMLButtonElement>(null)
   const restoreDeleteFocus = useRef(false)
-  const nextDue = bill ? dueDate(bill) ?? '' : today
+  const nextDue = initial ? dueDate(initial) ?? '' : today
   const active = accounts.filter(account => !account.is_archived)
-  const account = bill ? active.find(item => item.id === bill.account) : active.length === 1 ? active[0] : null
+  const account = initial ? active.find(item => item.id === initial.account) : active.length === 1 ? active[0] : null
 
   useLayoutEffect(() => {
     if (deleting) cancel.current?.focus()
@@ -34,13 +58,17 @@ export function BillEditor({ bill, accounts, today, busy, setBusy, handleError, 
     restoreDeleteFocus.current = deleting
   }, [deleting])
 
-  async function submit(write: () => Promise<unknown>, message: string) {
-    if (busy) return
+  async function submit(write: () => Promise<Bill | void>, message: string) {
+    if (busy || stale) return
     setBusy(true)
     setError('')
     try {
-      await write()
-      onSaved(message, deleting)
+      if (suggestion && !await isCurrent(suggestion)) {
+        setStale(true)
+        return
+      }
+      const saved = await write()
+      onSaved(message, deleting, suggestion ? saved?.id : undefined)
     } catch (cause) {
       handleError(cause)
       setError(cause instanceof ApiError
@@ -55,19 +83,27 @@ export function BillEditor({ bill, accounts, today, busy, setBusy, handleError, 
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
     const name = String(fields.get('name')).trim()
-    const accountId = Number(fields.get('account'))
+    const accountId = suggestion?.input.account ?? Number(fields.get('account'))
     const amount = normalizeTransactionAmount(String(fields.get('amount')).trim())
     const next = String(fields.get('next'))
     const frequency = fields.get('frequency') as BillInput['frequency']
-    const kind = fields.get('kind') as BillInput['kind']
     if (!isValidAccountOrCategoryName(name)) return setError('Enter a name up to 100 characters long.')
     if (!amount) return setError('Enter a positive amount with up to two decimal places.')
     if (!active.some(item => item.id === accountId)) return setError('Choose an active account.')
     if (!isCalendarDate(next)) return setError('Choose a valid next due date.')
 
     if (!bill) {
-      const input = { name, kind, account: accountId, amount, frequency, start_date: next, next_index: 0, paused: false }
-      void submit(() => createBill(input), kind === 'bill' ? 'Bill added.' : 'Subscription added.')
+      // Keep a Jan 31 anchor even if the next occurrence we showed is Feb 28.
+      const keepAnchor = suggestion && next === nextDue && frequency === suggestion.input.frequency
+      const input = {
+        name, kind, account: accountId, amount, frequency, paused: false,
+        start_date: keepAnchor ? suggestion.input.start_date : next,
+        next_index: keepAnchor ? suggestion.input.next_index : 0,
+      }
+      void submit(
+        () => suggestion ? createBill(input, suggestion.sourceId) : createBill(input),
+        kind === 'bill' ? 'Bill added.' : 'Subscription added.',
+      )
       return
     }
 
@@ -88,15 +124,17 @@ export function BillEditor({ bill, accounts, today, busy, setBusy, handleError, 
   return (
     <>
       <form className={`form ${styles.form}`} onSubmit={save} hidden={deleting} noValidate>
+        {suggestion && <ChargeEvidence suggestion={suggestion} />}
         <div className="form-field">
           <label htmlFor="bill-name">Name</label>
           <input className="input" id="bill-name" name="name" autoComplete="off"
-            required placeholder="Rent, phone, music…" defaultValue={bill?.name} />
+            required placeholder="Rent, phone, music…" defaultValue={initial?.name} />
         </div>
         <div className={styles.pair}>
           <div className="form-field">
             <label htmlFor="bill-type">Type</label>
-            <select className="select" id="bill-type" name="kind" defaultValue={bill?.kind}>
+            <select className="select" id="bill-type" name="kind" value={kind}
+              onChange={event => setKind(event.target.value as BillInput['kind'])}>
               <option value="bill">Bill</option>
               <option value="subscription">Subscription</option>
             </select>
@@ -104,12 +142,13 @@ export function BillEditor({ bill, accounts, today, busy, setBusy, handleError, 
           <div className="form-field">
             <label htmlFor="bill-amount">Amount</label>
             <input className="input" id="bill-amount" name="amount" inputMode="decimal"
-              placeholder="0.00" required defaultValue={bill?.amount} />
+              placeholder="0.00" required defaultValue={initial?.amount} />
           </div>
         </div>
         <div className="form-field">
           <label htmlFor="bill-account">Account</label>
-          <select className="select" id="bill-account" name="account" required defaultValue={account?.id ?? ''}>
+          <select className="select" id="bill-account" name="account" required disabled={!!suggestion}
+            defaultValue={account?.id ?? ''}>
             <option value="">Choose an account</option>
             {active.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
@@ -122,16 +161,23 @@ export function BillEditor({ bill, accounts, today, busy, setBusy, handleError, 
           </div>
           <div className="form-field">
             <label htmlFor="bill-repeat">Repeats</label>
-            <select className="select" id="bill-repeat" name="frequency" defaultValue={bill?.frequency ?? 'monthly'}>
+            <select className="select" id="bill-repeat" name="frequency" defaultValue={initial?.frequency ?? 'monthly'}>
               {Object.entries(frequencyLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
         </div>
         <p className={styles.hint}>Mohr tracks due dates. It never sends money or adds transactions automatically.</p>
         {error && <p role="alert" className={styles.error}>{error}</p>}
-        <button type="submit" className="btn" disabled={busy || !active.length}>
-          {bill ? 'Save changes' : 'Save bill'}
-        </button>
+        {stale ? (
+          <>
+            <p className={styles.error} role="alert">Your payments changed. Refresh and review the latest dates before saving.</p>
+            <button type="button" className="btn" onClick={onRefresh}>Refresh bills</button>
+          </>
+        ) : (
+          <button type="submit" className="btn" disabled={busy || !active.length}>
+            {bill ? 'Save changes' : suggestion && kind === 'subscription' ? 'Save subscription' : 'Save bill'}
+          </button>
+        )}
         {bill && (
           <div className={styles.edits}>
             <button type="button" className="btn btn-secondary" disabled={busy || (bill.paused && !account)}

@@ -6,9 +6,11 @@ import { EntrySheet } from '../components/EntrySheet'
 import { clampedPercent, decimalToCents, formatMoney, sumMoney } from '../format/money'
 import { reportingDate } from '../format/reporting'
 import { addDays, datesThrough, dueDate, formatDay, frequencyLabel } from '../planning/calendar'
+import type { Suggestion } from '../planning/detection'
 import type { Bill, BillInput } from '../planning/types'
 import { usePlanning } from '../planning/usePlanning'
 import { BillEditor } from './BillEditor'
+import { DetectedPayments } from './DetectedPayments'
 import styles from './BillsScreen.module.css'
 
 const headingId = 'bill-editor-heading'
@@ -17,6 +19,7 @@ const monthName = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: '
 const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 type Change = { id: number, patch: Partial<BillInput> }
+type Editor = { id: number, revision: number, suggestion?: Suggestion }
 type Notice = { message: string, undo?: Change, focus?: 'add' | number }
 
 function dayRange(start: string, end: string) {
@@ -91,7 +94,7 @@ function ScheduleDate({ date, today }: { date: string | null, today: string }) {
 export function BillsScreen() {
   const { data, loading, error, reload, handleError } = usePlanning()
   const [filter, setFilter] = useState<typeof filters[number]>('All')
-  const [editor, setEditor] = useState({ id: 0, revision: 0 })
+  const [editor, setEditor] = useState<Editor>({ id: 0, revision: 0 })
   const [complete, setComplete] = useState(0)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -103,6 +106,7 @@ export function BillsScreen() {
   const bills = data?.bills ?? []
   const accounts = new Map(data?.accounts.map(account => [account.id, account]))
   const editorBill = bills.find(bill => bill.id === editor.id)
+  const editorTitle = editorBill ? 'Edit bill' : editor.suggestion ? 'Review payment' : 'Add bill'
   const canAdd = data?.accounts.some(account => !account.is_archived)
   const visible = bills
     .filter(bill => filter === 'All' || (filter === 'Subscriptions' ? bill.kind === 'subscription' : bill.paused))
@@ -122,9 +126,9 @@ export function BillsScreen() {
     }
   }, [loading, notice])
 
-  function openEditor(id: number) {
+  function openEditor(id: number, suggestion?: Suggestion) {
     if (busy) return
-    setEditor(previous => ({ id, revision: previous.revision + 1 }))
+    setEditor(previous => ({ id, revision: previous.revision + 1, suggestion }))
     setFailure('')
   }
 
@@ -175,15 +179,19 @@ export function BillsScreen() {
               <Link className="btn" to="/accounts#account-create-heading">Add account</Link>
             </div>
           )}
-          {canAdd && bills.length === 0 && (
+          {!!bills.length && <Outlook bills={bills} today={today} />}
+          {canAdd && (
+            <DetectedPayments key={complete} accounts={data.accounts} bills={bills} today={today}
+              busy={busy} setBusy={setSaving} handleError={handleError} headingId={headingId}
+              onReview={suggestion => openEditor(0, suggestion)} />
+          )}
+          {canAdd && bills.length === 0 ? (
             <div className={`sheet ${styles.empty}`}>
               <h3>No bills scheduled</h3>
               <p>Add your rent or a subscription to see what’s due over the next 30 days.</p>
             </div>
-          )}
-          {!!bills.length && (
-            <>
-              <Outlook bills={bills} today={today} />
+          ) : (
+            !!bills.length && (
               <section className={`sheet ${styles.schedule}`} aria-labelledby="schedule-heading">
                 <header className={styles.toolbar}>
                   <h3 id="schedule-heading">Payment schedule</h3>
@@ -264,14 +272,20 @@ export function BillsScreen() {
                   })}
                 </ul>
               </section>
-            </>
+            )
           )}
-          <EntrySheet headingId={headingId} label={editorBill ? 'Edit bill' : 'Add bill'} completeKey={complete} busy={saving}>
+          <EntrySheet headingId={headingId} label={editorTitle} completeKey={complete} busy={saving}>
             <section>
-              <h3 id={headingId}>{editorBill ? 'Edit bill' : 'Add bill'}</h3>
-              <BillEditor key={editor.revision} bill={editorBill} accounts={data.accounts} today={today}
-                busy={busy} setBusy={setSaving} handleError={handleError} onSaved={(message, removed) => {
-                  setNotice({ message, focus: removed ? 'add' : undefined })
+              <h3 id={headingId}>{editorTitle}</h3>
+              <BillEditor key={editor.revision} bill={editorBill} suggestion={editor.suggestion}
+                accounts={data.accounts} today={today}
+                onRefresh={() => {
+                  setComplete(previous => previous + 1)
+                  setNotice(null)
+                  reload()
+                }}
+                busy={busy} setBusy={setSaving} handleError={handleError} onSaved={(message, removed, addedId) => {
+                  setNotice({ message, focus: removed ? 'add' : addedId })
                   setFilter('All')
                   setComplete(previous => previous + 1)
                   reload()

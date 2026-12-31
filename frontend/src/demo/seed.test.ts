@@ -7,7 +7,7 @@ describe('demo ledger', () => {
     const { accounts, categories, transactions, budgets } = seedDemo('2026-12-31')
     expect(accounts).toHaveLength(3)
     expect(categories).toHaveLength(10)
-    expect(transactions).toHaveLength(97)
+    expect(transactions).toHaveLength(103)
     expect(budgets).toHaveLength(28)
     const posted = transactions.filter(row => !row.is_planned)
     const balances = accounts.map(account => {
@@ -56,6 +56,21 @@ describe('demo ledger', () => {
     const { transactions } = seedDemo('2027-01-01')
     const midnight = Date.parse('2027-01-01T00:00:00+14:00')
     expect(transactions.every(row => Date.parse(row.created_at) < midnight)).toBe(true)
+  })
+
+  it('splits a monthly subscription from past leisure spending through short months', () => {
+    const { transactions } = seedDemo('2028-04-01')
+    const music = transactions.filter(row => row.note === 'Canopy Music')
+    expect(music.map(row => row.date)).toEqual([
+      '2027-10-31', '2027-11-30', '2027-12-31', '2028-01-31', '2028-02-29', '2028-03-31',
+    ])
+    expect(music.every(row => row.account === 1 && row.amount === '12.99' && !row.is_planned)).toBe(true)
+    const leisure = music.map(charge => {
+      const month = charge.date.slice(0, 7)
+      const rows = transactions.filter(row => row.category === charge.category && row.date.startsWith(month))
+      return sumMoney(rows.map(row => row.amount))
+    })
+    expect(leisure).toEqual(['109.50', '223.47', '92.50', '244.85', '194.78', '226.30'])
   })
 
   it('starts each visitor and each reset with independent records', () => {

@@ -12,7 +12,7 @@ function byCreation(a: { created_at: string, id: number }, b: typeof a): number 
   return a.created_at.localeCompare(b.created_at) || a.id - b.id
 }
 
-function newestFirst(a: Transaction, b: Transaction): number {
+export function newestFirst(a: Transaction, b: Transaction): number {
   return b.date.localeCompare(a.date) || byCreation(b, a)
 }
 
@@ -32,7 +32,7 @@ export function demoTransactions(ledger: DemoLedger, query: URLSearchParams): Tr
   ).sort(newestFirst)
 }
 
-function posted(ledger: DemoLedger) {
+export function posted(ledger: DemoLedger) {
   const pending = new Set(ledger.accounts.filter((a) => a.sync_pending).map((a) => a.id))
   return ledger.transactions.filter((t) => isSettledRow(t, pending))
 }

@@ -66,6 +66,41 @@ class Bill(models.Model):
             raise ValidationError({"account": "Choose your own account."})
 
 
+class BillReview(models.Model):
+    """One decision per account and merchant. A null bill means dismissal."""
+
+    account = models.ForeignKey(
+        "accounts.Account",
+        on_delete=models.CASCADE,
+        related_name="bill_reviews",
+    )
+    merchant_key = models.CharField(max_length=64)
+    bill = models.OneToOneField(
+        Bill,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="charge_review",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "merchant_key"], name="planning_one_merchant_review"
+            ),
+        ]
+
+    def clean(self):
+        if (
+            self.bill_id
+            and self.account_id
+            and self.bill.user_id != self.account.user_id
+        ):
+            raise ValidationError(
+                {"bill": "Choose a bill belonging to the same owner."}
+            )
+
+
 class SpendPlan(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="spend_plan"

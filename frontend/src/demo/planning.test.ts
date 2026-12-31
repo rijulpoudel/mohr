@@ -1,13 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
-  createBill, deleteBill, deleteSpendPlan, fetchPlanning, saveSpendPlan, updateBill,
+  createBill, deleteBill, deleteSpendPlan, fetchChargeHistory, fetchPlanning, saveSpendPlan, setDismissed, updateBill,
 } from '../api/planning'
 import { createTransaction, deleteTransaction, updateTransaction } from '../api/transactions'
 import { sumMoney } from '../format/money'
 import { reportingDate } from '../format/reporting'
 import { addDays, dueDate } from '../planning/calendar'
+import { detectRecurring } from '../planning/detection'
+import { estimate } from '../planning/estimate'
 import type { BillInput } from '../planning/types'
-import { planningSnapshot, seedPlanning } from './planning'
+import { paymentHistory, planningSnapshot, seedPlanning } from './planning'
 import { seedDemo } from './seed'
 import { demoRequest } from './transport'
 
@@ -38,9 +40,11 @@ it('starts every visitor with an independent plan, including a bill due on payda
   expect(sumMoney(due.map(row => row.amount))).toBe('1894.11')
   first.bills[0].paused = true
   first.plan = null
+  first.reviews.set('1:music', 'dismissed')
   const next = seedPlanning('2026-12-31')
   expect(next.bills[0].paused).toBe(false)
   expect(next.plan).not.toBeNull()
+  expect(next.reviews.size).toBe(0)
 })
 
 it('opens the planning snapshot with the demo ledger, without generating posted activity', async () => {
@@ -53,7 +57,131 @@ it('opens the planning snapshot with the demo ledger, without generating posted 
   })])
   expect(snapshot.bills).toHaveLength(8)
   expect(snapshot.plan?.account).toBe(1)
-  expect(await demoRequest('/api/transactions/').json()).toHaveLength(97)
+  expect(await demoRequest('/api/transactions/').json()).toHaveLength(103)
+})
+
+it('only includes named, settled expenses on active accounts in payment history', () => {
+  const today = '2026-12-31'
+  const ledger = seedDemo(today)
+  const charge = { ...ledger.transactions[1], id: 1, note: ' Store ' }
+  ledger.accounts[1].sync_pending = true
+  ledger.accounts[2].is_archived = true
+  ledger.transactions = [
+    charge,
+    { ...charge, id: 2, provider_name: ' Mobile ', source: 'plaid' },
+    { ...charge, id: 3, account: 2 },
+    { ...charge, id: 4, account: 3 },
+    { ...charge, id: 5, note: '   ' },
+    { ...charge, id: 6, is_transfer: true },
+    { ...charge, id: 7, refund_category: 2 },
+    { ...charge, id: 8, is_pending: true },
+    { ...charge, id: 9, is_pending_initial_import: true },
+    { ...charge, id: 10, is_planned: true },
+    { ...charge, id: 11, transaction_type: 'income' },
+    { ...charge, id: 12, date: '2027-01-01' },
+  ]
+  const expected = { account: 1, date: charge.date, amount: charge.amount, review: null }
+  expect(paymentHistory(ledger, seedPlanning(today), today)).toEqual([
+    { ...expected, id: 2, name: 'Mobile' }, { ...expected, id: 1, name: 'Store' },
+  ])
+})
+
+it('remembers dismissals and renamed schedules until restored or deleted without posting anything', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const today = reportingDate()
+  const before = await fetchPlanning()
+  const ledger = await demoRequest('/api/transactions/').json()
+  const suggestions = async () => detectRecurring(await fetchChargeHistory(), (await fetchPlanning()).bills, today)
+  const found = await suggestions()
+  expect(found).toHaveLength(1)
+  const { input, sourceId, charges } = found[0]
+  expect(input).toMatchObject({ name: 'Canopy Music', kind: 'subscription', amount: '12.99' })
+  expect(charges).toHaveLength(6)
+  const state = async () => (await fetchChargeHistory()).filter(row => row.name === input.name).map(row => row.review)
+  const path = 'dismissals/' + sourceId + '/'
+  const body = { ...input, source_transaction: sourceId }
+  expect(await state()).toEqual(charges.map(() => null))
+  await setDismissed(sourceId, true)
+  await setDismissed(charges[1].id, true)
+  expect(await state()).toEqual(charges.map(() => 'dismissed'))
+  expect((await suggestions())[0].dismissed).toBe(true)
+  expect(request('bills/', 'POST', body).status).toBe(400)
+  expect(await fetchPlanning()).toEqual(before)
+  await setDismissed(charges[2].id, false)
+  expect(await state()).toEqual(charges.map(() => null))
+  await setDismissed(sourceId, false)
+  expect(request('bills/', 'POST', { ...body, account: 2 }).status).toBe(400)
+  const { id } = await createBill({ ...input, start_date: today, next_index: 0 }, sourceId)
+  const after = await fetchPlanning()
+  expect(estimate(before, before.plan!, today, Date.now()).available).toBe(93282n)
+  expect(estimate(after, after.plan!, today, Date.now()).available).toBe(91983n)
+  await updateBill(id, { name: 'My playlist', paused: true })
+  expect(await suggestions()).toEqual([])
+  expect(request('bills/', 'POST', body).status).toBe(400)
+  await expect(createBill(input, charges[3].id)).rejects.toMatchObject({ status: 400 })
+  expect(request('bills/' + id + '/', 'PATCH', body).status).toBe(400)
+  for (const method of ['DELETE', 'POST']) expect(request(path, method).status).toBe(400)
+  expect(await state()).toEqual(charges.map(() => 'tracked'))
+  await deleteBill(id)
+  expect(await suggestions()).toEqual(found)
+  expect(await fetchPlanning()).toEqual(before)
+  expect(await demoRequest('/api/transactions/').json()).toEqual(ledger)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('rejects invalid review links and never applies a review to a reused payment ID', async () => {
+  const input = {
+    account: 1, category: 2, amount: '7.00', note: 'Dinner',
+    transaction_type: 'expense' as const, date: reportingDate(),
+  }
+  const first = await createTransaction(input)
+  const path = 'dismissals/' + first.id + '/'
+  expect(request('history/', 'POST').status).toBe(405)
+  expect(request(path, 'GET').status).toBe(405)
+  expect(request(path, 'PATCH').status).toBe(405)
+  expect(request('dismissals/0/', 'POST').status).toBe(404)
+  expect(request('dismissals/18446744073709551616/', 'DELETE').status).toBe(404)
+  expect(request(path, 'POST').status).toBe(204)
+  await deleteTransaction(first.id)
+  expect(request(path, 'POST').status).toBe(404)
+  expect(request('bills/', 'POST', { ...bill, source_transaction: first.id }).status).toBe(404)
+  for (const source_transaction of [true, '1', null, 0, 1.5]) {
+    expect(request('bills/', 'POST', { ...bill, source_transaction }).status).toBe(400)
+  }
+  const second = await createTransaction({ ...input, note: 'Bike repair' })
+  expect(second.id).toBe(first.id)
+  expect((await fetchChargeHistory()).find(row => row.id === second.id)?.review).toBeNull()
+  await updateTransaction(second.id, { note: '...' })
+  expect(request(path, 'POST').status).toBe(404)
+  await updateTransaction(second.id, { note: 'DINNER' })
+  expect((await fetchChargeHistory()).find(row => row.id === second.id)?.review).toBe('dismissed')
+  await setDismissed(second.id, false)
+  await deleteTransaction(second.id)
+})
+
+it.each(['dismissed', 'tracked'] as const)('keeps %s with the original merchant and account after edits', async review => {
+  const input = {
+    account: 1, category: 2, amount: '7.00', note: 'Cliffside Cafe',
+    transaction_type: 'expense' as const, date: reportingDate(),
+  }
+  const first = await createTransaction(input)
+  const other = await createTransaction({ ...input, note: 'POS PURCHASE CLIFFSIDE-CAFE #1234' })
+  const state = async (id: number) => (await fetchChargeHistory()).find(row => row.id === id)?.review
+  const schedule = review === 'tracked' ? await createBill(bill, first.id) : null
+  if (!schedule) await setDismissed(first.id, true)
+  expect(await state(other.id)).toBe(review)
+  await updateTransaction(first.id, { note: 'Cinema' })
+  expect(await state(first.id)).toBeNull()
+  expect(await state(other.id)).toBe(review)
+  await updateTransaction(first.id, { note: input.note, account: 2 })
+  expect(await state(first.id)).toBeNull()
+  await deleteTransaction(first.id)
+  expect(await state(other.id)).toBe(review)
+  if (schedule) await deleteBill(schedule.id)
+  else await setDismissed(other.id, false)
+  expect(await state(other.id)).toBeNull()
+  await deleteTransaction(other.id)
 })
 
 it('edits, advances and deletes schedules and updates the plan without posting or calling the server', async () => {

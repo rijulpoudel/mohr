@@ -29,7 +29,8 @@ before relying on it. Mohr cannot see obligations you leave out.
 - Create checking and a category while entering your first purchase.
 - Search notes and bank descriptions, combine filters and export the displayed rows.
 - Save future entries as plans. Post them when the money actually moves.
-- Open [Bills](https://mohr-mnws.onrender.com/demo/bills) to add or pause a subscription.
+- Open [Bills](https://mohr-mnws.onrender.com/demo/bills). Review the six
+  Canopy Music charges, adjust the next date and save the subscription.
 - Open [Safe to spend](https://mohr-mnws.onrender.com/demo/safe-to-spend) to try a purchase without recording it.
 - Mark transfers and refunds so the dashboard, budgets and cash flow agree.
 - [Download your data](docs/data-export.md) as JSON.
