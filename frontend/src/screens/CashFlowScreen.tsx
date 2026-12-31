@@ -8,6 +8,8 @@ import {
 import { ApiError, userMessage } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { BankSyncNotice } from '../components/BankSyncNotice'
+import { CategoryMark } from '../components/CategoryMark'
+import { FlowTrend } from '../components/FlowTrend'
 import { formatMonthLabel } from '../format/month'
 import { reportingMonth } from '../format/reporting'
 import {
@@ -16,6 +18,7 @@ import {
   formatMoney,
   sumMoney,
 } from '../format/money'
+import styles from './CashFlowScreen.module.css'
 
 const GENERIC_ERROR_MESSAGE = 'Something went wrong. Please try again.'
 
@@ -33,71 +36,41 @@ function netValueClassName(net: string): string | undefined {
 }
 
 function MetricGrid({ summary }: { summary: CashFlowSummary }) {
+  const { income, expenses, transaction_count: count } = summary
+  // Compare on one scale only when both amounts are nonnegative.
+  const compare = count > 0 && decimalToCents(expenses) >= 0n
+  const larger = decimalToCents(income) >= decimalToCents(expenses) ? income : expenses
   return (
-    <dl className="cash-flow-metrics-grid">
-      <div className="cash-flow-metric-card">
-        <dt>Money in</dt>
-        <dd className="cash-flow-metric-value-positive">
-          {formatMoney(summary.income)}
-        </dd>
-      </div>
-      <div className="cash-flow-metric-card">
-        <dt>Money out</dt>
-        <dd>{formatMoney(summary.expenses)}</dd>
-      </div>
-      <div className="cash-flow-metric-card">
-        <dt>Net flow</dt>
-        <dd className={netValueClassName(summary.net)}>
-          {formatMoney(summary.net)}
-        </dd>
-      </div>
-    </dl>
-  )
-}
-
-function ComparisonRegion({
-  income,
-  expenses,
-}: {
-  income: string
-  expenses: string
-}) {
-  // The metrics already show the signed total. A zero-based bar would hide it.
-  if (decimalToCents(expenses) < 0n) return null
-  const larger =
-    decimalToCents(income) >= decimalToCents(expenses) ? income : expenses
-  const incomeWidth = clampedPercent(income, larger)
-  const expenseWidth = clampedPercent(expenses, larger)
-  return (
-    <section
-      className="cash-flow-card cash-flow-compare"
-      aria-labelledby="cash-flow-compare-heading"
-    >
-      <h3 id="cash-flow-compare-heading">Money in vs money out</h3>
-      <dl className="cash-flow-compare-rows">
-        <div className="cash-flow-compare-row cash-flow-compare-row-income">
-          <dt>Money in</dt>
-          <dd className="cash-flow-compare-value">
-            {formatMoney(income)}
-          </dd>
-          <dd className="cash-flow-compare-bar" aria-hidden="true">
-            <span
-              className="cash-flow-compare-fill"
-              style={{ width: `${incomeWidth}%` }}
-            />
-          </dd>
+    <section className="sheet" aria-label={compare ? 'Money in vs money out' : 'Monthly totals'}>
+      <dl className={`cash-flow-metrics-grid ${styles.metrics}`}>
+        <div className={styles.net}>
+          <dt>Net flow</dt>
+          <dd className={netValueClassName(summary.net)}>{formatMoney(summary.net)}</dd>
+          <dd className={styles.count}>{count} {transactionWord(count)}</dd>
         </div>
-        <div className="cash-flow-compare-row cash-flow-compare-row-expense">
+        <div>
+          <dt>Money in</dt>
+          <dd className="cash-flow-metric-value-positive">{formatMoney(income)}</dd>
+          {compare && (
+            <dd className={styles.track} aria-hidden="true">
+              <span
+                className="cash-flow-compare-fill"
+                style={{ width: `${clampedPercent(income, larger)}%` }}
+              />
+            </dd>
+          )}
+        </div>
+        <div>
           <dt>Money out</dt>
-          <dd className="cash-flow-compare-value">
-            {formatMoney(expenses)}
-          </dd>
-          <dd className="cash-flow-compare-bar" aria-hidden="true">
-            <span
-              className="cash-flow-compare-fill"
-              style={{ width: `${expenseWidth}%` }}
-            />
-          </dd>
+          <dd>{formatMoney(expenses)}</dd>
+          {compare && (
+            <dd className={`${styles.track} ${styles.outflow}`} aria-hidden="true">
+              <span
+                className="cash-flow-compare-fill"
+                style={{ width: `${clampedPercent(expenses, larger)}%` }}
+              />
+            </dd>
+          )}
         </div>
       </dl>
     </section>
@@ -185,153 +158,142 @@ function compositionSegmentClassName(segment: CompositionSegment): string {
     : base
 }
 
-function ExpenseComposition({
-  headingId,
-  items,
-  total,
-}: {
-  headingId: string
-  items: CashFlowCategory[]
-  total: string
-}) {
-  // The overall expense total is authoritative: it is what the metrics and the
-  // comparison report, so it is both the displayed Total and the denominator
-  // for shares. The aggregated "Other" segment still keeps its own exact sum.
-  const totalCents = decimalToCents(total)
-  const totalLabel = (
-    <p className="cash-flow-composition-total">
-      Total{' '}
-      <span className="cash-flow-composition-total-value">
-        {formatMoney(total)}
-      </span>
-    </p>
-  )
-  // One net refund makes a part-to-whole chart misleading. Show all categories
-  // so a negative balance cannot disappear into an aggregate.
-  if (totalCents < 0n || items.some((item) => decimalToCents(item.amount) < 0n)) {
-    return (
-      <CategoryBreakdown
-        headingId={headingId}
-        title="Money out by category"
-        emptyMessage="No category details available."
-        items={items}
-        sideTotal={total}
+function GroupedCategories({ label, items }: { label: string; items: CashFlowCategory[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.other}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
       >
-        {totalLabel}
-        <p className="field-hint">
-          Negative amounts mean refunds exceeded purchases in that category this month.
-        </p>
-      </CategoryBreakdown>
-    )
+        {label}
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </button>
+      {open && (
+        <dl className={styles.group}>
+          {items.map((item) => (
+            <div key={item.category_id}>
+              <dt>{item.category_name}</dt>
+              <dd>{formatMoney(item.amount)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </>
+  )
+}
+
+function Breakdown({
+  side, total, children,
+}: {
+  side: 'in' | 'out'
+  total: string
+  children: ReactNode
+}) {
+  const title = `Money ${side} by category`
+  return (
+    <section className={`sheet ${styles.breakdown}`} aria-label={title}>
+      <div className={styles.heading}>
+        <h3>{title}</h3>
+        <p>Total <span>{formatMoney(total)}</span></p>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function ExpenseComposition({ items, total }: { items: CashFlowCategory[]; total: string }) {
+  const totalCents = decimalToCents(total)
+  // One net refund makes a part-to-whole chart misleading. Keep every
+  // category visible so a negative balance cannot disappear into a group.
+  if (totalCents < 0n || items.some((item) => decimalToCents(item.amount) < 0n)) {
+    return <CategoryBreakdown items={items} total={total} signedExpenses />
   }
   const segments = buildCompositionSegments(items)
   return (
-    <section
-      className="cash-flow-card cash-flow-categories"
-      aria-labelledby={headingId}
-    >
-      <h3 id={headingId}>Money out by category</h3>
+    <Breakdown side="out" total={total}>
       {segments.length === 0 ? (
-        <p className="cash-flow-categories-empty">
-          No spending recorded this month.
-        </p>
+        <p className={styles.empty}>No spending recorded this month.</p>
       ) : (
         <>
-          {totalLabel}
-          <div className="cash-flow-composition-strip" aria-hidden="true">
+          <div className={`cash-flow-composition-strip ${styles.strip}`} aria-hidden="true">
             {segments.map((segment) => (
               <span
                 key={segment.key}
                 className={compositionSegmentClassName(segment)}
-                style={{
-                  width: `${compositionWidthPercent(segment.cents, totalCents)}%`,
-                }}
+                style={{ width: `${compositionWidthPercent(segment.cents, totalCents)}%` }}
               />
             ))}
           </div>
-          <ul className="cash-flow-composition-legend">
+          <ul className={styles.list}>
             {segments.map((segment) => (
-              <li className="cash-flow-composition-item" key={segment.key}>
+              <li key={segment.key}>
                 <span
-                  className={`cash-flow-composition-swatch cash-flow-seg-${segment.index}`}
+                  className={`cash-flow-composition-swatch cash-flow-seg-${segment.index} ${styles.swatch}`}
                   aria-hidden="true"
                 />
-                <span className="cash-flow-composition-name">
-                  {segment.label}
-                </span>
-                <span className="cash-flow-composition-amount">
-                  {formatMoney(segment.amount)}
-                </span>
-                <span className="cash-flow-composition-meta">
-                  {`${segment.transactionCount} ${transactionWord(
-                    segment.transactionCount,
-                  )} · ${compositionPercentLabel(
-                    segment.cents,
-                    totalCents,
-                  )} of money out`}
+                {segment.key === 'other' ? (
+                  <GroupedCategories
+                    label={segment.label}
+                    items={items.slice(MAX_COMPOSITION_SEGMENTS - 1)}
+                  />
+                ) : (
+                  <span>{segment.label}</span>
+                )}
+                <span className={styles.amount}>{formatMoney(segment.amount)}</span>
+                <span className={styles.meta}>
+                  {segment.transactionCount} {transactionWord(segment.transactionCount)}
+                  {' · '}{compositionPercentLabel(segment.cents, totalCents)} of money out
                 </span>
               </li>
             ))}
           </ul>
         </>
       )}
-    </section>
+    </Breakdown>
   )
 }
 
 function CategoryBreakdown({
-  headingId,
-  title,
-  percentLabel,
-  emptyMessage,
-  items,
-  sideTotal,
-  children,
+  items, total, signedExpenses = false,
 }: {
-  headingId: string
-  title: string
-  percentLabel?: string
-  emptyMessage: string
   items: CashFlowCategory[]
-  sideTotal: string
-  children?: ReactNode
+  total: string
+  signedExpenses?: boolean
 }) {
-  const totalCents = decimalToCents(sideTotal)
+  const totalCents = decimalToCents(total)
   return (
-    <section
-      className="cash-flow-card cash-flow-categories"
-      aria-labelledby={headingId}
-    >
-      <h3 id={headingId}>{title}</h3>
-      {children}
+    <Breakdown side={signedExpenses ? 'out' : 'in'} total={total}>
+      {signedExpenses && (
+        <p className={styles.empty}>
+          Negative amounts mean refunds exceeded purchases in that category this month.
+        </p>
+      )}
       {items.length === 0 ? (
-        <p className="cash-flow-categories-empty">{emptyMessage}</p>
+        <p className={styles.empty}>
+          {signedExpenses ? 'No category details available.' : 'No income recorded this month.'}
+        </p>
       ) : (
-        <ul className="cash-flow-category-list">
+        <ul className={styles.list}>
           {items.map((item) => {
             const cents = decimalToCents(item.amount)
             return (
-              <li className="cash-flow-category-row" key={item.category_id}>
-                <div className="cash-flow-category-main">
-                  <span className="cash-flow-category-name">
-                    {item.category_name}
-                  </span>
-                  <span className="cash-flow-category-amount">
-                    {formatMoney(item.amount)}
-                  </span>
-                </div>
-                <div className="cash-flow-category-meta">
-                  <span className="cash-flow-category-count">
-                    {item.transaction_count} {transactionWord(item.transaction_count)}
-                  </span>
-                  {percentLabel !== undefined && (
-                    <span className="cash-flow-category-percent">
-                      {compositionPercentLabel(cents, totalCents)} of {percentLabel}
-                    </span>
+              <li key={item.category_id}>
+                <CategoryMark name={item.category_name} kind={signedExpenses ? 'expense' : 'income'} />
+                <span>{item.category_name}</span>
+                <span className={styles.amount}>{formatMoney(item.amount)}</span>
+                <span className={styles.meta}>
+                  <span>{item.transaction_count} {transactionWord(item.transaction_count)}</span>
+                  {!signedExpenses && (
+                    <span>{compositionPercentLabel(cents, totalCents)} of money in</span>
                   )}
-                </div>
-                {percentLabel !== undefined && (
-                  <div className="cash-flow-category-bar" aria-hidden="true">
+                </span>
+                {!signedExpenses && (
+                  <div className={`cash-flow-category-bar ${styles.track}`} aria-hidden="true">
                     <span
                       className="cash-flow-category-fill"
                       style={{ width: `${compositionWidthPercent(cents, totalCents)}%` }}
@@ -343,7 +305,7 @@ function CategoryBreakdown({
           })}
         </ul>
       )}
-    </section>
+    </Breakdown>
   )
 }
 
@@ -351,36 +313,19 @@ function CashFlowSummaryPanel({ summary }: { summary: CashFlowSummary }) {
   const hasActivity = summary.transaction_count > 0
   const monthLabel = formatMonthLabel(summary.month)
   return (
-    <>
+    <div className={styles.report}>
       <MetricGrid summary={summary} />
-      {hasActivity ? (
-        <>
-          <ComparisonRegion
-            income={summary.income}
-            expenses={summary.expenses}
-          />
-          <div className="cash-flow-category-grid">
-            <CategoryBreakdown
-              headingId="cash-flow-income-categories-heading"
-              title="Money in by category"
-              percentLabel="money in"
-              emptyMessage="No income recorded this month."
-              items={summary.income_categories}
-              sideTotal={summary.income}
-            />
-            <ExpenseComposition
-              headingId="cash-flow-expense-categories-heading"
-              items={summary.expense_categories}
-              total={summary.expenses}
-            />
-          </div>
-        </>
-      ) : (
-        <p className="cash-flow-empty-state">
-          No settled activity in {monthLabel} yet.
-        </p>
+      {!hasActivity && (
+        <p className={styles.empty}>No settled activity in {monthLabel} yet.</p>
       )}
-    </>
+      <FlowTrend month={summary.month} />
+      {hasActivity && (
+        <div className={styles.categories}>
+          <CategoryBreakdown items={summary.income_categories} total={summary.income} />
+          <ExpenseComposition items={summary.expense_categories} total={summary.expenses} />
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -437,17 +382,17 @@ export function CashFlowScreen() {
   }
 
   return (
-    <div className="screen cash-flow-screen">
-      <header className="cash-flow-header">
+    <div className={`screen ${styles.page}`}>
+      <header className="page-heading">
         <div>
           <h2>Cash Flow</h2>
           {state.status === 'ready' && (
-            <p className="cash-flow-period">
+            <p className="page-subtitle">
               {formatMonthLabel(state.summary.month)}
             </p>
           )}
         </div>
-        <div className="cash-flow-month-control">
+        <div className={styles.period}>
           <label htmlFor="cash-flow-month">Month</label>
           <input
             id="cash-flow-month"
@@ -462,12 +407,12 @@ export function CashFlowScreen() {
       </header>
       <BankSyncNotice />
       {state.status === 'loading' && (
-        <div className="cash-flow-status" role="status">
+        <div className={`sheet ${styles.status}`} role="status">
           <p>Loading cash flow…</p>
         </div>
       )}
       {state.status === 'error' && (
-        <div className="cash-flow-status cash-flow-error" role="alert">
+        <div className={`sheet ${styles.status}`} role="alert">
           <p>{state.message}</p>
           <button type="button" className="btn" onClick={handleRetry}>
             Retry
@@ -475,16 +420,18 @@ export function CashFlowScreen() {
         </div>
       )}
       {state.status === 'idle' && (
-        <p className="cash-flow-empty-state">
+        <p className={`sheet ${styles.status}`}>
           Choose a month to see its cash flow.
         </p>
       )}
       {state.status === 'ready' && (
         <CashFlowSummaryPanel summary={state.summary} />
       )}
-      <Link to="/transactions" className="cash-flow-ledger-link">
+      <Link to="/transactions" className={styles.ledger}>
         Open the full ledger
-        <span aria-hidden="true">→</span>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2 8h11m-5-5 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
       </Link>
     </div>
   )
