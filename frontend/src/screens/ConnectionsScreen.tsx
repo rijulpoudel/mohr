@@ -866,9 +866,10 @@ export function ConnectionsScreen() {
         />
       )}
       {state.connections.length === 0 ? (
-        <p className="empty-state">
-          No bank connections yet. Connections you add will appear here.
-        </p>
+        <section className="connections-empty" aria-labelledby="connections-empty-title">
+          <h3 id="connections-empty-title">No bank connections yet</h3>
+          <p>Linked banks and their last updates will appear here.</p>
+        </section>
       ) : (
         <ul className="connection-list" aria-label="Bank connections">
           {state.connections.map((connection) => (

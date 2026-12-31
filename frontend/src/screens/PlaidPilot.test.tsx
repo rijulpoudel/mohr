@@ -138,6 +138,19 @@ describe('Link policy and consent', () => {
     expect(link.load).not.toHaveBeenCalled()
   })
 
+  it('takes users directly to manual entry when linking is off', async () => {
+    const user = userEvent.setup()
+    setup({
+      [CONFIG]: () => jsonResponse({ ...config, can_connect: false, item_limit: null }),
+      '/api/accounts/': () => jsonResponse([]),
+    })
+    renderApp('/connections')
+    await user.click(await screen.findByRole('link', { name: 'Add an account manually' }))
+    const form = await screen.findByRole('heading', { name: 'Add account' })
+    expect(form).toHaveFocus()
+    expect(link.load).not.toHaveBeenCalled()
+  })
+
   it('keeps repair closed too when Production is disabled', async () => {
     setup({
       [CONFIG]: () => jsonResponse({ ...config, can_connect: false, item_limit: null }),

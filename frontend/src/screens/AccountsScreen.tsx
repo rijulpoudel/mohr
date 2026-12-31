@@ -758,6 +758,14 @@ function CreateAccountForm({ onCreated }: { onCreated: (account: Account) => voi
   const mountedRef = useRef(true)
 
   useEffect(() => {
+    if (window.location.hash !== '#account-create-heading') return
+    if (document.activeElement !== document.body) return
+    const heading = document.getElementById('account-create-heading')
+    heading?.focus()
+    heading?.scrollIntoView?.({ block: 'start' })
+  }, [])
+
+  useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
