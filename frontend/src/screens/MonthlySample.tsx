@@ -4,10 +4,10 @@ import styles from './LandingScreen.module.css'
 // Fictional whole-dollar purchases. The ring, itemized list and budget all
 // come from the same entries and never read a visitor's financial data.
 const categories = [
-  { name: 'Housing', budget: 1050, color: '#5148cf', purchases: ['Rent', 'Electricity'] },
-  { name: 'Food', budget: 450, color: '#178474', purchases: ['Market groceries', 'Lunch', 'Coffee'] },
-  { name: 'Transit', budget: 250, color: '#8798ec', purchases: ['Train pass', 'Rideshare'] },
-  { name: 'Other', budget: 450, color: '#bfcee9', purchases: ['Textbooks', 'Concert ticket', 'Laundry'] },
+  { name: 'Housing', budget: 1050, color: 'var(--color-accent)', purchases: ['Rent', 'Electricity'] },
+  { name: 'Food', budget: 450, color: 'var(--color-positive)', purchases: ['Market groceries', 'Lunch', 'Coffee'] },
+  { name: 'Transit', budget: 250, color: 'var(--color-ochre)', purchases: ['Train pass', 'Rideshare'] },
+  { name: 'Other', budget: 450, color: 'var(--color-info)', purchases: ['Textbooks', 'Concert ticket', 'Laundry'] },
 ]
 
 const statements = [
@@ -43,7 +43,7 @@ export function MonthlySample() {
   }
 
   return (
-    <section id="sample" aria-label="Monthly spending sample" className={styles.sample}>
+    <section id="sample" tabIndex={-1} aria-label="Monthly spending sample" className={styles.sample}>
       <header className={styles.sampleHeader}>
         <span className={styles.sampleTitle}>Spending</span>
         <span className={styles.tag}>Sample data</span>

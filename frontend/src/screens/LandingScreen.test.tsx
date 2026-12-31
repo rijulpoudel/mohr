@@ -47,3 +47,24 @@ it('updates the sample balance and detail for the selected month', async () => {
   expect(panel.getByText('$364')).toBeInTheDocument()
   expect(panel.getByText('Market groceries')).toBeInTheDocument()
 })
+
+it('explains the mohar on the reverse and returns with the keyboard', async () => {
+  sample()
+  const user = userEvent.setup()
+  const coin = screen.getByRole('button', { name: 'Flip the coin' })
+  expect(coin).toHaveAttribute('aria-expanded', 'false')
+  await user.click(coin)
+  expect(coin).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText(/takes its name from the mohar/)).toBeVisible()
+  expect(coin).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(coin).toHaveAttribute('aria-expanded', 'false')
+  expect(coin).toHaveFocus()
+})
+
+it('lets a visitor jump straight from the introduction to the interactive example', () => {
+  sample()
+  const link = screen.getByRole('link', { name: 'Explore a month' })
+  expect(link).toHaveAttribute('href', '#sample')
+  expect(document.querySelector('#sample')).toHaveAttribute('tabindex', '-1')
+})
