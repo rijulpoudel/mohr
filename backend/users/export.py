@@ -12,9 +12,10 @@ Schema and exclusions are documented in ``docs/data-export.md``.
 from accounts.models import Account
 from budgets.models import MonthlyBudget
 from categories.models import Category
+from planning.models import Bill, SpendPlan
 from transactions.models import Transaction
 
-EXPORT_SCHEMA_VERSION = 1
+EXPORT_SCHEMA_VERSION = 2
 
 
 def _money(value):
@@ -100,12 +101,45 @@ def _budget_payload(budget, owned_category_ids):
     }
 
 
+def _bill_payload(bill, owned_account_ids):
+    return {
+        "id": bill.id,
+        "account_id": bill.account_id if bill.account_id in owned_account_ids else None,
+        "name": bill.name,
+        "kind": bill.kind,
+        "amount": _money(bill.amount),
+        "frequency": bill.frequency,
+        "start_date": bill.start_date.isoformat(),
+        "next_index": bill.next_index,
+        "paused": bill.paused,
+        "created_at": bill.created_at.isoformat(),
+        "updated_at": bill.updated_at.isoformat(),
+    }
+
+
+def _spend_plan_payload(plan, owned_account_ids):
+    if plan is None:
+        return None
+    return {
+        "id": plan.id,
+        "account_id": plan.account_id if plan.account_id in owned_account_ids else None,
+        "payday": plan.payday.isoformat(),
+        "essentials": _money(plan.essentials),
+        "other": _money(plan.other),
+        "cushion": _money(plan.cushion),
+        "created_at": plan.created_at.isoformat(),
+        "updated_at": plan.updated_at.isoformat(),
+    }
+
+
 def build_export(user):
     """Return the versioned, owner-scoped, allowlisted export for ``user``."""
     accounts = list(Account.objects.filter(user=user).order_by("id"))
     categories = list(Category.objects.filter(user=user).order_by("id"))
     transactions = list(Transaction.objects.filter(user=user).order_by("id"))
     budgets = list(MonthlyBudget.objects.filter(user=user).order_by("id"))
+    bills = Bill.objects.filter(user=user).order_by("id")
+    plan = SpendPlan.objects.filter(user=user).first()
 
     owned_account_ids = {account.id for account in accounts}
     owned_category_ids = {category.id for category in categories}
@@ -127,4 +161,6 @@ def build_export(user):
         "monthly_budgets": [
             _budget_payload(budget, owned_category_ids) for budget in budgets
         ],
+        "bills": [_bill_payload(bill, owned_account_ids) for bill in bills],
+        "spend_plan": _spend_plan_payload(plan, owned_account_ids),
     }

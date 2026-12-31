@@ -1,41 +1,43 @@
 # Owner data export
 
-This document freezes the contract for `GET /api/auth/export/`, the read-only
-owner-data download added for the Q08 privacy gate. It is not account
-deletion, not a CSV import/export, and not a general settings system.
+Choose **Download data** to save a JSON copy of your records. The file can
+include account names, transaction notes, recurring bills, subscriptions and
+your payday plan. Keep it private.
 
 ## Request contract
 
-- Method: `GET` only. Any other method returns `405`.
-- Authentication: Django session authentication. No session returns `401`
-  with `{"detail": "Authentication credentials were not provided."}`.
-- CSRF: not required because `GET` is a safe method under the project's
-  existing session/CSRF conventions.
-- No database writes: the endpoint only reads owner-scoped querysets.
+`GET /api/auth/export/` requires a signed-in Django session. The request
+only reads the current owner's records and requires no CSRF token. Without
+a session, the server returns `401` with
+`{"detail": "Authentication credentials were not provided."}`. Requests to
+modify data return `405`.
 
 ## Response contract
 
-The response body is a single JSON object. Headers:
+The server returns one JSON object with these headers.
 
 - `Content-Type: application/json`
-- `Content-Disposition: attachment; filename="mohr-export-v1.json"`
+- `Content-Disposition: attachment; filename="mohr-export-v2.json"`
 - `Cache-Control: no-store`
 
-Body shape:
+A new account receives this file.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "accounts": [],
   "categories": [],
   "transactions": [],
-  "monthly_budgets": []
+  "monthly_budgets": [],
+  "bills": [],
+  "spend_plan": null
 }
 ```
 
-`schema_version` is a fixed integer (`1` for this contract). Collections are
-ordered by ascending `id` for a stable, repeatable download. Money fields are
-exact decimal strings (for example `"100.00"`). Dates are ISO strings.
+Version 2 keeps the four collections from version 1 and adds `bills` and
+`spend_plan`. Files saved with version 1 omit both planning fields. Collections
+use ascending `id` order. Money fields use exact decimal strings such as
+`"100.00"`. Dates use ISO format.
 
 ## Field allowlists
 
@@ -100,9 +102,43 @@ exported until this document and the allowlist are deliberately updated.
 | `created_at` | ISO datetime | |
 | `updated_at` | ISO datetime | |
 
+### `bills`
+
+This list includes paused schedules and schedules for archived accounts.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | integer | |
+| `account_id` | integer or null | null if the account belongs to another user |
+| `name` | string | |
+| `kind` | string | `bill` or `subscription` |
+| `amount` | decimal string | amount per occurrence |
+| `frequency` | string | `weekly`, `biweekly`, `monthly`, `quarterly` or `yearly` |
+| `start_date` | ISO date | first scheduled date |
+| `next_index` | integer | number of intervals from the first date to the next payment |
+| `paused` | boolean | |
+| `created_at` | ISO datetime | |
+| `updated_at` | ISO datetime | |
+
+### `spend_plan`
+
+The file contains the saved inputs for one plan, or `null` if there is no
+plan. The estimate changes with account activity, so the download omits it.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | integer | |
+| `account_id` | integer or null | null if the account belongs to another user |
+| `payday` | ISO date | expected payday |
+| `essentials` | decimal string | remaining essential expenses |
+| `other` | decimal string | other commitments |
+| `cushion` | decimal string | amount to keep in checking |
+| `created_at` | ISO datetime | |
+| `updated_at` | ISO datetime | |
+
 ## Exclusions
 
-The export deliberately omits:
+The download excludes the following data.
 
 - Password hashes and every Django authentication field.
 - Session cookies, session keys, and CSRF material.
@@ -116,13 +152,11 @@ The export deliberately omits:
 
 ## Owner isolation and malformed relations
 
-Each queryset is filtered independently by `user=request.user`; the endpoint
-never trusts an object ID for access. A transaction or budget row owned by the
-exporter is retained even when its foreign key points at another user's
-account or category (a relation the database cannot enforce). In that case the
-relationship ID is exported as `null` rather than disclosing the other user's
-ID. This applies to both directions: a foreign `account_id` and a foreign
-`category_id`. `superseded_by_id` is sanitized the same way.
+Each query filters by `user=request.user`. If an owned record points to another
+user's account, category or transaction, the download keeps the record and
+sets that reference to `null`. This applies to `account_id`, `category_id`,
+`refund_category_id` and `superseded_by_id` across all collections and the
+saved plan.
 
 ## Limitations and scale
 
@@ -136,5 +170,3 @@ ID. This applies to both directions: a foreign `account_id` and a foreign
   claim of production readiness or beta-scale safety. Before a real-user beta,
   bound the export (streaming or chunking), measure response size and
   generation time, and add throttling if needed.
-- No new dependency, migration, or financial-calculation change is part of
-  this contract.

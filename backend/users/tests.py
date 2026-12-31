@@ -15,6 +15,7 @@ from accounts.models import Account, AccountType
 from budgets.models import MonthlyBudget
 from categories.models import Category, CategoryType
 from plaid_integration.models import PlaidConnection
+from planning.models import Bill, SpendPlan
 from transactions.models import Transaction, TransactionSource, TransactionType
 
 
@@ -684,6 +685,8 @@ class DataExportAPITests(APITestCase):
         "categories",
         "transactions",
         "monthly_budgets",
+        "bills",
+        "spend_plan",
     }
     ACCOUNT_KEYS = {
         "id",
@@ -827,6 +830,28 @@ class DataExportAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return response, response.json()
 
+    def create_planning_records(self, account):
+        bill = Bill.objects.create(
+            user=account.user,
+            account=account,
+            name="Music",
+            kind="subscription",
+            amount=Decimal("12.34"),
+            frequency="monthly",
+            start_date=date(2027, 1, 31),
+            next_index=2,
+            paused=True,
+        )
+        plan = SpendPlan.objects.create(
+            user=account.user,
+            account=account,
+            payday=date(2027, 4, 1),
+            essentials=Decimal("50.75"),
+            other=Decimal("0.00"),
+            cushion=Decimal("100.00"),
+        )
+        return bill, plan
+
     def assert_only_allowlisted_keys(self, item, allowed_keys):
         self.assertEqual(set(item.keys()), allowed_keys)
         self.assertFalse(self.FORBIDDEN_KEYS & set(item.keys()))
@@ -835,11 +860,13 @@ class DataExportAPITests(APITestCase):
         response, body = self.fetch_export()
 
         self.assertEqual(set(body.keys()), self.TOP_LEVEL_KEYS)
-        self.assertEqual(body["schema_version"], 1)
+        self.assertEqual(body["schema_version"], 2)
         self.assertEqual(body["accounts"], [])
         self.assertEqual(body["categories"], [])
         self.assertEqual(body["transactions"], [])
         self.assertEqual(body["monthly_budgets"], [])
+        self.assertEqual(body["bills"], [])
+        self.assertIsNone(body["spend_plan"])
         self.assertEqual(response["Content-Type"], "application/json")
 
     def test_export_returns_exact_allowlisted_owned_payload(self):
@@ -934,9 +961,61 @@ class DataExportAPITests(APITestCase):
         )
         self.assert_only_allowlisted_keys(body["monthly_budgets"][0], self.BUDGET_KEYS)
 
+    def test_export_includes_saved_planning_inputs_and_keeps_bills_in_id_order(self):
+        account = self.create_account()
+        subscription, plan = self.create_planning_records(account)
+        bill = Bill.objects.create(
+            user=self.user,
+            account=account,
+            name="Rent",
+            kind="bill",
+            amount=Decimal("710.00"),
+            frequency="monthly",
+            start_date=date(2027, 1, 1),
+            next_index=0,
+            paused=False,
+        )
+        account.is_archived = True
+        account.save()
+
+        _, body = self.fetch_export()
+        self.assertEqual(
+            [row["id"] for row in body["bills"]], [subscription.id, bill.id]
+        )
+        self.assertEqual(
+            body["bills"][0],
+            {
+                "id": subscription.id,
+                "account_id": account.id,
+                "name": "Music",
+                "kind": "subscription",
+                "amount": "12.34",
+                "frequency": "monthly",
+                "start_date": "2027-01-31",
+                "next_index": 2,
+                "paused": True,
+                "created_at": subscription.created_at.isoformat(),
+                "updated_at": subscription.updated_at.isoformat(),
+            },
+        )
+        self.assertEqual(
+            body["spend_plan"],
+            {
+                "id": plan.id,
+                "account_id": account.id,
+                "payday": "2027-04-01",
+                "essentials": "50.75",
+                "other": "0.00",
+                "cushion": "100.00",
+                "created_at": plan.created_at.isoformat(),
+                "updated_at": plan.updated_at.isoformat(),
+            },
+        )
+
     def test_export_never_includes_another_users_rows(self):
         account = self.create_account()
         category = self.create_category()
+        self.create_planning_records(self.other_account)
 
         _, body = self.fetch_export()
 
@@ -944,6 +1023,8 @@ class DataExportAPITests(APITestCase):
         self.assertEqual([item["id"] for item in body["categories"]], [category.id])
         self.assertEqual(body["transactions"], [])
         self.assertEqual(body["monthly_budgets"], [])
+        self.assertEqual(body["bills"], [])
+        self.assertIsNone(body["spend_plan"])
         exported_text = self.client.get(self.url).content.decode()
         for leaked in (
             self.other_account.name,
@@ -1011,6 +1092,9 @@ class DataExportAPITests(APITestCase):
     def test_export_sanitizes_malformed_cross_user_relations(self):
         own_account = self.create_account()
         own_category = self.create_category()
+        bill, plan = self.create_planning_records(own_account)
+        Bill.objects.filter(pk=bill.pk).update(account=self.other_account)
+        SpendPlan.objects.filter(pk=plan.pk).update(account=self.other_account)
         foreign_account_transaction = self.create_transaction(
             account=self.other_account,
             category=own_category,
@@ -1045,15 +1129,14 @@ class DataExportAPITests(APITestCase):
         self.assertIsNone(transactions[foreign_category_transaction.id]["category_id"])
         self.assertIsNone(body["monthly_budgets"][0]["category_id"])
         self.assertEqual(body["monthly_budgets"][0]["id"], foreign_budget.id)
+        self.assertIsNone(body["bills"][0]["account_id"])
+        self.assertIsNone(body["spend_plan"]["account_id"])
 
-        exported_relationship_ids = (
-            {item["account_id"] for item in body["transactions"]}
-            | {item["category_id"] for item in body["transactions"]}
-            | {item["category_id"] for item in body["monthly_budgets"]}
-        )
-        exported_relationship_ids.discard(None)
-        self.assertNotIn(self.other_account.id, exported_relationship_ids)
-        self.assertNotIn(self.other_category.id, exported_relationship_ids)
+        # Account and category IDs can overlap across tables.
+        for row in [*body["transactions"], *body["bills"], body["spend_plan"]]:
+            self.assertNotEqual(row["account_id"], self.other_account.id)
+        for row in [*body["transactions"], *body["monthly_budgets"]]:
+            self.assertNotEqual(row["category_id"], self.other_category.id)
         exported_text = response.content.decode()
         self.assertNotIn(self.other_account.name, exported_text)
         self.assertNotIn(self.other_category.name, exported_text)
@@ -1185,8 +1268,10 @@ class DataExportAPITests(APITestCase):
     def test_export_sets_download_headers_and_no_store(self):
         response, _ = self.fetch_export()
 
-        self.assertTrue(response["Content-Disposition"].startswith("attachment;"))
-        self.assertIn("filename=", response["Content-Disposition"])
+        self.assertEqual(
+            response["Content-Disposition"],
+            'attachment; filename="mohr-export-v2.json"',
+        )
         self.assertEqual(response["Content-Type"], "application/json")
         self.assertEqual(response["Cache-Control"], "no-store")
 
@@ -1244,6 +1329,7 @@ class DataExportAPITests(APITestCase):
 
     def test_export_performs_no_database_writes(self):
         account = self.create_account()
+        self.create_planning_records(account)
         category = self.create_category()
         self.create_transaction(account=account, category=category)
         MonthlyBudget.objects.create(
