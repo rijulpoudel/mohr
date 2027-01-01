@@ -1,6 +1,7 @@
 """Strict request serializers and read-only response serializers for Plaid.
 
-The exchange serializer accepts exactly ``{public_token, exchange_handle}``.
+Exchange accepts a public token and handle. Only Production accepts the
+additional pair of bank selection hints used to reject duplicate Items.
 Every serializer rejection is normalized by the endpoint to one fixed generic
 400 that never reveals which check failed. Bodies that are syntactically valid
 JSON but not a mapping (arrays, strings, numbers, booleans, null) are rejected
@@ -31,10 +32,11 @@ PUBLIC_TOKEN_MAX_LENGTH = 200
 EXCHANGE_HANDLE_MAX_LENGTH = 43
 EXCHANGE_HANDLE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _EXCHANGE_FIELDS = frozenset({"public_token", "exchange_handle"})
+_BANK_FIELDS = frozenset({"institution_id", "institution_name"})
 
 
 class ExchangeRequestSerializer(serializers.Serializer):
-    """Validate exactly ``{public_token, exchange_handle}``.
+    """Validate the exchange and optional pair of Production selection hints.
 
     Both values must be nonempty strings within bounded lengths; the exchange
     handle must exactly match the URL-safe ``secrets.token_urlsafe(32)``
@@ -52,6 +54,8 @@ class ExchangeRequestSerializer(serializers.Serializer):
         max_length=EXCHANGE_HANDLE_MAX_LENGTH,
         trim_whitespace=False,
     )
+    institution_id = serializers.CharField(required=False, max_length=100)
+    institution_name = serializers.CharField(required=False, max_length=200)
 
     def validate_exchange_handle(self, value):
         if not EXCHANGE_HANDLE_PATTERN.fullmatch(value):
@@ -62,9 +66,14 @@ class ExchangeRequestSerializer(serializers.Serializer):
         initial = self.initial_data
         if not isinstance(initial, Mapping):
             raise serializers.ValidationError(EXCHANGE_INVALID_DETAIL)
-        if set(initial.keys()) != _EXCHANGE_FIELDS:
+        fields = set(initial)
+        if fields != _EXCHANGE_FIELDS and not (
+            self.context.get("production") and fields == _EXCHANGE_FIELDS | _BANK_FIELDS
+        ):
             raise serializers.ValidationError(EXCHANGE_INVALID_DETAIL)
-        if not all(isinstance(initial[key], str) for key in _EXCHANGE_FIELDS):
+        if not all(isinstance(initial[key], str) for key in fields):
+            raise serializers.ValidationError(EXCHANGE_INVALID_DETAIL)
+        if "institution_id" in attrs and not attrs["institution_id"].isprintable():
             raise serializers.ValidationError(EXCHANGE_INVALID_DETAIL)
         if any(not value.strip() for value in attrs.values()):
             raise serializers.ValidationError(EXCHANGE_INVALID_DETAIL)

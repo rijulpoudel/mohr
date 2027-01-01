@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
+import { usePlaidLink, type PlaidInstitution, type PlaidLinkError } from 'react-plaid-link'
 import type { BankLink } from '../api/plaidFlow'
 
 // Even a null token loads Plaid's script. Mount only after an authorized
@@ -11,7 +11,7 @@ export function PlaidLinkDialog({
   onLoadError,
 }: {
   link: BankLink
-  onSuccess: (publicToken: string | null) => void
+  onSuccess: (publicToken: string | null, institution: PlaidInstitution | null) => void
   onExit: (error: PlaidLinkError | null) => void
   onLoadError: () => void
 }) {
@@ -27,8 +27,8 @@ export function PlaidLinkDialog({
   const { ready, error, open } = usePlaidLink({
     token: link.link_token,
     receivedRedirectUri: link.receivedRedirectUri,
-    onSuccess: (token) => {
-      if (active.current) onSuccess(token)
+    onSuccess: (token, metadata) => {
+      if (active.current) onSuccess(token, metadata?.institution ?? null)
     },
     onExit: (reason) => {
       if (active.current) onExit(reason)

@@ -80,6 +80,7 @@ type ConnectionsState =
 
 type SyncNotice =
   | { status: 'in-flight'; connectionId: number }
+  | { status: 'saved'; connectionId: number }
   | {
       status: 'done'
       connectionId: number
@@ -166,6 +167,7 @@ function connectionSyncStatus(
 
 function ConnectionCard({
   connection,
+  privateTrial,
   autoSyncEnabled,
   now,
   syncNotice,
@@ -182,6 +184,7 @@ function ConnectionCard({
   onRetryDisconnect,
 }: {
   connection: PlaidConnection
+  privateTrial: boolean
   autoSyncEnabled: boolean
   now: number
   syncNotice: SyncNotice | null
@@ -269,6 +272,14 @@ function ConnectionCard({
           </div>
         )}
       </dl>
+      {noticeForConnection?.status === 'saved' && connection.last_synced_at === null &&
+        connection.status !== 'disconnected' && (
+          <p role="alert" className={styles.note}>
+            {connection.status === 'active'
+              ? `Bank saved. Use Sync now for ${connection.institution_name} to finish importing.`
+              : 'Bank saved. Check the connection status before resuming the import.'}
+          </p>
+        )}
       {connection.status === 'active' && accountPending && (
         <p className={styles.note}>{INITIAL_IMPORT_MESSAGE}</p>
       )}
@@ -401,6 +412,7 @@ function ConnectionCard({
                 Disconnect {connection.institution_name}? Linked Mohr accounts will
                 be archived. Imported history is kept. This connection will stop
                 syncing.
+                {privateTrial && ' Disconnecting won’t restore a Trial slot.'}
               </p>
               {disconnectNoticeForConnection?.status === 'in-flight' && (
                 <p role="status" className={styles.note}>
@@ -903,7 +915,10 @@ export function ConnectionsScreen() {
     setAttempt((current) => current + 1)
   }
 
-  const handleConnectionAdded = useCallback(() => {
+  const handleConnectionAdded = useCallback((failedSyncId?: number) => {
+    if (failedSyncId !== undefined) {
+      setSyncNotice({ status: 'saved', connectionId: failedSyncId })
+    }
     setAttempt((current) => current + 1)
   }, [])
 
@@ -971,11 +986,15 @@ export function ConnectionsScreen() {
       {!demoDocument && (
         <ConnectBankButton
           configuration={state.configuration}
-          reconnecting={mutationInFlight?.kind === 'reconnect'}
+          connections={state.connections}
+          linkBlocked={state.configuration.environment === 'production'
+            ? mutationInFlight !== null || confirmingId !== null || state.loadedAttempt !== attempt
+            : mutationInFlight?.kind === 'reconnect'}
           link={initialLink}
           onLinkChange={setInitialLink}
           onBusyChange={setConnecting}
           onConnectionAdded={handleConnectionAdded}
+          onRefresh={handleRetry}
         />
       )}
       {reconnectLink && reconnectNotice?.status === 'linking' && (
@@ -1022,6 +1041,7 @@ export function ConnectionsScreen() {
             <ConnectionCard
               key={connection.id}
               connection={connection}
+              privateTrial={state.configuration.environment === 'production'}
               autoSyncEnabled={autoSyncEnabled}
               now={now}
               syncNotice={syncNotice}

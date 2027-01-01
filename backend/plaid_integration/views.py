@@ -49,7 +49,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 
-from plaid_integration.exchange_recovery import exchange_for_pilot
+from plaid_integration.exchange_recovery import DuplicateBank, exchange_for_pilot
 from plaid_integration.gateway import (
     PLAID_UNAVAILABLE_DETAIL,
     PlaidExchangeInvalidError,
@@ -499,6 +499,19 @@ def _production_link_token(request):
                     {"detail": PLAID_UNAVAILABLE_DETAIL},
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
+            if PlaidConnection.objects.filter(
+                user=user, environment=ENV_PRODUCTION
+            ).exists():
+                body = request.data
+                if (
+                    not isinstance(body, dict)
+                    or set(body) != {"confirm_new_bank"}
+                    or body["confirm_new_bank"] is not True
+                ):
+                    return Response(
+                        {"detail": "Confirm this is a new bank before continuing."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
             gateway = PlaidGateway.from_settings()
             response = gateway.create_link_token(
                 plaid_client_user_id(user),
@@ -621,7 +634,9 @@ def exchange(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    serializer = ExchangeRequestSerializer(data=request.data)
+    serializer = ExchangeRequestSerializer(
+        data=request.data, context={"production": settings.PLAID_ENV == ENV_PRODUCTION}
+    )
     if not serializer.is_valid():
         return Response(
             {"detail": EXCHANGE_INVALID_DETAIL},
@@ -662,7 +677,14 @@ def exchange(request):
     public_token = serializer.validated_data["public_token"]
     try:
         if environment == ENV_PRODUCTION:
-            result = exchange_for_pilot(request.user, handle, public_token, gateway)
+            result = exchange_for_pilot(
+                request.user,
+                handle,
+                public_token,
+                gateway,
+                selected_id=serializer.validated_data.get("institution_id"),
+                selected_name=serializer.validated_data.get("institution_name"),
+            )
         else:
             if not claim_exchange_handle(request.user, handle, environment):
                 raise PlaidExchangeInvalidError()
@@ -679,6 +701,11 @@ def exchange(request):
                 key_id,
                 environment,
             )
+    except DuplicateBank:
+        return Response(
+            {"detail": "This bank already has a connection. Use Reconnect instead."},
+            status=status.HTTP_409_CONFLICT,
+        )
     except (PlaidExchangeInvalidError, PlaidExchangeDuplicateItem):
         return Response(
             {"detail": EXCHANGE_INVALID_DETAIL},

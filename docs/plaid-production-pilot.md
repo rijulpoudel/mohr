@@ -2,7 +2,8 @@
 
 **Keep Production off until Rijul approves the private URL and consents to
 connect his own bank.** [Issue 117](https://github.com/rijulpoudel/mohr/issues/117)
-allows one owner and one initial bank connection. Mohr requests read access to
+established a single owner with one initial bank. [Issue 177](https://github.com/rijulpoudel/mohr/issues/177)
+adds an explicit limit for additional banks for that owner. Mohr requests read access to
 Transactions only, with up to 90 days of history. A bank connection is a Plaid
 Item and can contain several accounts. Select only the intended account where
 the bank offers a choice. This pilot cannot move money.
@@ -91,7 +92,7 @@ chat, screenshot or support log.
 | `DATABASE_URL`, `DJANGO_SECRET_KEY` | Private database and a stable per-deployment secret |
 | `PLAID_ENV` | `production` |
 | `PLAID_PILOT_USER_ID` | Positive ID of the one active owner |
-| `PLAID_PILOT_ITEM_LIMIT` | Keep the default `1` for this pilot |
+| `PLAID_PILOT_ITEM_LIMIT` | Maximum local connections from 1 to 10. Defaults to 1. Set on the private service only. |
 | `PLAID_REDIRECT_URI` | Defaults to the exact HTTPS return above on the private single-host deployment |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | Production credentials held only by the backend |
 | `MOHR_PILOT_TOKEN_SEED` | Keep Render's independent 256-bit generated secret. The private service encodes the SHA-256 digest of its UTF-8 text as a URL-safe Fernet key named `pilot-v1`. Explicit `PLAID_TOKEN_KEYS` takes precedence. Include the original key when rotating until no data or pending removal needs it. |
@@ -100,8 +101,10 @@ chat, screenshot or support log.
 
 On Render Free, save the two Production credentials and the three enable
 flags on the private service together. The Gunicorn master runs
-`plaid_preflight` after owner provisioning and before listening when Plaid is
-enabled. A failed preflight prevents startup. There is no need for a paid
+`plaid_preflight --allow-pending-exchange` after owner provisioning and before
+listening when Plaid is enabled. This allows access to existing data while
+a valid unresolved exchange blocks new links. Other failures prevent startup.
+Keep the operator check below strict. There is no need for a paid
 worker or a web-accessible administration endpoint.
 
 From `backend/` with the deployed Python environment, run these read-only
@@ -145,6 +148,38 @@ the Dashboard allowlist, actual Trial usage or public reachability.
    steps remain unobserved. Keep identifiers, balances, callback URLs with
    state and screenshots out of the record. Do not create another connection
    just to exercise an unobserved flow.
+
+### Additional banks
+
+Deploy the migrations and server first. Verify the revision is live, then
+raise `PLAID_PILOT_ITEM_LIMIT` in the private service environment. The
+[Blueprint](../render.pilot.yaml) leaves that value under operator control.
+Before rolling back to a single-bank version, check the number of connected
+banks and the setting. An old release can refuse to start above one.
+
+Check actual Trial usage in the Plaid Dashboard before each new bank.
+Mohr shows the local cap. An institution may already contain several
+accounts. Use repair for a returning bank, even at capacity. For a different
+bank, confirm the institution in Link. Mohr checks for an existing match
+before exchange and verifies the institution with Plaid afterward.
+If the response is interrupted, refresh Connections and check for a saved
+bank first. For a saved bank with an import failure, use **Sync now**.
+Follow the recovery steps below if there is an unresolved exchange.
+
+### Older Origin transactions
+
+Finish importing bank history first. The authenticated owner can submit
+normalized rows to `POST /api/transactions/origin/preview/` and confirm the
+same rows with the returned token at `POST /api/transactions/origin/import/`.
+Each batch allows up to 3,000 rows and 2 MiB. A review expires after 15
+minutes or when the accepted set changes. The preview saves no transactions.
+
+The import skips the last 90 days and any older period already covered by
+bank history, across all accounts. It also skips repeated Origin rows and
+possible manual or bank matches on date, direction and amount. This may
+omit distinct transactions. Check the review totals before confirming.
+Accepted history goes into archived accounts and leaves current balances
+unchanged. Keep exports and review tokens out of support reports.
 
 ## 5. Recover or stop
 

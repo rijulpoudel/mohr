@@ -75,6 +75,21 @@ assert settings.PLAID_TOKEN_RING.primary_key_id == 'pilot-v1'""",
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(SEED, result.stdout + result.stderr)
 
+    def test_private_site_defaults_to_one_connection_and_can_explicitly_add_banks(self):
+        for limit in (None, 2, 10):
+            config = (
+                LIVE
+                if limit is None
+                else {**LIVE, "PLAID_PILOT_ITEM_LIMIT": str(limit)}
+            )
+            with self.subTest(limit=limit):
+                result = run_settings(
+                    config,
+                    f"assert settings.PLAID_PILOT_ITEM_LIMIT == {limit or 1}\n"
+                    "assert settings.PLAID_PILOT_USER_ID == 1",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_invalid_modes_fail_closed(self):
         for override in (
             {"MOHR_PRIVATE_PILOT": "false"},
@@ -88,7 +103,8 @@ assert settings.PLAID_TOKEN_RING.primary_key_id == 'pilot-v1'""",
             {"DJANGO_PRODUCTION": "False"},
             {"DJANGO_ALLOWED_HOSTS": "api.mohr.example,another.mohr.example"},
             {"PLAID_PILOT_USER_ID": ""},
-            {"PLAID_PILOT_ITEM_LIMIT": "2"},
+            {"PLAID_PILOT_ITEM_LIMIT": "0"},
+            {"PLAID_PILOT_ITEM_LIMIT": "11"},
             {"MOHR_PILOT_TOKEN_SEED": "short"},
             {"PLAID_ENABLED": "False"},
             {"PLAID_PRODUCTION_ENABLED": "False"},

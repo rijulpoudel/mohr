@@ -99,7 +99,7 @@ class PublicTokenExchangeResult:
 
 @dataclass(frozen=True)
 class ItemGetResult:
-    """Safe item lookup outcome; institution name only, never secrets.
+    """Safe item lookup outcome with provider-verified bank metadata.
 
     ``has_error`` is True only when the healthy provider response carried an
     Item-level error (for example ``ITEM_LOGIN_REQUIRED``); the provider
@@ -108,6 +108,7 @@ class ItemGetResult:
 
     institution_name: str | None
     has_error: bool = False
+    institution_id: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -431,12 +432,12 @@ class PlaidGateway:
     def get_item(self, access_token):
         """Look up the Item with the permanent access token, server-side.
 
-        Returns only ``item.institution_name`` (None or a string) plus a
+        Returns provider institution metadata plus a
         ``has_error`` boolean that is True exactly when the healthy provider
         response reported an Item-level error (for example
         ``ITEM_LOGIN_REQUIRED``); the provider error itself is never
-        retained, exposed, or logged. The browser never supplies institution
-        metadata. Every provider, transport, timeout, or malformed-response
+        retained, exposed, or logged. Browser metadata is never trusted as
+        the saved identity. Every provider, transport, timeout, or malformed-response
         condition (including a 400 from a now-invalid access token, a
         missing/non-string institution name, a missing ``error`` attribute,
         or an incompatible ``error`` shape) raises the fixed safe
@@ -464,10 +465,19 @@ class PlaidGateway:
         if institution_name is not None and not isinstance(institution_name, str):
             logger.warning("Plaid item lookup returned malformed data.")
             raise PlaidGatewayError(PLAID_UNAVAILABLE_DETAIL)
+        institution_id = getattr(item, "institution_id", None)
+        if institution_id is not None and (
+            not isinstance(institution_id, str)
+            or not 1 <= len(institution_id) <= 100
+            or not institution_id.isprintable()
+            or institution_id.strip() != institution_id
+        ):
+            raise PlaidGatewayError(PLAID_UNAVAILABLE_DETAIL)
         has_error = _normalize_item_error(item)
         return ItemGetResult(
             institution_name=institution_name,
             has_error=has_error,
+            institution_id=institution_id,
         )
 
     def remove_item(self, access_token):

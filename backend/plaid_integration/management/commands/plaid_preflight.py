@@ -15,6 +15,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
+from plaid_integration.exchange_recovery import pending_exchange_safe_for_startup
 from plaid_integration.gateway import _pilot_redirect_uri_is_safe
 from plaid_integration.models import (
     PlaidConnection,
@@ -32,6 +33,13 @@ class Command(BaseCommand):
         "provider call or mutation. Exits non-zero when a required condition "
         "fails."
     )
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--allow-pending-exchange",
+            action="store_true",
+            help="Allow private startup while the owner reconciles one pending exchange.",
+        )
 
     def handle(self, *args, **options):
         environment = getattr(settings, "PLAID_ENV", None)
@@ -54,7 +62,6 @@ class Command(BaseCommand):
             "environment_valid",
             "credentials_configured",
             "encryption_configured",
-            "exchange_resolved",
         ]
 
         foreign_connections = None
@@ -120,6 +127,16 @@ class Command(BaseCommand):
                     "item_limit_valid",
                 ]
             )
+
+        # A suspended host must be able to serve the existing ledger after an
+        # ambiguous exchange. Link remains blocked until operator reconciliation.
+        if not (
+            options["allow_pending_exchange"]
+            and unresolved == 1
+            and all(checks[name] for name in required)
+            and pending_exchange_safe_for_startup()
+        ):
+            required.append("exchange_resolved")
 
         report = {
             "checks": checks,

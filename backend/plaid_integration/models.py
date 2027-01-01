@@ -56,6 +56,8 @@ class PlaidConnection(models.Model):
     access_token_encrypted = models.TextField(null=True, blank=True)
     encryption_key_id = models.CharField(max_length=64, null=True, blank=True)
     institution_name = models.CharField(max_length=200)
+    # Supplied exclusively by /item/get, never by the browser.
+    institution_id = models.CharField(max_length=100, null=True, blank=True)
     status = models.CharField(
         max_length=20,
         choices=PlaidConnectionStatus.choices,
@@ -84,6 +86,14 @@ class PlaidConnection(models.Model):
             models.UniqueConstraint(
                 fields=["item_id"],
                 name="plaid_connection_item_id_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "institution_id"],
+                condition=models.Q(
+                    environment=PlaidEnvironment.PRODUCTION,
+                    institution_id__isnull=False,
+                ),
+                name="plaid_pilot_bank_unique",
             ),
             models.CheckConstraint(
                 condition=models.Q(status__in=PlaidConnectionStatus.values),
