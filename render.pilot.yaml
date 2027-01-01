@@ -37,7 +37,6 @@ services:
         value: production
       - key: PLAID_PILOT_USER_ID
         value: "1"
-      - key: PLAID_PILOT_ITEM_LIMIT
-        value: "1"
+      # The service owns PLAID_PILOT_ITEM_LIMIT. New deployments default to one.
       - key: WEB_CONCURRENCY
         value: "1"
