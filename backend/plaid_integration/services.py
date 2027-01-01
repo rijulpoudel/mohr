@@ -1147,6 +1147,7 @@ def _apply_added(connection, tx, categories, account_map, counters):
         is_pending=tx.is_pending,
         plaid_transaction_id=tx.transaction_id,
         plaid_pending_transaction_id=tx.pending_transaction_id,
+        awaiting_pending_match=bool(tx.pending_transaction_id and not tx.is_pending),
     )
     try:
         with transaction.atomic():
@@ -1169,21 +1170,36 @@ def _apply_added(connection, tx, categories, account_map, counters):
     return row
 
 
-def _supersede_pending(connection, replacements, counters):
-    """Carry edits to newly inserted postings with one explicit pending match.
+def _finish_pending_matches(connection, counters):
+    """Resolve new replacements within the final page's transaction.
 
-    Apply after inserting the page so two postings that claim the same
-    pending row cannot inherit its edits based on their delivery order.
-    Replays never pass an existing posting, preserving later user edits.
-    Return ambiguous replacements so they stay available for manual review.
+    A page cap, crash or mutation restart can separate two claims on one
+    hold. The marker commits with each page's cursor and clears with the
+    final page, so a retry cannot overwrite a later edit. Return only
+    unambiguous posting IDs for merchant rules.
     """
-    if not replacements:
+    rows = Transaction.objects.filter(
+        user=connection.user,
+        connection=connection,
+        source=TransactionSource.PLAID,
+        account__user=connection.user,
+    )
+    waiting = rows.filter(awaiting_pending_match=True)
+    queued = list(waiting.select_for_update(of=("self",)).order_by("pk"))
+    if not queued:
         return set()
-    rows = Transaction.objects.filter(user=connection.user, connection=connection)
-    pending_ids = {row.plaid_pending_transaction_id for row in replacements}
+    waiting.update(awaiting_pending_match=False)
+    replacements = [
+        row
+        for row in queued
+        if not row.is_pending and not row.is_provider_removed and not row.is_superseded
+    ]
     by_account = {
-        (row.account_id, row.plaid_pending_transaction_id): row for row in replacements
+        (row.account_id, row.plaid_pending_transaction_id): row
+        for row in replacements
+        if row.plaid_pending_transaction_id
     }
+    pending_ids = {key[1] for key in by_account}
     ambiguous = (
         rows.filter(is_pending=False, plaid_pending_transaction_id__in=pending_ids)
         .values("account_id", "plaid_pending_transaction_id")
@@ -1210,19 +1226,22 @@ def _supersede_pending(connection, replacements, counters):
             continue
         fields = []
         if (
-            pending.category_customized
+            not posted.category_customized
+            and not posted.is_transfer
+            and posted.refund_category_id is None
+            and pending.category_customized
             and pending.category.user_id == posted.user_id
             and pending.category.category_type == posted.transaction_type
         ):
             posted.category = pending.category
             posted.category_customized = True
             fields.extend(["category", "category_customized"])
-        if pending.note_customized:
+        if pending.note_customized and not posted.note_customized:
             posted.note = pending.note
             posted.note_customized = True
             fields.extend(["note", "note_customized"])
         if fields:
-            posted.save(update_fields=fields)
+            posted.save(update_fields=[*fields, "updated_at"])
         pending.is_superseded = True
         pending.superseded_by = posted
         pending.save(update_fields=["is_superseded", "superseded_by"])
@@ -1230,7 +1249,7 @@ def _supersede_pending(connection, replacements, counters):
     return {
         row.pk
         for row in replacements
-        if (row.account_id, row.plaid_pending_transaction_id) in ambiguous_keys
+        if (row.account_id, row.plaid_pending_transaction_id) not in ambiguous_keys
     }
 
 
@@ -1272,6 +1291,8 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         "plaid_pending_transaction_id": tx.pending_transaction_id,
     }
     newly_posted = row.is_pending and not tx.is_pending
+    if newly_posted and tx.pending_transaction_id:
+        updates["awaiting_pending_match"] = True
     if row.is_pending != tx.is_pending:
         updates["posted_at"] = None if tx.is_pending else timezone.now()
     if row.refund_category_id and tx.transaction_type != TransactionType.INCOME:
@@ -1300,7 +1321,8 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         setattr(row, name, value)
     row.save(update_fields=[*changed, "updated_at"])
     counters.modified += 1
-    if newly_posted:
+    # Only the final page can release a replacement for merchant rules.
+    if newly_posted and not row.awaiting_pending_match:
         return row.pk
 
 
@@ -1323,6 +1345,7 @@ def _apply_merchant_rules(connection, posting_ids, categories):
         account__is_archived=False,
         category__in=categories.values(),
         category_customized=False,
+        awaiting_pending_match=False,
         refund_category__isnull=True,
     )
     keyed = [(merchant_key(row.provider_name), row) for row in postings]
@@ -1346,9 +1369,12 @@ def _apply_merchant_rules(connection, posting_ids, categories):
         if target is not None:
             row.category_id = target
             row.category_customized = True
+            row.updated_at = timezone.now()
             matched.append(row)
     if matched:
-        Transaction.objects.bulk_update(matched, ["category", "category_customized"])
+        Transaction.objects.bulk_update(
+            matched, ["category", "category_customized", "updated_at"]
+        )
 
 
 def _apply_removed(connection, removed, counters):
@@ -1456,15 +1482,15 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
 
         account_map = _linked_account_map(conn)
         counters = _PageCounters()
-        replacements = []
         posting_ids = set()
         for added in page.added:
             row = _apply_added(conn, added, categories, account_map, counters)
-            if row is not None and not row.is_pending:
+            if (
+                row is not None
+                and not row.is_pending
+                and not row.awaiting_pending_match
+            ):
                 posting_ids.add(row.pk)
-                if row.plaid_pending_transaction_id:
-                    replacements.append(row)
-        ambiguous = _supersede_pending(conn, replacements, counters)
         for modified in page.modified:
             posted_id = _apply_modified(
                 conn, modified, categories, account_map, counters
@@ -1473,9 +1499,11 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
                 posting_ids.add(posted_id)
         for removed in page.removed:
             _apply_removed(conn, removed, counters)
+        if not page.has_more:
+            posting_ids.update(_finish_pending_matches(conn, counters))
         # A mutation restart can introduce new rows on a repeated cursor.
         # Only actual inserts and pending-to-posted transitions reach this set.
-        _apply_merchant_rules(conn, posting_ids - ambiguous, categories)
+        _apply_merchant_rules(conn, posting_ids, categories)
 
         if page.quarantines or counters.skipped:
             _replace_owned_error(

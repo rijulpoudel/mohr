@@ -558,22 +558,24 @@ inflow**, delivered as JSON floats. Mohr uses positive `Decimal` plus an
   - `removed`: set `is_provider_removed=true` on matching rows (idempotent
     when the row is already superseded, and the supersession annotation is
     preserved); never hard delete.
-- Pending-to-posted replacement: when an `added` posted transaction
-  carries `pending_transaction_id` matching an existing pending row,
-  insert the posted row and mark the pending row `is_superseded=true` with
-  `superseded_by` set to the posted row in the same transaction, so spend
-  is counted exactly once. Plaid separately reports the pending row in
-  `removed` (not guaranteed on the same page, but within the same update),
-  so the row normally also carries `is_provider_removed=true`; both event
-  orders converge to the same final state, and the
-  `is_superseded`/`superseded_by` annotation keeps the replacement
-  distinguishable from a genuine provider removal.
+- A new posting with a `pending_transaction_id` gets an internal
+  `awaiting_pending_match` flag. It commits with the page cursor so a partial
+  sync can resume after a page cap, retry or process restart. A posted charge
+  counts once under the usual reporting rules. The pending hold never counts.
+- On the final page, check every flagged posting against all claims for the
+  same pending ID, account, connection and owner. For a unique replacement,
+  mark the pending row `is_superseded=true` and set `superseded_by` to the
+  posting. Plaid can remove the pending row on an earlier or later page.
+  Keep the row for audit in either case. Clear the flags in the same
+  transaction as the final cursor. A failure rolls back both operations.
 - The new posting inherits an explicitly edited note, including a cleared
   note, and a customized category that belongs to the user and matches
   the posting direction. The provider's pending ID must link one posting
   to a pending row in the same account, connection and owner. Ambiguous
-  references never transfer edits. The original row retains its own edits.
-  Replaying the page leaves later edits on the posted row intact.
+  references never transfer edits or trigger a merchant rule. The original
+  row retains its own edits. Owner edits made directly on a posting take
+  priority, including edits made while the sync was paused. The migration
+  initializes existing rows with the flag off and leaves past choices alone.
 - `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION`: Plaid requires
   restarting the pagination sequence from the cursor held at the start of
   that update, not retrying only the failed request. Restart from that
