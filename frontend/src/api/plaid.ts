@@ -545,17 +545,38 @@ export async function cancelPlaidLink(flow: string): Promise<void> {
   )
 }
 
-export async function createPlaidLinkToken(flow?: string): Promise<PlaidLinkToken> {
+export async function createPlaidLinkToken(
+  flow?: string,
+  confirmNewBank = false,
+): Promise<PlaidLinkToken> {
   return apiFetch(
     '/api/plaid/link-token/',
-    { method: 'POST', headers: await linkHeaders(flow) },
+    {
+      method: 'POST',
+      headers: await linkHeaders(flow),
+      body: confirmNewBank ? JSON.stringify({ confirm_new_bank: true }) : undefined,
+    },
     parseLinkToken,
   )
+}
+
+// Keep only the two institution fields needed for the duplicate check.
+// Never forward Link's account list or session metadata.
+export function linkInstitution(value: unknown) {
+  if (!isRecord(value)) return null
+  const id = value.institution_id
+  const name = value.name
+  if (!isBoundedNonemptyString(id, 100) || !id.trim() ||
+      !isBoundedNonemptyString(name, INSTITUTION_NAME_MAX_LENGTH) || !name.trim()) {
+    return null
+  }
+  return { institution_id: id.trim(), name: name.trim() }
 }
 
 export async function exchangePlaidPublicToken(
   publicToken: string,
   exchangeHandle: string,
+  institution?: { institution_id: string; name: string } | null,
 ): Promise<PlaidExchangeResult> {
   if (
     !isBoundedNonemptyString(publicToken, PUBLIC_TOKEN_MAX_LENGTH) ||
@@ -573,6 +594,8 @@ export async function exchangePlaidPublicToken(
   const body = JSON.stringify({
     public_token: publicToken,
     exchange_handle: exchangeHandle,
+    institution_id: institution?.institution_id,
+    institution_name: institution?.name,
   })
   return apiFetch(
     '/api/plaid/exchange/',

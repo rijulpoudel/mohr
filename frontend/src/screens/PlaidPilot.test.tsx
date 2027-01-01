@@ -16,7 +16,7 @@ import {
 interface Options {
   token: string
   receivedRedirectUri?: string
-  onSuccess: (publicToken: string | null) => void
+  onSuccess: (publicToken: string | null, metadata?: unknown) => void
   onExit: (error: null) => void
 }
 
@@ -186,6 +186,233 @@ describe('Link policy and consent', () => {
     } finally {
       storage.mockRestore()
     }
+  })
+})
+
+describe('Multiple banks in a private Trial', () => {
+  const nextBank = { institution_id: 'ins_456', name: 'Another Bank' }
+  const policy = { ...config, item_limit: 10 }
+  function withBank(overrides: Record<string, FetchHandler> = {}) {
+    return setup({
+      [CONFIG]: () => jsonResponse(policy),
+      [LIST]: () => jsonResponse([bank]),
+      ...overrides,
+    })
+  }
+
+  async function confirmNewBank() {
+    const user = userEvent.setup()
+    const app = renderApp('/connections')
+    const start = await screen.findByRole('button', { name: 'Connect a bank' })
+    await user.click(screen.getByRole('checkbox', { name: /read-only/i }))
+    expect(start).toBeDisabled()
+    expect(link.load).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('checkbox', { name: /different bank/i }))
+    await user.click(start)
+    await waitFor(() => expect(link.open).toHaveBeenCalledTimes(1))
+    return app
+  }
+
+  it('shows local history separately from the Trial limit and points to repair', async () => {
+    withBank({
+      [LIST]: () => jsonResponse([bank, { ...bank, id: 5, status: 'disconnected' }]),
+    })
+    renderApp('/connections')
+    expect(await screen.findByText(/2 connections saved in Mohr/i)).toBeVisible()
+    expect(screen.getByText(/10 new bank connections in total/i)).toBeVisible()
+    expect(screen.getByText(/use reconnect/i)).toBeVisible()
+    expect(screen.queryByText(/8 (left|remaining|available)/i)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Reconnect Example Bank' }))
+    await waitFor(() => expect(link.open).toHaveBeenCalledTimes(1))
+  })
+
+  it('confirms one new bank before Link and sends only the selected institution after OAuth', async () => {
+    const mock = withBank()
+    const app = await confirmNewBank()
+    expect(JSON.parse(String(calls(mock, START, 'POST')[0][1]?.body))).toEqual({ confirm_new_bank: true })
+    app.unmount()
+    renderApp(REDIRECT)
+    await waitFor(() => expect(link.open).toHaveBeenCalledTimes(2))
+    const options = link.load.mock.calls.at(-1)![0]
+    act(() => options.onSuccess('public-synthetic', {
+      institution: { ...nextBank, extra: 'ignored' },
+      accounts: [{ id: 'ignored' }],
+    }))
+    await screen.findByText(/Bank connected. 5 added/)
+    expect(JSON.parse(String(calls(mock, EXCHANGE, 'POST')[0][1]?.body))).toEqual({
+      public_token: 'public-synthetic', exchange_handle: HANDLE,
+      institution_id: nextBank.institution_id, institution_name: nextBank.name,
+    })
+    expect(screen.getByRole('checkbox', { name: /different bank/i })).not.toBeChecked()
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('prevents a new link during disconnect confirmation and explains the lost slot', async () => {
+    const mock = withBank()
+    const user = userEvent.setup()
+    renderApp('/connections')
+    const start = await screen.findByRole('button', { name: 'Connect a bank' })
+    await user.click(screen.getByRole('checkbox', { name: /read-only/i }))
+    await user.click(screen.getByRole('checkbox', { name: /different bank/i }))
+    expect(start).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Disconnect Example Bank' }))
+    expect(screen.getByRole('group', { name: /disconnect example bank/i }))
+      .toHaveTextContent(/won’t restore a Trial slot/)
+    expect(start).toBeDisabled()
+    expect(calls(mock, START, 'POST')).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(start).toBeEnabled()
+  })
+
+  it('keeps a disconnected bank in the local limit even with stale authorization', async () => {
+    withBank({
+      [CONFIG]: () => jsonResponse({ ...policy, item_limit: 2 }),
+      [LIST]: () => jsonResponse([bank, { ...bank, id: 5, status: 'disconnected' }]),
+    })
+    renderApp('/connections')
+    expect(await screen.findByRole('button', { name: 'Reconnect Example Bank' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Connect a bank' })).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  it.each([
+    { institution: { ...nextBank, name: ' example    BANK ' } },
+    { institution: null },
+    { institution: { name: 'Another Bank' } },
+    { institution: { ...nextBank, name: '   ' } },
+    { institution: { ...nextBank, institution_id: 'a'.repeat(101) } },
+  ])('cancels before exchange on duplicate or incomplete Link metadata', async (metadata) => {
+    const mock = withBank()
+    await confirmNewBank()
+    const options = link.load.mock.calls.at(-1)![0]
+    act(() => {
+      options.onSuccess('public-synthetic', metadata)
+      options.onSuccess('public-synthetic', { institution: nextBank })
+    })
+    await waitFor(() => expect(calls(mock, CANCEL, 'POST')).toHaveLength(1))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/reconnect|verify/i)
+    expect(calls(mock, EXCHANGE, 'POST')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('does not retry the exchange if the server recognizes a matching institution ID', async () => {
+    const mock = withBank({ [EXCHANGE]: () => jsonResponse({ detail: 'private response' }, 409) })
+    await confirmNewBank()
+    act(() => link.load.mock.calls.at(-1)![0].onSuccess('public-synthetic', { institution: nextBank }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/reconnect/i)
+    expect(alert).not.toHaveTextContent('private response')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(calls(mock, SYNC, 'POST')).toHaveLength(0)
+  })
+
+  it('recovers a saved bank with Sync now instead of starting another Link', async () => {
+    let attempts = 0
+    const active = { ...bank, status: 'active' }
+    const mock = setup({
+      [CONFIG]: () => jsonResponse(policy),
+      [LIST]: () => jsonResponse(attempts ? [active] : []),
+      [SYNC]: () => ++attempts === 1
+        ? jsonResponse({ detail: 'private response' }, 503)
+        : jsonResponse({ connection_id: 3, status: 'active', added: 1, modified: 0, removed: 0 }),
+    })
+    await startInitial()
+    act(() => link.load.mock.calls.at(-1)![0].onSuccess('public-synthetic', { institution: nextBank }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/Bank saved. Use Sync now for Example Bank/i)
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'Sync now for Example Bank' }))
+    await waitFor(() => expect(calls(mock, SYNC, 'POST')).toHaveLength(2))
+    expect(calls(mock, EXCHANGE, 'POST')).toHaveLength(1)
+    expect(calls(mock, START, 'POST')).toHaveLength(1)
+    expect(link.open).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['timeout', 'unreachable', 'service error', 'invalid response'])(
+    'offers only a read-only Connections refresh after an uncertain exchange (%s)',
+    async (failure) => {
+      let saved = false
+      const pending = deferred<Response>()
+      const mock = setup({
+        [CONFIG]: () => jsonResponse(policy),
+        [LIST]: () => jsonResponse(saved ? [{ ...bank, status: 'active' }] : []),
+        [EXCHANGE]: () => {
+          saved = true
+          if (failure === 'timeout') return pending.promise
+          if (failure === 'unreachable') throw new Error('private response')
+          return jsonResponse({ detail: 'private response' }, failure === 'service error' ? 503 : 201)
+        },
+      })
+      await startInitial()
+      if (failure === 'timeout') vi.useFakeTimers()
+      try {
+        await act(async () => {
+          link.load.mock.calls.at(-1)![0].onSuccess('public-synthetic', { institution: nextBank })
+          if (failure === 'timeout') await vi.advanceTimersByTimeAsync(15_001)
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(/refresh connections/i)
+      expect(alert).not.toHaveTextContent('private response')
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Connect a bank' })).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: /refresh connections/i }))
+      expect(await screen.findByRole('button', { name: 'Sync now for Example Bank' })).toBeVisible()
+      if (failure === 'timeout') {
+        await act(async () => pending.resolve(jsonResponse({
+          connection: { id: 3, institution_name: bank.institution_name, status: 'active', linked_accounts: [] },
+        }, 201)))
+      }
+      expect(calls(mock, LIST)).toHaveLength(2)
+      expect(calls(mock, START, 'POST')).toHaveLength(1)
+      expect(calls(mock, EXCHANGE, 'POST')).toHaveLength(1)
+      expect(calls(mock, CANCEL, 'POST')).toHaveLength(0)
+      expect(calls(mock, SYNC, 'POST')).toHaveLength(0)
+      expect(sessionStorage.length).toBe(0)
+    },
+  )
+
+  it.each([1, 10])('sends optional institution metadata only to a multi-bank pilot for the first bank (limit %i)', async (item_limit) => {
+    const mock = setup({ [CONFIG]: () => jsonResponse({ ...policy, item_limit }) })
+    await startInitial()
+    act(() => link.load.mock.calls.at(-1)![0].onSuccess('public-synthetic', { institution: nextBank }))
+    await screen.findByText(/Bank connected. 5 added/)
+    expect(calls(mock, START, 'POST')[0][1]?.body).toBeUndefined()
+    expect(JSON.parse(String(calls(mock, EXCHANGE, 'POST')[0][1]?.body))).toEqual({
+      public_token: 'public-synthetic', exchange_handle: HANDLE,
+      ...(item_limit > 1 ? { institution_id: nextBank.institution_id, institution_name: nextBank.name } : {}),
+    })
+  })
+
+  it('cancels an additional bank without usable metadata after an OAuth redirect', async () => {
+    const mock = withBank()
+    const app = await confirmNewBank()
+    app.unmount()
+    renderApp(REDIRECT)
+    await waitFor(() => expect(link.open).toHaveBeenCalledTimes(2))
+    act(() => link.load.mock.calls.at(-1)![0].onSuccess('public-synthetic', { institution: null }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/verify/i)
+    await waitFor(() => expect(calls(mock, CANCEL, 'POST')).toHaveLength(1))
+    expect(calls(mock, EXCHANGE, 'POST')).toHaveLength(0)
+  })
+
+  it('leaves Sandbox requests unchanged when Link supplies institution metadata', async () => {
+    const mock = setup({
+      [CONFIG]: () => jsonResponse({ environment: 'sandbox', can_connect: true, item_limit: null }),
+      [LIST]: () => jsonResponse([bank]),
+    })
+    renderApp('/connections')
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect a bank' }))
+    await waitFor(() => expect(link.open).toHaveBeenCalledTimes(1))
+    expect(calls(mock, START, 'POST')[0][1]?.body).toBeUndefined()
+    act(() => link.load.mock.calls.at(-1)![0].onSuccess('public-synthetic', { institution: nextBank }))
+    await screen.findByText(/Bank connected. 5 added/)
+    expect(JSON.parse(String(calls(mock, EXCHANGE, 'POST')[0][1]?.body))).toEqual({
+      public_token: 'public-synthetic', exchange_handle: HANDLE,
+    })
   })
 })
 
