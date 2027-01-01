@@ -16,7 +16,12 @@ from budgets.models import MonthlyBudget
 from categories.models import Category, CategoryType
 from plaid_integration.models import PlaidConnection
 from planning.models import Bill, SpendPlan
-from transactions.models import Transaction, TransactionSource, TransactionType
+from transactions.models import (
+    MerchantRule,
+    Transaction,
+    TransactionSource,
+    TransactionType,
+)
 
 
 class UserManagerTests(TestCase):
@@ -687,6 +692,7 @@ class DataExportAPITests(APITestCase):
         "monthly_budgets",
         "bills",
         "spend_plan",
+        "merchant_rules",
     }
     ACCOUNT_KEYS = {
         "id",
@@ -743,6 +749,7 @@ class DataExportAPITests(APITestCase):
         "plaid_transaction_id",
         "plaid_pending_transaction_id",
         "provider_name",
+        "merchant_key",
         "password",
         "access_token_encrypted",
         "encryption_key_id",
@@ -860,14 +867,66 @@ class DataExportAPITests(APITestCase):
         response, body = self.fetch_export()
 
         self.assertEqual(set(body.keys()), self.TOP_LEVEL_KEYS)
-        self.assertEqual(body["schema_version"], 2)
+        self.assertEqual(body["schema_version"], 3)
         self.assertEqual(body["accounts"], [])
         self.assertEqual(body["categories"], [])
         self.assertEqual(body["transactions"], [])
         self.assertEqual(body["monthly_budgets"], [])
         self.assertEqual(body["bills"], [])
+        self.assertEqual(body["merchant_rules"], [])
         self.assertIsNone(body["spend_plan"])
         self.assertEqual(response["Content-Type"], "application/json")
+
+    def test_export_includes_only_owned_rules_and_redacts_foreign_categories(self):
+        salary = self.create_category(name="Salary", category_type=CategoryType.INCOME)
+        saved = MerchantRule.objects.create(
+            user=self.user,
+            merchant="West  Campus",
+            merchant_key="west campus",
+            transaction_type=TransactionType.INCOME,
+            category=salary,
+            enabled=False,
+        )
+        MerchantRule.objects.create(
+            user=self.other_user,
+            merchant="Their Market",
+            merchant_key="their market",
+            transaction_type=TransactionType.EXPENSE,
+            category=self.other_category,
+        )
+        malformed = MerchantRule.objects.create(
+            user=self.user,
+            merchant="Bakery",
+            merchant_key="bakery",
+            transaction_type=TransactionType.EXPENSE,
+            category=self.other_category,
+        )
+
+        _, body = self.fetch_export()
+
+        self.assertEqual(
+            body["merchant_rules"],
+            [
+                {
+                    "id": saved.id,
+                    "merchant": "West  Campus",
+                    "transaction_type": "income",
+                    "category_id": salary.id,
+                    "enabled": False,
+                    "created_at": saved.created_at.isoformat(),
+                    "updated_at": saved.updated_at.isoformat(),
+                },
+                {
+                    "id": malformed.id,
+                    "merchant": "Bakery",
+                    "transaction_type": "expense",
+                    "category_id": None,
+                    "enabled": True,
+                    "created_at": malformed.created_at.isoformat(),
+                    "updated_at": malformed.updated_at.isoformat(),
+                },
+            ],
+        )
 
     def test_export_returns_exact_allowlisted_owned_payload(self):
         account = self.create_account()
@@ -1270,7 +1329,7 @@ class DataExportAPITests(APITestCase):
 
         self.assertEqual(
             response["Content-Disposition"],
-            'attachment; filename="mohr-export-v2.json"',
+            'attachment; filename="mohr-export-v3.json"',
         )
         self.assertEqual(response["Content-Type"], "application/json")
         self.assertEqual(response["Cache-Control"], "no-store")
