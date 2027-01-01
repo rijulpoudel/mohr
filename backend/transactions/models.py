@@ -48,6 +48,10 @@ class Transaction(models.Model):
     )
     is_planned = models.BooleanField(default=False)
     is_pending = models.BooleanField(default=False)
+    # Only new replacements wait for the final sync page before inheriting edits.
+    awaiting_pending_match = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
     is_provider_removed = models.BooleanField(default=False)
     is_superseded = models.BooleanField(default=False)
     superseded_by = models.ForeignKey(
