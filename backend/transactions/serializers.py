@@ -7,7 +7,13 @@ from rest_framework import serializers
 from accounts.models import Account
 from categories.models import Category, CategoryType
 from config.reporting import reporting_date
-from transactions.models import Transaction, TransactionSource, TransactionType
+from transactions.models import (
+    MerchantRule,
+    Transaction,
+    TransactionSource,
+    TransactionType,
+)
+from transactions.rules import ReviewConflict, active_target, remember_category
 
 ARCHIVED_ACCOUNT_MESSAGE = "Archived accounts cannot be used for new transactions."
 ARCHIVED_CATEGORY_MESSAGE = "Archived categories cannot be used for new transactions."
@@ -310,3 +316,131 @@ class TransactionSerializer(serializers.ModelSerializer):
         if planned != instance.is_planned:
             instance.posted_at = None if planned else timezone.now()
         return super().update(instance, validated_data)
+
+
+class MerchantRuleSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MerchantRule
+        fields = (
+            "id",
+            "merchant",
+            "transaction_type",
+            "category",
+            "enabled",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
+class RevisionSerializer(serializers.Serializer):
+    updated_at = serializers.DateTimeField()
+
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping) and set(data) - self.fields.keys():
+            raise serializers.ValidationError(
+                {"detail": "Unexpected fields in request."}
+            )
+        return super().to_internal_value(data)
+
+    def validate_updated_at(self, value):
+        if value != self.instance.updated_at:
+            raise ReviewConflict()
+        return value
+
+
+class RuleChangeSerializer(RevisionSerializer):
+    enabled = PlanFlagField(required=False)
+    category = serializers.IntegerField(
+        min_value=1, max_value=2**63 - 1, required=False
+    )
+
+    def validate(self, attrs):
+        if "enabled" not in attrs and "category" not in attrs:
+            raise serializers.ValidationError(
+                "Select a category or change the rule status."
+            )
+        if "category" in attrs and type(self.initial_data["category"]) is not int:
+            raise serializers.ValidationError({"category": "Choose a category."})
+        return attrs
+
+    def update(self, rule, validated_data):
+        if "category" in validated_data or validated_data.get("enabled"):
+            rule.category = active_target(
+                rule.user_id,
+                rule.transaction_type,
+                validated_data.get("category", rule.category_id),
+            )
+        rule.enabled = validated_data.get("enabled", rule.enabled)
+        rule.save(update_fields=["category", "enabled", "updated_at"])
+        return rule
+
+
+class TransactionReviewSerializer(RevisionSerializer):
+    changes = serializers.DictField()
+    remember = PlanFlagField()
+
+    def validate_changes(self, changes):
+        allowed = {
+            "category",
+            "note",
+            "is_transfer",
+            "refund_category",
+            "account",
+            "amount",
+            "date",
+        }
+        if set(changes) - allowed:
+            raise serializers.ValidationError("This field cannot be edited.")
+        for field in ("account", "category", "refund_category"):
+            if (
+                field not in changes
+                or field == "refund_category"
+                and changes[field] is None
+            ):
+                continue
+            if type(changes[field]) is not int or not 1 <= changes[field] < 2**63:
+                raise serializers.ValidationError(
+                    "Choose a valid account and category."
+                )
+        if "is_transfer" in changes and not isinstance(changes["is_transfer"], bool):
+            raise serializers.ValidationError("Choose a valid transfer status.")
+        note = changes.get("note", "")
+        if not isinstance(note, str) or len(note) > 1000:
+            raise serializers.ValidationError("Keep the note to 1,000 characters.")
+        return changes
+
+    def validate(self, attrs):
+        if not attrs["changes"] and not attrs["remember"]:
+            raise serializers.ValidationError("Choose a change or save a rule.")
+        if (
+            self.instance.account.is_archived
+            or self.instance._is_pending_initial_import
+        ):
+            raise serializers.ValidationError(
+                "Choose an active account with a completed import."
+            )
+        return attrs
+
+    def update(self, row, validated_data):
+        if changes := validated_data["changes"]:
+            edit = TransactionSerializer(
+                row, data=changes, partial=True, context=self.context
+            )
+            edit.is_valid(raise_exception=True)
+            fields = edit.validated_data
+            if fields.get("is_planned", row.is_planned) != row.is_planned:
+                raise serializers.ValidationError(
+                    {"date": "Choose today or an earlier date."}
+                )
+            if row.is_planned and {"is_transfer", "refund_category"} & changes.keys():
+                raise serializers.ValidationError(
+                    "Classify the transaction when it posts."
+                )
+            if "account" in fields and fields["account"].sync_pending:
+                raise serializers.ValidationError(
+                    {"account": "Wait for the bank import to finish."}
+                )
+            row = edit.save()
+        if validated_data["remember"]:
+            remember_category(row)
+        return row
