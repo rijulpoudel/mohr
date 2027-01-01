@@ -253,8 +253,8 @@ if MOHR_PRIVATE_PILOT:
         raise ImproperlyConfigured(
             "The private pilot requires production, one host and password sign-in."
         )
-    if PLAID_PILOT_USER_ID is None or PLAID_PILOT_ITEM_LIMIT != 1:
-        raise ImproperlyConfigured("The private pilot requires one owner and one Item.")
+    if PLAID_PILOT_USER_ID is None:
+        raise ImproperlyConfigured("The private pilot requires one owner.")
     if PLAID_ENABLED and PLAID_ENV != PLAID_ENVIRONMENT_PRODUCTION:
         raise ImproperlyConfigured("The private pilot cannot mix in Sandbox accounts.")
 

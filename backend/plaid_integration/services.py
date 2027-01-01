@@ -432,7 +432,14 @@ def lock_production_owner_or_refuse(user):
 
 
 def persist_exchange_connection(
-    user, item_id, institution_name, token_package, key_id, environment=ENV_SANDBOX
+    user,
+    item_id,
+    institution_name,
+    token_package,
+    key_id,
+    environment=ENV_SANDBOX,
+    *,
+    institution_id=None,
 ):
     """Persist one encrypted connection or heal the same-user same-Item row.
 
@@ -497,6 +504,14 @@ def persist_exchange_connection(
                 if new_name is not None:
                     existing.institution_name = new_name
                     update_fields.append("institution_name")
+                if institution_id:
+                    if (
+                        existing.institution_id
+                        and existing.institution_id != institution_id
+                    ):
+                        raise PlaidPilotRefused()
+                    existing.institution_id = institution_id
+                    update_fields.append("institution_id")
                 existing.save(update_fields=update_fields)
                 PlaidItemRemovalRequest.objects.filter(connection=existing).delete()
                 links = PlaidAccountLink.objects.filter(
@@ -529,6 +544,7 @@ def persist_exchange_connection(
                 access_token_encrypted=token_package,
                 encryption_key_id=key_id,
                 institution_name=display_name,
+                institution_id=institution_id,
                 status=PlaidConnectionStatus.ACTIVE,
                 transactions_update_status=TransactionsUpdateStatus.NOT_READY,
             )

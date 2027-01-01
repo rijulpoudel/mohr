@@ -55,8 +55,8 @@ class SchedulerTests(TestCase):
         with self.assertRaisesRegex(RuntimeError, "preflight"):
             scheduler.on_starting(self.server)
         self.assertEqual(
-            [call.args[0][-1] for call in run.call_args_list],
-            ["bootstrap_pilot", "plaid_preflight"],
+            [call.args[0][2:] for call in run.call_args_list],
+            [["bootstrap_pilot"], ["plaid_preflight", "--allow-pending-exchange"]],
         )
 
     @patch("subprocess.run")

@@ -11,12 +11,12 @@ import environ
 INTERVAL_SECONDS = 300
 
 
-def _run_command(name, timeout):
+def _run_command(name, *args, timeout):
     # The automatic path only reports success or failure. A database driver
     # traceback can contain sensitive provider or connection details.
     try:
         result = subprocess.run(
-            [sys.executable, "manage.py", name],
+            [sys.executable, "manage.py", name, *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -34,7 +34,7 @@ def on_starting(server):
         if not _run_command("bootstrap_pilot", timeout=60):
             raise RuntimeError("Private owner setup failed. Check the pilot settings.")
         if env.bool("PLAID_ENABLED", default=False) and not _run_command(
-            "plaid_preflight", timeout=60
+            "plaid_preflight", "--allow-pending-exchange", timeout=60
         ):
             raise RuntimeError("Private Plaid preflight failed. Check pilot readiness.")
 
