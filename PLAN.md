@@ -4,6 +4,11 @@
 
 ## Status
 
+- [Transaction reviews and smart rules](docs/smart-rules.md) (#171) let
+  owners correct individual entries and opt into exact merchant matches
+  on future posted bank activity. The existing sync applies these choices.
+  The migration creates an empty table and leaves history unchanged.
+
 - [Bills and payday planning](docs/planning.md) covers recurring schedules,
   subscription tracking and a checking estimate through payday (#153).
   Mohr suggests schedules from posted charges (#155) and automatically

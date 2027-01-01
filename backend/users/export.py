@@ -13,9 +13,9 @@ from accounts.models import Account
 from budgets.models import MonthlyBudget
 from categories.models import Category
 from planning.models import Bill, SpendPlan
-from transactions.models import Transaction
+from transactions.models import MerchantRule, Transaction
 
-EXPORT_SCHEMA_VERSION = 2
+EXPORT_SCHEMA_VERSION = 3
 
 
 def _money(value):
@@ -132,6 +132,19 @@ def _spend_plan_payload(plan, owned_account_ids):
     }
 
 
+def _merchant_rule_payload(rule, owned_category_ids):
+    category_id = rule.category_id
+    return {
+        "id": rule.id,
+        "merchant": rule.merchant,
+        "transaction_type": rule.transaction_type,
+        "category_id": category_id if category_id in owned_category_ids else None,
+        "enabled": rule.enabled,
+        "created_at": rule.created_at.isoformat(),
+        "updated_at": rule.updated_at.isoformat(),
+    }
+
+
 def build_export(user):
     """Return the versioned, owner-scoped, allowlisted export for ``user``."""
     accounts = list(Account.objects.filter(user=user).order_by("id"))
@@ -140,6 +153,7 @@ def build_export(user):
     budgets = list(MonthlyBudget.objects.filter(user=user).order_by("id"))
     bills = Bill.objects.filter(user=user).order_by("id")
     plan = SpendPlan.objects.filter(user=user).first()
+    rules = MerchantRule.objects.filter(user=user).order_by("id")
 
     owned_account_ids = {account.id for account in accounts}
     owned_category_ids = {category.id for category in categories}
@@ -163,4 +177,7 @@ def build_export(user):
         ],
         "bills": [_bill_payload(bill, owned_account_ids) for bill in bills],
         "spend_plan": _spend_plan_payload(plan, owned_account_ids),
+        "merchant_rules": [
+            _merchant_rule_payload(rule, owned_category_ids) for rule in rules
+        ],
     }

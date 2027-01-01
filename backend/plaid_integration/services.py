@@ -80,7 +80,14 @@ from plaid_integration.models import (
 )
 from plaid_integration.token_encryption import TokenCryptoError
 from plaid_integration.transaction_sync import PlaidSyncMutationError
-from transactions.models import Transaction, TransactionSource, TransactionType
+from transactions.models import (
+    MerchantRule,
+    Transaction,
+    TransactionSource,
+    TransactionType,
+)
+from transactions.rules import merchant_key
+from transactions.selectors import reporting_transactions_q
 
 EXCHANGE_HANDLE_LIFETIME = timedelta(minutes=30)
 _PLAID_CLIENT_USER_ID_PURPOSE = b"mohr:plaid:client_user_id"
@@ -1168,9 +1175,10 @@ def _supersede_pending(connection, replacements, counters):
     Apply after inserting the page so two postings that claim the same
     pending row cannot inherit its edits based on their delivery order.
     Replays never pass an existing posting, preserving later user edits.
+    Return ambiguous replacements so they stay available for manual review.
     """
     if not replacements:
-        return
+        return set()
     rows = Transaction.objects.filter(user=connection.user, connection=connection)
     pending_ids = {row.plaid_pending_transaction_id for row in replacements}
     by_account = {
@@ -1183,7 +1191,8 @@ def _supersede_pending(connection, replacements, counters):
         .filter(posting_count__gt=1)
         .values_list("account_id", "plaid_pending_transaction_id")
     )
-    for key in ambiguous:
+    ambiguous_keys = set(ambiguous)
+    for key in ambiguous_keys:
         by_account.pop(key, None)
 
     # A pending removal may precede or follow the posting. In either case
@@ -1218,6 +1227,11 @@ def _supersede_pending(connection, replacements, counters):
         pending.superseded_by = posted
         pending.save(update_fields=["is_superseded", "superseded_by"])
         counters.superseded += 1
+    return {
+        row.pk
+        for row in replacements
+        if (row.account_id, row.plaid_pending_transaction_id) in ambiguous_keys
+    }
 
 
 def _apply_modified(connection, tx, categories, account_map, counters):
@@ -1230,7 +1244,8 @@ def _apply_modified(connection, tx, categories, account_map, counters):
     The matching row is scoped to this connection, so a row stored by a
     different connection of the same user is never read or mutated. An
     unmappable provider account skips the row without mutating it, and a
-    row that does not exist (or nothing to change) is a no-op.
+    row that does not exist (or nothing to change) is a no-op. Return the
+    row ID only when a pending hold posts in place.
     """
     account = account_map.get(tx.account_id)
     if account is None:
@@ -1256,6 +1271,7 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         "is_pending": tx.is_pending,
         "plaid_pending_transaction_id": tx.pending_transaction_id,
     }
+    newly_posted = row.is_pending and not tx.is_pending
     if row.is_pending != tx.is_pending:
         updates["posted_at"] = None if tx.is_pending else timezone.now()
     if row.refund_category_id and tx.transaction_type != TransactionType.INCOME:
@@ -1282,8 +1298,57 @@ def _apply_modified(connection, tx, categories, account_map, counters):
         return
     for name, value in changed.items():
         setattr(row, name, value)
-    row.save(update_fields=list(changed))
+    row.save(update_fields=[*changed, "updated_at"])
     counters.modified += 1
+    if newly_posted:
+        return row.pk
+
+
+def _apply_merchant_rules(connection, posting_ids, categories):
+    """Categorize new postings after pending edits, corrections and removals.
+
+    The page already owns the inserted or locked transaction rows. Read their
+    final state before matching so explicit category choices always win. The
+    reporting predicate skips each account's unanchored history import.
+    """
+    if not posting_ids:
+        return
+    postings = Transaction.objects.filter(
+        reporting_transactions_q(),
+        pk__in=posting_ids,
+        user=connection.user,
+        connection=connection,
+        source=TransactionSource.PLAID,
+        account__user=connection.user,
+        account__is_archived=False,
+        category__in=categories.values(),
+        category_customized=False,
+        refund_category__isnull=True,
+    )
+    keyed = [(merchant_key(row.provider_name), row) for row in postings]
+    keys = {key for key, _ in keyed if key}
+    rules = (
+        MerchantRule.objects.filter(
+            user=connection.user,
+            enabled=True,
+            merchant_key__in=keys,
+            category__user=connection.user,
+            category__category_type=F("transaction_type"),
+            category__is_archived=False,
+        )
+        .exclude(category__in=categories.values())
+        .values_list("merchant_key", "transaction_type", "category_id")
+    )
+    targets = {(key, kind): category_id for key, kind, category_id in rules}
+    matched = []
+    for key, row in keyed:
+        target = targets.get((key, row.transaction_type))
+        if target is not None:
+            row.category_id = target
+            row.category_customized = True
+            matched.append(row)
+    if matched:
+        Transaction.objects.bulk_update(matched, ["category", "category_customized"])
 
 
 def _apply_removed(connection, removed, counters):
@@ -1356,17 +1421,16 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
     pagination sequence of the same update (``TRANSACTIONS_SYNC_MUTATION_
     DURING_PAGINATION``): a page that neither continues from the committed
     cursor nor is the already-committed last page is a re-served page of the
-    same update whose rows are already committed, so it is re-applied
-    idempotently and the cursor stays put. The cursor never moves backward
-    past a committed value except by replaying the same update
+    same update. It can include new rows alongside previously stored ones.
+    Re-apply it idempotently and leave the cursor in place. The cursor never
+    moves backward past a committed value except by replaying the same update
     (``docs/plaid.md`` section 7). The flag is private to the sync run's
     restart path; the public :func:`apply_sync_page` never re-serves pages
     behind the committed cursor.
 
     Returns the repr-safe :class:`SyncPageResult` and whether the page
     actually advanced the committed cursor (a re-applied page from behind
-    the cursor contributes nothing to a run's totals because its rows are
-    already stored).
+    the cursor does not contribute to the run's totals).
     """
     with transaction.atomic():
         conn = PlaidConnection.objects.select_for_update().get(pk=connection.pk)
@@ -1393,19 +1457,25 @@ def _apply_sync_page(connection, page, request_cursor=None, replaying=False):
         account_map = _linked_account_map(conn)
         counters = _PageCounters()
         replacements = []
+        posting_ids = set()
         for added in page.added:
             row = _apply_added(conn, added, categories, account_map, counters)
-            if (
-                row is not None
-                and not row.is_pending
-                and row.plaid_pending_transaction_id
-            ):
-                replacements.append(row)
-        _supersede_pending(conn, replacements, counters)
+            if row is not None and not row.is_pending:
+                posting_ids.add(row.pk)
+                if row.plaid_pending_transaction_id:
+                    replacements.append(row)
+        ambiguous = _supersede_pending(conn, replacements, counters)
         for modified in page.modified:
-            _apply_modified(conn, modified, categories, account_map, counters)
+            posted_id = _apply_modified(
+                conn, modified, categories, account_map, counters
+            )
+            if posted_id is not None:
+                posting_ids.add(posted_id)
         for removed in page.removed:
             _apply_removed(conn, removed, counters)
+        # A mutation restart can introduce new rows on a repeated cursor.
+        # Only actual inserts and pending-to-posted transitions reach this set.
+        _apply_merchant_rules(conn, posting_ids - ambiguous, categories)
 
         if page.quarantines or counters.skipped:
             _replace_owned_error(
@@ -1715,10 +1785,9 @@ class _SyncRunState:
     A restarted pagination attempt re-applies already-committed pages, so the
     run totals must survive the abort of the attempt that raised
     ``TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION``. Only pages that
-    actually advanced the committed cursor contribute to the totals; a
-    re-applied page from behind the cursor contributes nothing because its
-    rows are already stored. Only counts and booleans live here; cursors,
-    tokens, and provider values never do.
+    actually advanced the committed cursor contribute to the totals.
+    Only counts and booleans live here. Cursors, tokens, and provider
+    values never do.
     """
 
     pages_applied: int = 0

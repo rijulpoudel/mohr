@@ -238,3 +238,41 @@ class Transaction(models.Model):
                     )
                 }
             )
+
+
+class MerchantRule(models.Model):
+    """An owner's category for future postings with the same bank description."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="merchant_rules",
+    )
+    merchant = models.CharField(max_length=200)
+    merchant_key = models.TextField()
+    transaction_type = models.CharField(max_length=20, choices=TransactionType.choices)
+    category = models.ForeignKey(
+        "categories.Category",
+        on_delete=models.RESTRICT,
+        related_name="merchant_rules",
+    )
+    enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("merchant_key", "transaction_type", "id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "merchant_key", "transaction_type"],
+                name="merchant_rule_owner_key_type_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(transaction_type__in=TransactionType.values),
+                name="merchant_rule_transaction_type_valid",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(merchant_key="") & ~models.Q(merchant=""),
+                name="merchant_rule_description_required",
+            ),
+        ]

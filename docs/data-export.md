@@ -1,7 +1,7 @@
 # Owner data export
 
 Choose **Download data** to save a JSON copy of your records. The file can
-include account names, transaction notes, recurring bills, subscriptions and
+include account names, transaction notes, smart rules, bills, subscriptions and
 your payday plan. Keep it private.
 
 ## Request contract
@@ -17,24 +17,26 @@ modify data return `405`.
 The server returns one JSON object with these headers.
 
 - `Content-Type: application/json`
-- `Content-Disposition: attachment; filename="mohr-export-v2.json"`
+- `Content-Disposition: attachment; filename="mohr-export-v3.json"`
 - `Cache-Control: no-store`
 
 A new account receives this file.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "accounts": [],
   "categories": [],
   "transactions": [],
   "monthly_budgets": [],
   "bills": [],
-  "spend_plan": null
+  "spend_plan": null,
+  "merchant_rules": []
 }
 ```
 
-Version 2 keeps the four collections from version 1 and adds `bills` and
+Version 3 adds `merchant_rules` for [smart rules](smart-rules.md).
+Version 2 kept the four collections from version 1 and added `bills` and
 `spend_plan`. Files saved with version 1 omit both planning fields. Collections
 use ascending `id` order. Money fields use exact decimal strings such as
 `"100.00"`. Dates use ISO format.
@@ -136,6 +138,18 @@ plan. The estimate changes with account activity, so the download omits it.
 | `created_at` | ISO datetime | |
 | `updated_at` | ISO datetime | |
 
+### `merchant_rules`
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | integer | |
+| `merchant` | string | bank description the owner saved as a rule |
+| `transaction_type` | string | `income` or `expense` |
+| `category_id` | integer or null | owner's target category |
+| `enabled` | boolean | paused rules are included |
+| `created_at` | ISO datetime | |
+| `updated_at` | ISO datetime | |
+
 ## Exclusions
 
 The download excludes the following data.
@@ -146,8 +160,9 @@ The download excludes the following data.
 - Plaid `item_id`, `plaid_account_id`, `plaid_transaction_id`, and
   `plaid_pending_transaction_id`.
 - The Plaid `connection` relation.
-- Provider merchant/description text (`provider_name`) and other raw provider
-  payload fields.
+- Raw transaction `provider_name` and other provider payload fields. When
+  you explicitly save a rule, its merchant text appears in `merchant_rules`.
+  The normalized key used for matching is excluded.
 - Suggested payments, dismissal choices and merchant lookup keys. Saved
   schedules appear in `bills` whether entered manually or confirmed from a suggestion.
 - Calculated payment matches, corrections and internal posting timestamps.
