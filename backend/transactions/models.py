@@ -41,6 +41,8 @@ class Transaction(models.Model):
         choices=TransactionSource.choices,
         default=TransactionSource.MANUAL,
     )
+    # Original import identity stays stable when an owner edits a historical row.
+    origin_fingerprint = models.CharField(max_length=64, null=True, editable=False)
     provider_name = models.CharField(max_length=200, blank=True, default="")
     plaid_transaction_id = models.CharField(max_length=100, null=True, blank=True)
     plaid_pending_transaction_id = models.CharField(
@@ -181,6 +183,16 @@ class Transaction(models.Model):
                     )
                 ),
                 name="transactions_superseded_requires_superseded_by",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "origin_fingerprint"],
+                condition=models.Q(origin_fingerprint__isnull=False),
+                name="transactions_owner_origin_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(origin_fingerprint__isnull=True)
+                | models.Q(source=TransactionSource.MANUAL),
+                name="transactions_origin_manual",
             ),
             models.UniqueConstraint(
                 fields=["user", "plaid_transaction_id"],

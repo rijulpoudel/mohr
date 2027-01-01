@@ -249,6 +249,7 @@ class TransactionModelTests(TestCase):
                 "transactions_transaction_type_valid",
                 "transactions_amount_positive",
                 "transactions_source_valid",
+                "transactions_origin_manual",
                 "transactions_plans_are_manual",
                 "transactions_manual_row_no_provider_state",
                 "transactions_plaid_row_requires_provider_identity",
